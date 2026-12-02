@@ -10,3 +10,48 @@ members = [
     "crates/line-service",
     "crates/mocked-server"]
 
+[workspace.package]
+version = "0.0.1-alpha1"
+edition = "2024"
+license = "AGPL-3"
+
+[workspace.dependencies]
+# GUI
+gpui-ce = "0.3.0"
+ksni = "0.3"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+
+# HTTP
+reqwest = {
+    version = "0.13",
+    default-features = false,
+    features = ["native-tls", "gzip", "brotli", "zstd", "deflate"] }
+native-tls = "0.2"
+
+# Cryptography
+aws-lc-rs = "1"
+
+# Presistant Storage
+sqlx = { version = "0.9",
+    features = [
+        "runtime-tokio",
+        "tls-native-tls",
+        "chrono",
+        "sqlite",
+        "derive",
+        "macros",
+        "uuid",
+        "json"
+    ] }
+
+# Runtime & Utilities
+tokio = { version = "1.54", features = ["full"] }
+arc-swap = "1"
+uuid = { version = "1", features = ["serde", "v4", "v8"] }
+chrono = "0.4"
+anyhow = "1"
+thiserror = "2"
+dirs = "7"
