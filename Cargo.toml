@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = [
+    "app/line-daemon",
+    "app/line-gui",
+    "crates/line-api",
+    "crates/line-core",
+    "crates/line-ipc",
+    "crates/line-protocol",
+    "crates/line-service",
+    "crates/mocked-server"]
+
