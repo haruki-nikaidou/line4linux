@@ -1,1 +1,102 @@
 # line4linux-rs
+
+An unofficial [LINE](https://line.me/) messenger client for Linux, written in Rust.
+
+> [!WARNING]
+> This project is **not affiliated with or endorsed by LY Corporation**. There is
+> no public API for personal LINE accounts. This client speaks the private protocol
+> of LINE's own desktop apps, as documented by third-party projects. Using an
+> unofficial client breaks the LY Corporation Terms of Use and can get an account
+> suspended. **Use it at your own risk**, ideally with a test account
+> ([details](docs/src/prepare/prior-art.md)).
+
+**Status:** pre-alpha. The research phase is complete
+([`docs/src/prepare/`](docs/src/prepare/README.md)). The crates are still empty
+skeletons.
+
+## Key ideas
+
+- **Linux only.** Wayland first, X11 best-effort. Windows and macOS are deliberately
+  out of scope.
+- **Daemon + GUI.**
+  - `line-daemon` runs as a systemd user service. It owns the LINE session,
+    credentials, message database, notifications and tray icon, so messages keep
+    arriving while the window is closed.
+  - `line-gui` is a thin [gpui-ce](https://github.com/gpui-ce/gpui-ce) client that
+    talks to the daemon over a Unix socket.
+- **Native protocol.** Thrift over HTTPS to LINE's LEGY servers, logged in as a
+  secondary PC device (`DESKTOPWIN`) by QR code + PIN. That device type shares a
+  login slot with official LINE for Windows/Mac, so logging in here signs that
+  session out. The device type is configurable: `IOSIPAD` uses a separate slot.
+- **Letter Sealing E2EE in pure Rust** (aws-lc-rs).
+- **Private by default.**
+  - Tokens and E2EE keys live in the Secret Service keyring.
+  - The message database is SQLite encrypted with SQLCipher.
+  - Plaintext fallback is never silent.
+- **Japanese UI** with an editable **OKLCH** colour palette.
+
+## Architecture
+
+```
+line-gui (gpui-ce) ──Unix socket, postcard frames──► line-daemon (systemd --user)
+                                                       ├─ line-service   sync loop, send queue, E2EE keys,
+                                                       │                 SQLCipher (sqlx), Secret Service (oo7)
+                                                       ├─ line-api       typed LINE RPCs, QR login, token refresh
+                                                       └─ line-protocol  Thrift codecs, LEGY transport, push,
+                                                                         OBS media, Letter Sealing crypto
+```
+
+| Crate | Role |
+|---|---|
+| `app/line-daemon` | Background service: notifications, tray, IPC server |
+| `app/line-gui` | gpui-ce desktop UI (Japanese, OKLCH theme) |
+| `crates/line-core` | Shared domain types (no I/O) |
+| `crates/line-protocol` | Wire formats, transport and E2EE primitives |
+| `crates/line-api` | LINE services and login flows |
+| `crates/line-service` | Daemon engine: sync, storage, keys |
+| `crates/line-ipc` | Daemon ↔ GUI protocol |
+| `crates/mocked-server` | Fake LINE server for tests |
+
+Details, decisions and rules are in [`AGENTS.md`](AGENTS.md).
+
+## Building
+
+Requirements:
+- Rust 1.100 (pinned in `rust-toolchain.toml`).
+- A C compiler, `pkg-config` and OpenSSL headers (for native-tls, aws-lc-rs and
+  SQLCipher).
+- gpui-ce's Wayland/X11/Vulkan/fontconfig libraries. The full list and a NixOS
+  dev-shell sketch are in [`docs/src/prepare/gpui-ce.md`](docs/src/prepare/gpui-ce.md)
+  and [`docs/src/prepare/linux-platform.md`](docs/src/prepare/linux-platform.md).
+- At run time:
+  - a Secret Service provider for the daemon (gnome-keyring, KeePassXC or oo7-daemon);
+  - a StatusNotifierItem host for the tray icon, for example the Waybar tray on
+    wlroots compositors (optional);
+  - a Japanese font such as Noto Sans CJK JP for the GUI.
+
+> [!NOTE]
+> The workspace `Cargo.toml` has not yet been updated with the dependency
+> changes recommended by the research. Missing so far: reqwest's `http2`,
+> `json` and `stream` features; sqlx `sqlite-bundled` plus `libsqlite3-sys`
+> `bundled-sqlcipher`; `gpui_ce_platform`; `oo7`, `zbus`, `tokio-util`,
+> `postcard` and `serde`. The licence field also needs a valid SPDX
+> identifier. Until these land, a workspace build is neither SQLCipher- nor
+> HTTP/2-capable. The list is in [`AGENTS.md`](AGENTS.md#workspace-manifest-status).
+
+```sh
+cargo build --workspace
+mdbook serve docs --open    # documentation
+```
+
+## Documentation
+
+The book in [`docs/`](docs/) is built with mdbook.
+[`docs/src/prepare/`](docs/src/prepare/README.md) collects everything known about
+LINE's API, wire protocol, E2EE, the Chrome gateway, webviews, gpui-ce, OKLCH
+theming and the Linux platform stack. Every fact links to a source pinned to a
+commit, and [`sources.md`](docs/src/prepare/sources.md) explains how to fetch
+the reference code locally.
+
+## Licence
+
+[AGPL-3.0](LICENSE).
