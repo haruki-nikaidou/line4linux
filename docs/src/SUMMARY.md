@@ -1,6 +1,19 @@
 # Summary
 
-- [Chapter 1](./chapter_1.md)
+# Architecture
+
+- [Overview and process model](./architecture/README.md)
+  - [Crate graph](./architecture/crates.md)
+  - [line-core domain model](./architecture/core.md)
+  - [IPC protocol](./architecture/ipc.md)
+  - [Thrift value model and generated types](./architecture/thrift.md)
+  - [Transport, identity and OBS](./architecture/transport.md)
+  - [E2EE function contract](./architecture/e2ee.md)
+  - [line-api contract](./architecture/api.md)
+  - [line-service engine contracts](./architecture/service.md)
+  - [Error model](./architecture/errors.md)
+  - [Threat model](./architecture/threat-model.md)
+  - [Test strategy](./architecture/testing.md)
 
 # Preparation
 

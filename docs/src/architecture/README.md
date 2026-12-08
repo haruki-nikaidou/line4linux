@@ -1,0 +1,187 @@
+# Overview and process model
+
+line4linux runs as two processes of the same user: `line-daemon`, which owns everything
+sensitive, and `line-gui`, a thin window that only renders daemon state. This chapter fixes the
+interfaces between the crates so milestones M2 (UI on mocked data) and M3 (engine against
+`mocked-server`) can be built in parallel. Facts about LINE and the Linux desktop live in the
+[research chapter](../prepare/README.md); the pages here link to the section each decision
+rests on.
+
+```text
+┌───────────────── line-gui (gpui-ce) ─────────────────┐
+│ renders daemon state; no network, DB or keyring      │
+│ IPC thread: line-ipc client (tokio current_thread)   │
+└───────────────────────────┬──────────────────────────┘
+                            │ Unix socket (0600), length-delimited
+                            │ postcard frames, SO_PEERCRED uid check;
+                            │ first connect starts the daemon
+┌───────────────────────────┴──────────────────────────┐
+│ line-daemon (systemd --user, Type=notify)            │
+│   line-ipc server ── Backend (line-service):         │
+│     session · sync loop · send queue · E2EE keys     │
+│   notifications · tray · badge · GUI launch          │
+└───────┬───────────────────┬──────────────────┬───────┘
+        │ oo7 (D-Bus)       │ sqlx             │ HTTPS, HTTP/2
+ ┌──────┴───────┐    ┌──────┴───────┐   ┌──────┴───────┐
+ │Secret Service│    │ SQLCipher DB │   │  LINE LEGY   │
+ └──────────────┘    └──────────────┘   │   servers    │
+                                        └──────────────┘
+```
+
+Both processes run in the user's login session (`systemd --user`, D-Bus session bus,
+Wayland or X11). The socket is
+`$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/daemon.sock`; the database lives in
+`$XDG_DATA_HOME/line4linux/`.
+
+Sources: [linux-platform.md §2](../prepare/linux-platform.md#2-big-picture),
+[§6.2](../prepare/linux-platform.md#62-decision-resolved-2026-12-03-uds--lengthdelimitedcodec--postcard-crate-line-ipc),
+[gpui-ce.md §8.3](../prepare/gpui-ce.md#83-threading-model-and-ipc-bridge).
+
+## Who owns what
+
+| Resource | Owner | Never in |
+|---|---|---|
+| LINE network (LEGY Thrift RPCs, long-poll, push, OBS media) | `line-daemon` via `line-service` → `line-api` → `line-protocol` | `line-gui` |
+| Credentials: access/refresh token, QR certificate, E2EE identity keychain, DB key | `line-daemon`, stored in Secret Service through `oo7` ([linux-platform.md §3.5](../prepare/linux-platform.md#35-what-goes-into-the-keyring-vs-sqlite)) | `line-gui`, IPC, logs, plaintext files |
+| Message database (SQLite via sqlx, SQLCipher-encrypted) | `line-daemon` via `line-service` ([linux-platform.md §4.8](../prepare/linux-platform.md#48-encryption-at-rest-sqlcipher--plan-of-record)) | `line-gui` |
+| Media cache (downloaded and decrypted files) | `line-service`; files handed to the GUI as paths | IPC frames (no inline bytes) |
+| Notifications, tray (`ksni`), unread badge, GUI launch | `line-daemon` | `line-gui` |
+| Windows, IME, theme, local UI state (selection, scroll, drafts) | `line-gui` | `line-daemon` |
+
+The rule behind the table: the daemon is the only process that holds LINE credentials, talks to
+LINE and opens the database. Notifications therefore keep working while no window is open, and
+secrets stay in one process ([linux-platform.md §2](../prepare/linux-platform.md#2-big-picture)).
+The trust boundary this implies is described in the [threat model](threat-model.md).
+
+## `line-daemon`
+
+A systemd **user** service started by socket activation, with `Type=notify`
+([linux-platform.md §5.1](../prepare/linux-platform.md#51-units-proposal)). The units are named
+after the App ID: `io.github.haruki_nikaidou.Line4Linux.Daemon.{socket,service}`. The socket unit
+creates the runtime directory with mode 0700 and the socket with 0600; the first `connect()` from
+a GUI starts the service. At login it is started by `WantedBy=graphical-session.target`; without
+systemd an XDG autostart entry starts it instead
+([§5.4](../prepare/linux-platform.md#54-autostart)).
+
+### Lifecycle
+
+```text
+systemd --user           line-daemon                                   line-gui
+      │                       │                                           │
+      ├──────── start ───────►│                                           │
+      │                       │ tracing: journald or rolling file         │
+      │                       │ runtime dir 0700, flock(daemon.lock)      │
+      │                       │ listener: listen_fds() or bind()          │
+      │                       │ build Backend (engine or DemoBackend)     │
+      │                       │ backend in a servable state               │
+      │◄────── READY=1 ───────┤                                           │
+      │                       │                                           │
+      │                       │◄────────── Hello{proto, build} ───────────┤
+      │                       ├────── Welcome, then Snapshot event ──────►│
+      │                       │                                           │
+      ├─────── SIGTERM ──────►│                                           │
+      │                       │ stop accepting, close clients,            │
+      │                       │ finish DB transactions, exit              │
+```
+
+1. **Logging.** `tracing` to journald when `$JOURNAL_STREAM` matches the `dev:inode` of stdout or
+   stderr, otherwise a rolling file in `$XDG_STATE_HOME/line4linux/logs/`
+   ([linux-platform.md §9.3](../prepare/linux-platform.md#93-logging)).
+2. **Single instance.** The daemon takes `flock(LOCK_EX|LOCK_NB)` on
+   `$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/daemon.lock` before it opens the
+   database; if the lock is held it exits with a clear message. Under systemd the socket unit
+   already guarantees one instance; the lock also covers manual runs
+   ([§5.3](../prepare/linux-platform.md#53-single-instance-guarantees-belt-and-braces)).
+3. **Socket.** Use the socket-activated listener from `listen_fds()`; without one (manual run,
+   no systemd) bind `daemon.sock` itself.
+4. **Backend.** The real engine resolves the keyring, opens the SQLCipher database with the key
+   from Secret Service and runs migrations
+   ([§4.8](../prepare/linux-platform.md#48-encryption-at-rest-sqlcipher--plan-of-record)).
+5. **`READY=1`** is sent once the backend has reached a state it can serve. A locked keyring
+   (`KeyringState::NeedsUnlock`) or a missing provider (`KeyringState::NoSecretService`) is such a state: the daemon
+   reports it to the GUI over IPC instead of blocking start-up on a user prompt, which would
+   otherwise run into systemd's start timeout. The database is opened and migrated only after
+   the keyring is unlocked ([§3.7](../prepare/linux-platform.md#37-locked-collection-daemon-flow),
+   [§3.8](../prepare/linux-platform.md#38-no-provider-headless-bare-wm-ci)).
+6. **SIGTERM.** Stop accepting connections, end client sessions, let in-flight database
+   transactions finish, and exit within the unit's `TimeoutStopSec`.
+
+The daemon is wired generically: it serves any implementation of the `line-service` `Backend`
+trait through the `line-ipc` server helper (see [line-service contracts](service.md) and
+[IPC protocol](ipc.md)). It has no crypto of its own.
+
+### Demo backend
+
+`line-daemon --demo` serves `DemoBackend` (from `line-service`, behind its `demo` feature) instead
+of the real engine. It has the same lifecycle (lock, socket, `READY=1`, SIGTERM), but it never
+touches the network, the keyring or a database: it produces deterministic synthetic chats,
+messages, E2EE states and a scripted login from a seed, plus periodic incoming messages that
+drive notifications. All data is synthetic (hard rule 3). This is what milestone M1 runs end to
+end, and what M2 builds the UI against. Because it takes the same lock and socket, a demo daemon
+cannot run next to a real daemon in the same runtime directory.
+
+### As built (`app/line-daemon`)
+
+Details the steps above leave open:
+
+- **Logging.** Outside journald the daemon writes daily files `line-daemon.YYYY-MM-DD.log`
+  (seven kept) in the 0700 log directory and also logs to stderr. `RUST_LOG` sets the filter
+  (default `info`).
+- **Socket.** A self-bound socket is created with mode 0600 inside the 0700 runtime directory.
+  If `daemon.sock` already exists, the daemon probes it: a refused connection means a stale file,
+  which it replaces; an accepted one (typically the systemd socket unit during a manual run)
+  makes it exit. On shutdown it removes a socket it bound itself and leaves a socket-activated
+  one to systemd.
+- **Events.** The daemon subscribes to the Backend's events before it accepts connections and
+  republishes each one as `Event::App`. After an `AppEvent::Session` (login, logout, kick), and
+  whenever it falls behind the Backend's channel, it calls `EventPublisher::resync_all`, so
+  every client gets `ResyncRequired` followed by a fresh `Snapshot`: a session change replaces
+  the chat list and outbox without per-row events. `ActivateGui` never reaches the Backend:
+  the daemon answers it by publishing `Event::Activate`.
+- **Shutdown.** SIGTERM and SIGINT send `STOPPING=1`, close every client connection, drop the
+  Backend and release the lock.
+- **Exit codes.** 64: usage error, or no `--demo` while M1 has no engine. 75: another instance
+  holds the lock or the socket. The service unit lists both in `RestartPreventExitStatus=`.
+  Messages for these cases are Japanese (`strings.rs`); the log line is English.
+- **Units.** `app/line-daemon/systemd/` contains the units from
+  [linux-platform.md §5.1](../prepare/linux-platform.md#51-units-proposal). They keep only the
+  hardening options that do not need user namespaces; the service file explains why the
+  others are left out.
+
+## `line-gui`
+
+A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` and `line-core`
+([crate graph](crates.md)) and never touches the network, the keyring or the database
+([gpui-ce.md §8.3](../prepare/gpui-ce.md#83-threading-model-and-ipc-bridge)).
+
+- **IPC thread.** A dedicated `std::thread` runs a tokio `current_thread` runtime with the
+  `line-ipc` client; events reach the gpui main thread through a bounded channel, commands go back
+  through an unbounded one.
+- **Connecting starts the daemon.** Because the socket is socket-activated, the GUI just
+  connects. On EOF it shows 「再接続中…」, disables the composer and reconnects with backoff. On
+  connect the daemon sends a snapshot, so the GUI can restart at any time.
+- **Lifetime.** The GUI uses `QuitMode::LastWindowClosed`: closing the last window exits the GUI
+  process while the daemon keeps running. The tray or a notification click relaunches it through a
+  transient systemd unit with `XDG_ACTIVATION_TOKEN`; if a GUI is already connected the daemon
+  forwards the token as an `Activate` event instead
+  ([linux-platform.md §7.6](../prepare/linux-platform.md#76-raising-the-gui-from-a-notification-click)).
+- **Single instance.** A second `line-gui` sends `ActivateGui{token}` to the daemon, which forwards
+  it to the running GUI, and exits.
+- **Media** arrives as file paths in the daemon's cache directory (same uid, mode 0700); the GUI
+  reads and decodes them itself.
+
+## Contract pages
+
+| Page | Contract |
+|---|---|
+| [Crate graph](crates.md) | dependency rules and which crate owns which page |
+| [line-core domain model](core.md) | shared view types and `Redacted<T>` |
+| [IPC protocol](ipc.md) | frames, requests, events, handshake, peer check |
+| [Thrift value model and generated types](thrift.md) | codecs, `Value`, generated structs |
+| [Transport, identity and OBS](transport.md) | byte-level RPC and media transport traits |
+| [E2EE function contract](e2ee.md) | `line_protocol::e2ee` pure crypto (implemented in M3) |
+| [line-api contract](api.md) | typed service traits, `ApiError` |
+| [line-service engine contracts](service.md) | `Backend`, `SecretStore`, storage, `EventSource` |
+| [Error model](errors.md) | error classes and the user-visible states they map to |
+| [Threat model](threat-model.md) | trust boundary, secrets, logging, ban-risk rules |
+| [Test strategy](testing.md) | fakes → `mocked-server` → owner-run live checks |

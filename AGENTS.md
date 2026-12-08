@@ -12,7 +12,9 @@ Service), and the message database (SQLite via sqlx, encrypted with SQLCipher).
 talks to the daemon over a Unix socket. Messages, notifications and the tray keep
 working while the window is closed. The client targets Linux only (Wayland and
 X11), and the UI is Japanese only. Status: the research is done
-(`docs/src/prepare/`), and the code is still empty skeletons.
+(`docs/src/prepare/`), and milestone M1 (issue #1) is done: every crate boundary has a
+contract page in `docs/src/architecture/` and an in-memory fake, and `line-daemon --demo`
+serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) are next.
 
 ## Read before you write code
 
@@ -37,6 +39,10 @@ X11), and the UI is Japanese only. Status: the research is done
    the reference repositories at those commits into `reference/`. That
    directory is git-ignored, so search it with ignore rules disabled. Treat it as
    read-only.
+4. The contract of every crate you touch or call:
+   [`docs/src/architecture/`](docs/src/architecture/README.md) (process model, crate graph,
+   one page per crate boundary, error model, threat model, test strategy). Code and contract
+   page change together: a public API change updates its page in the same commit.
 
 ## Owner decisions (2026-12-03, 2026-12-08): ask the owner before changing any of these
 

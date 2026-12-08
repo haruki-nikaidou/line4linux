@@ -11,8 +11,10 @@ An unofficial [LINE](https://line.me/) messenger client for Linux, written in Ru
 > ([details](docs/src/prepare/prior-art.md)).
 
 **Status:** pre-alpha. The research phase is complete
-([`docs/src/prepare/`](docs/src/prepare/README.md)). The crates are still empty
-skeletons.
+([`docs/src/prepare/`](docs/src/prepare/README.md)). Milestone M1 is done: every crate
+boundary has a documented contract ([`docs/src/architecture/`](docs/src/architecture/README.md))
+and an in-memory fake, and `line-daemon --demo` serves synthetic chats to `line-gui`. There is
+no LINE engine yet, so the daemon only runs with `--demo`.
 
 ## Key ideas
 
@@ -61,32 +63,30 @@ Details, decisions and rules are in [`AGENTS.md`](AGENTS.md).
 
 ## Building
 
-Requirements:
+The Nix flake's dev shell has everything (toolchain, pkg-config, OpenSSL, gpui-ce's
+Wayland/X11/Vulkan/font libraries, `sqlx-cli`, `mdbook`):
+
+```sh
+nix develop
+cargo build --workspace
+scripts/check.sh                       # fmt, clippy, tests, docs
+cargo run -p line-daemon -- --demo     # demo backend with synthetic data
+cargo run -p line-gui                  # in a second terminal
+mdbook serve docs --open               # documentation
+```
+
+Without Nix you need:
 - Rust 1.100 (pinned in `rust-toolchain.toml`).
 - A C compiler, `pkg-config` and OpenSSL headers (for native-tls, aws-lc-rs and
   SQLCipher).
-- gpui-ce's Wayland/X11/Vulkan/fontconfig libraries. The full list and a NixOS
-  dev-shell sketch are in [`docs/src/prepare/gpui-ce.md`](docs/src/prepare/gpui-ce.md)
+- gpui-ce's Wayland/X11/Vulkan/fontconfig libraries. The full list is in
+  [`docs/src/prepare/gpui-ce.md`](docs/src/prepare/gpui-ce.md)
   and [`docs/src/prepare/linux-platform.md`](docs/src/prepare/linux-platform.md).
 - At run time:
   - a Secret Service provider for the daemon (gnome-keyring, KeePassXC or oo7-daemon);
   - a StatusNotifierItem host for the tray icon, for example the Waybar tray on
     wlroots compositors (optional);
   - a Japanese font such as Noto Sans CJK JP for the GUI.
-
-> [!NOTE]
-> The workspace `Cargo.toml` has not yet been updated with the dependency
-> changes recommended by the research. Missing so far: reqwest's `http2`,
-> `json` and `stream` features; sqlx `sqlite-bundled` plus `libsqlite3-sys`
-> `bundled-sqlcipher`; `gpui_ce_platform`; `oo7`, `zbus`, `tokio-util`,
-> `postcard` and `serde`. The licence field also needs a valid SPDX
-> identifier. Until these land, a workspace build is neither SQLCipher- nor
-> HTTP/2-capable. The list is in [`AGENTS.md`](AGENTS.md#workspace-manifest-status).
-
-```sh
-cargo build --workspace
-mdbook serve docs --open    # documentation
-```
 
 ## Documentation
 

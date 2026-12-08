@@ -1,0 +1,100 @@
+# Test strategy
+
+Tests climb three layers. Each layer runs offline and deterministically except the last, which
+only the owner runs.
+
+```text
+ 1. in-memory fakes          every trait boundary; unit and engine tests      CI
+ 2. mocked-server            fake LEGY over real TLS/HTTP; integration tests   CI
+ 3. live checks              a throwaway test account, run by hand            owner only
+```
+
+**No traffic to LINE's live servers from tests or CI** (hard rule 7). Live checks are run
+manually by the owner on a test account, never by an agent and never in CI
+([#50](https://github.com/haruki-nikaidou/line4linux/issues/50)). All fixtures are synthetic
+and deterministic: synthetic mids are `u`/`c`/`r` + 32 lowercase hex, and nothing in the repo
+comes from a real account (hard rule 3).
+
+## Layer 1: in-memory fakes
+
+Every trait boundary ships a fake next to the trait, so the layer above is built and tested
+before the real implementation exists. Contract pages document the fakes in detail.
+
+| Crate | Fake | Stands in for | Used by |
+|---|---|---|---|
+| `line-protocol` | `FakeTransport`: routes `RpcTransport` requests to in-process handlers | LEGY HTTPS transport | `line-api` tests ([transport.md](transport.md)) |
+| `line-protocol` | `FakeObs`: in-memory object store | OBS media client | `line-api` / `line-service` media tests ([transport.md](transport.md)) |
+| `line-api` | `FakeLineApi`: scripted, in-memory, with error injection | the typed TalkService/AuthService traits | engine tests in `line-service` ([api.md](api.md)) |
+| `line-service` | in-memory `SecretStore` (with "no provider" and "locked" states), storage repositories, `EventSource` | Secret Service, SQLCipher, the sync loop | engine tests ([service.md](service.md)) |
+| `line-service` | `DemoBackend` (feature `demo`): seeded synthetic chats, messages, E2EE states and a scripted login | the whole engine behind `Backend` | `line-daemon --demo`, GUI work in M2, daemon tests |
+| `line-ipc` | `UnixStream::pair()` connections | the daemon socket | codec round trip, handshake version check, queue overflow → `ResyncRequired` ([ipc.md](ipc.md)) |
+
+`line_protocol::e2ee` needs no fake: it is pure and deterministic apart from the CSPRNG, so
+callers use the real functions with synthetic keys ([E2EE contract](e2ee.md#tests-and-fakes)).
+
+Unit tests at this layer also cover the research's golden data
+([line-protocol.md §10.1](../prepare/line-protocol.md#101-unit-tests-no-network)): Thrift binary
+and compact vectors, property tests that round-trip random `Value`s, decoder robustness (unknown
+fields, truncated input ⇒ error, never a panic), and the E2EE known-answer vectors of
+[e2ee.md §15](../prepare/e2ee.md#15-test-vectors).
+
+## Layer 2: `mocked-server`
+
+`crates/mocked-server` is a fake LEGY, usable in-process from `#[tokio::test]` and as a binary for
+manual GUI runs. It reuses the `line-protocol` codecs and generated types (server-side helpers)
+and `line_protocol::e2ee` with synthetic keys, and emulates
+([line-protocol.md §10.3](../prepare/line-protocol.md#103-what-mocked-server-must-emulate)):
+
+- TLS with a generated test CA that only test builds trust, over HTTP/1.1 and h2;
+- Thrift endpoints by path and method, declared exceptions, `TApplicationException` for unknown
+  methods; header checks (`x-line-application`, `x-line-access`) and `x-lc` wrapping;
+- token issue and rotation, QR login long-poll, `/SYNC4` long-poll with revisions, push, OBS;
+- fault injection: rate-limit and logout codes, latency, resets mid-body, 503 HTML pages, empty
+  `404 server: legy`.
+
+M3 issues add endpoints as they need them; the engine's end-to-end tests run the real
+`line-service` → `line-api` → `line-protocol` stack against it
+([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)).
+
+Desktop integration tests that touch D-Bus run inside `dbus-run-session`, with an unlocked
+gnome-keyring or oo7-daemon for the keyring and an in-memory or temporary SQLCipher database for
+storage. The migration test applies every migration to an empty database
+([linux-platform.md §10](../prepare/linux-platform.md#10-testing-hooks-linux-specific)).
+
+## Layer 3: live checks (owner only)
+
+The owner settles the open protocol questions on a throwaway account
+([#50](https://github.com/haruki-nikaidou/line4linux/issues/50)): the QR login response and
+keychain hand-over on DESKTOPWIN, accepted app versions, `sync` revisions, decrypting one real v2
+1:1 message, one group message and one E2EE image against the
+[§15.3 vectors](../prepare/e2ee.md#153-known-answer-vectors-computed-for-this-page), the OBS token
+type and token rotation. Results go back into `docs/src/prepare/` with a source and date (hard
+rule 8). Recorded traffic, if any, is
+scrubbed before commit: tokens and cookies dropped, mids mapped to deterministic fakes, text and
+names replaced, E2EE chunks dropped or replaced with synthetic ones
+([line-protocol.md §10.2](../prepare/line-protocol.md#102-recorded-fixtures)).
+
+## Running the checks
+
+The dev shell provides the toolchain, native libraries (OpenSSL for native-tls and SQLCipher,
+gpui-ce's Wayland/X11/Vulkan/font libraries) and `mdbook`. Run everything inside it:
+
+```sh
+nix develop -c scripts/check.sh
+```
+
+`scripts/check.sh` runs, and stops at the first failure:
+
+1. `cargo fmt --all --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
+3. `cargo test --workspace`
+4. `cargo sqlx prepare --check --workspace` (once `.sqlx/` exists)
+5. `mdbook build docs`, failing if it prints any `WARN` line
+
+While working on one crate, check only that crate:
+
+```sh
+nix develop -c cargo clippy -p <crate> --all-targets -- -D warnings
+nix develop -c cargo test -p <crate>
+nix develop -c mdbook build docs
+```
