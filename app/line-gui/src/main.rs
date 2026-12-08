@@ -2,9 +2,9 @@
 
 mod app;
 mod strings;
+pub mod system;
 mod theme;
 mod views;
-pub mod system;
 
 use anyhow::Context as _;
 use system::ipc;

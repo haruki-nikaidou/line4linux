@@ -56,6 +56,7 @@ serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) a
 | Desktop | **Wayland first.** The owner runs a wlroots-style compositor (Hyprland/Sway/niri) on NixOS. X11 is best-effort. Do not assume GNOME or KDE: the tray, notification actions, badges and the keyring provider all vary. |
 | Upstream code | linejs, softnetics/line-rs and the other clients are **references**. We write our own crates. Short copies from MIT/BSD/Apache-2.0 sources must keep attribution (see Hard rules). |
 | Daemon ↔ GUI IPC | Unix domain socket in `$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/`, carrying postcard messages over a tokio-util `LengthDelimitedCodec`. Media crosses as file paths, not bytes. |
+| Async traits | The `line-api` traits (`AuthApi`, `TalkApi`, `E2eeKeyApi`, `ReqSeqSource`) use the **`async_trait` macro**, not return-position `impl Future`, and so do their implementations. Other crates may use either. |
 | Storage | SQLite via sqlx, **encrypted with SQLCipher from day one**. The raw 256-bit DB key lives in Secret Service. |
 | Credentials | Secret Service via `oo7`: tokens, certificate, E2EE identity keys, DB key. They are never written to disk in plaintext and never logged. **A provider is required**: without one the daemon refuses to log in and explains how to set one up (no passphrase or plaintext file fallback). |
 | App ID | `io.github.haruki_nikaidou.Line4Linux` (frozen: keyring items, units, `.desktop` file, notifications). |

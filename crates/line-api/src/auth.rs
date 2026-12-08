@@ -8,6 +8,7 @@
 use std::fmt;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use line_core::{Mid, Profile, Redacted, Timestamp};
 use zeroize::Zeroizing;
 
@@ -22,6 +23,7 @@ use crate::error::ApiError;
 ///
 /// [`begin_login`]: AuthApi::begin_login
 /// [`continue_login`]: AuthApi::continue_login
+#[async_trait]
 pub trait AuthApi: Send + Sync {
     /// State of one login attempt between steps: the auth session id, the ephemeral E2EE key
     /// pair, the nonce and the poll budget. Dropping it abandons the attempt.
@@ -32,10 +34,10 @@ pub trait AuthApi: Send + Sync {
     ///
     /// `certificate` is the one saved from the last login; when the server still accepts it,
     /// the PIN step is skipped (§3.2 step 5).
-    fn begin_login(
+    async fn begin_login(
         &self,
         certificate: Option<Redacted<String>>,
-    ) -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
+    ) -> Result<LoginProgress<Self::LoginSession>, ApiError>;
 
     /// Runs the next step of the attempt in `session`:
     ///
@@ -50,27 +52,22 @@ pub trait AuthApi: Send + Sync {
     /// A long-poll window that ends without an answer (timeout, 408, 410) is
     /// [`LoginProgress::Waiting`]; once the server's `longPollingMaxCount` is used up the
     /// attempt fails with [`ApiError::LoginExpired`].
-    fn continue_login(
+    async fn continue_login(
         &self,
         session: Self::LoginSession,
-    ) -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
+    ) -> Result<LoginProgress<Self::LoginSession>, ApiError>;
 
     /// `refresh` on `/EXT/auth/tokenrefresh/v1` (§3.6). The result carries the new access token
     /// and, when the server rotated it, the new refresh token: store both.
-    fn refresh(
-        &self,
-        refresh_token: &Redacted<String>,
-    ) -> impl Future<Output = Result<Tokens, ApiError>> + Send;
+    async fn refresh(&self, refresh_token: &Redacted<String>) -> Result<Tokens, ApiError>;
 
     /// `reportRefreshedAccessToken` after a refresh, best effort (§3.6).
-    fn report_refreshed_token(
-        &self,
-        access_token: &Redacted<String>,
-    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+    async fn report_refreshed_token(&self, access_token: &Redacted<String>)
+    -> Result<(), ApiError>;
 
     /// Ends the session on the server: `logoutV2` on `/AS4`, `logoutZ` on `/RS4` as fallback
     /// (§3.7). Deleting the stored credentials is the engine's job.
-    fn logout(&self) -> impl Future<Output = Result<(), ApiError>> + Send;
+    async fn logout(&self) -> Result<(), ApiError>;
 }
 
 /// The outcome of one login step. Every variant but `Done` hands the session back for the

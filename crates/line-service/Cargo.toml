@@ -11,6 +11,7 @@ publish.workspace = true
 demo = []
 
 [dependencies]
+async-trait.workspace = true
 line-api.workspace = true
 line-core.workspace = true
 line-protocol.workspace = true

@@ -6,18 +6,21 @@
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use async_trait::async_trait;
+
 /// Issues request sequence numbers. Implemented by the engine on top of its database.
 ///
 /// Contract for implementations:
 /// - every value is persisted before `issue` returns it, so a restart never issues it again;
 /// - values strictly increase and are never reused for another request;
 /// - when the `i32` range is exhausted, `issue` fails instead of wrapping.
+#[async_trait]
 pub trait ReqSeqSource: Send + Sync {
     /// Why no value could be issued (for example a storage failure).
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// Issues and persists the next value.
-    fn issue(&self) -> impl Future<Output = Result<i32, Self::Error>> + Send;
+    async fn issue(&self) -> Result<i32, Self::Error>;
 }
 
 /// A request sequence number issued by a [`ReqSeqSource`]; the send methods of
@@ -67,6 +70,7 @@ impl Default for MemoryReqSeqSource {
 #[error("request sequence numbers exhausted")]
 pub struct ReqSeqExhausted;
 
+#[async_trait]
 impl ReqSeqSource for MemoryReqSeqSource {
     type Error = ReqSeqExhausted;
 

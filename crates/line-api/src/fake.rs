@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use async_trait::async_trait;
 use line_core::{Chat, ChatId, Contact, MessageId, Mid, PredefinedReaction, Profile, Redacted};
 use line_protocol::idl;
 use line_protocol::transport::TransportError;
@@ -356,6 +357,7 @@ fn unscripted(method: &str) -> ApiError {
     )))
 }
 
+#[async_trait]
 impl AuthApi for FakeLineApi {
     type LoginSession = FakeLoginSession;
 
@@ -395,6 +397,7 @@ impl AuthApi for FakeLineApi {
     }
 }
 
+#[async_trait]
 impl TalkApi for FakeLineApi {
     async fn get_profile(&self) -> Result<Profile, ApiError> {
         self.answer(ApiCall::GetProfile, |s| &mut s.get_profile)
@@ -533,6 +536,7 @@ impl TalkApi for FakeLineApi {
     }
 }
 
+#[async_trait]
 impl E2eeKeyApi for FakeLineApi {
     async fn get_own_public_keys(&self) -> Result<Vec<idl::E2EEPublicKey>, ApiError> {
         self.answer(ApiCall::GetOwnPublicKeys, |s| &mut s.get_own_public_keys)

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use async_trait::async_trait;
 use bytes::Bytes;
 use line_core::{ChatId, Mid};
 use line_protocol::idl;
@@ -15,54 +16,51 @@ use crate::error::ApiError;
 /// The E2EE key RPCs on TalkService (`/S4`). There is deliberately no
 /// `registerE2EEPublicKey`: this client never registers or rotates identity keys (AGENTS.md
 /// hard rule 6).
+#[async_trait]
 pub trait E2eeKeyApi: Send + Sync {
     /// `getE2EEPublicKeys`: our own registered public keys, to check the handed-over key.
-    fn get_own_public_keys(
-        &self,
-    ) -> impl Future<Output = Result<Vec<idl::E2EEPublicKey>, ApiError>> + Send;
+    async fn get_own_public_keys(&self) -> Result<Vec<idl::E2EEPublicKey>, ApiError>;
 
     /// `getE2EEPublicKey(mid, keyVersion, keyId)`: a peer's key by the id found in chunks.
-    fn get_public_key(
+    async fn get_public_key(
         &self,
         mid: &Mid,
         key_version: i32,
         key_id: i32,
-    ) -> impl Future<Output = Result<idl::E2EEPublicKey, ApiError>> + Send;
+    ) -> Result<idl::E2EEPublicKey, ApiError>;
 
     /// `negotiateE2EEPublicKey(mid)`: a peer's current key and the sealable content types.
-    fn negotiate_public_key(
-        &self,
-        mid: &Mid,
-    ) -> impl Future<Output = Result<idl::E2EENegotiationResult, ApiError>> + Send;
+    async fn negotiate_public_key(&self, mid: &Mid)
+    -> Result<idl::E2EENegotiationResult, ApiError>;
 
     /// `getLastE2EEPublicKeys(chatMid)`: the current key of every member of a group.
-    fn get_last_public_keys(
+    async fn get_last_public_keys(
         &self,
         chat: &ChatId,
-    ) -> impl Future<Output = Result<BTreeMap<Mid, idl::E2EEPublicKey>, ApiError>> + Send;
+    ) -> Result<BTreeMap<Mid, idl::E2EEPublicKey>, ApiError>;
 
     /// `getE2EEGroupSharedKey(keyVersion, chatMid, groupKeyId)`: a group key by id, wrapped
     /// for our key.
-    fn get_group_shared_key(
+    async fn get_group_shared_key(
         &self,
         chat: &ChatId,
         key_version: i32,
         group_key_id: i32,
-    ) -> impl Future<Output = Result<idl::E2EEGroupSharedKey, ApiError>> + Send;
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError>;
 
     /// `getLastE2EEGroupSharedKey(keyVersion, chatMid)`: the current group key.
-    fn get_last_group_shared_key(
+    async fn get_last_group_shared_key(
         &self,
         chat: &ChatId,
         key_version: i32,
-    ) -> impl Future<Output = Result<idl::E2EEGroupSharedKey, ApiError>> + Send;
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError>;
 
     /// `registerE2EEGroupKey`: creates or rotates a group key (after
     /// `E2EE_RECREATE_GROUP_KEY`, 99).
-    fn register_group_key(
+    async fn register_group_key(
         &self,
         registration: GroupKeyRegistration,
-    ) -> impl Future<Output = Result<idl::E2EEGroupSharedKey, ApiError>> + Send;
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError>;
 }
 
 /// Arguments of `registerE2EEGroupKey`: one wrapped copy of the new group key per member key.

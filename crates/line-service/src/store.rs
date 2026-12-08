@@ -92,11 +92,12 @@ impl<S: SyncRepo> StoreReqSeq<S> {
     }
 }
 
+#[async_trait::async_trait]
 impl<S: SyncRepo> line_api::ReqSeqSource for StoreReqSeq<S> {
     type Error = StoreError;
 
-    fn issue(&self) -> impl Future<Output = Result<i32, StoreError>> + Send {
-        self.store.next_req_seq(&self.counter)
+    async fn issue(&self) -> Result<i32, StoreError> {
+        self.store.next_req_seq(&self.counter).await
     }
 }
 

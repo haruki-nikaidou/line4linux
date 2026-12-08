@@ -12,10 +12,7 @@ use crate::system::fonts::{self, UiFont};
 use crate::system::ipc::{self, Bridge};
 use crate::system::keymap;
 use crate::system::store::Store;
-use crate::{
-    strings, theme,
-    views::root::RootView,
-};
+use crate::{strings, theme, views::root::RootView};
 
 /// Runs the gpui event loop until the last window closes. The daemon keeps running.
 pub fn run(bridge: Bridge) {

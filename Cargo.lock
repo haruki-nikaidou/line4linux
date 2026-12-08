@@ -4130,6 +4130,7 @@ dependencies = [
 name = "line-api"
 version = "0.0.1-alpha1"
 dependencies = [
+ "async-trait",
  "bytes",
  "line-core",
  "line-protocol",
@@ -4224,6 +4225,7 @@ dependencies = [
 name = "line-service"
 version = "0.0.1-alpha1"
 dependencies = [
+ "async-trait",
  "libsqlite3-sys",
  "line-api",
  "line-core",

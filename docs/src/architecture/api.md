@@ -18,8 +18,9 @@ Research this page is based on:
 
 ## Conventions
 
-- **Async traits** with return-position `impl Future<Output = Result<T, ApiError>> + Send`;
-  consumers are generic over them. `LineApi` is the blanket union of the three traits.
+- **Async traits** use the `async_trait` macro (owner decision), and so do their implementations:
+  `async fn` methods returning `Result<T, ApiError>`, boxed `Send` futures. Consumers are generic
+  over them. `LineApi` is the blanket union of the three traits.
 - **No token arguments on Talk/E2EE calls.** Implementations read the session's current access
   token and adopt `x-line-next-access` themselves (token store, #34). Refresh and report take
   the token they act on.
@@ -38,15 +39,16 @@ Research this page is based on:
 ## `AuthApi` (`line_api::auth`)
 
 ```rust
+#[async_trait]
 pub trait AuthApi: Send + Sync {
     type LoginSession: Send + 'static;
-    fn begin_login(&self, certificate: Option<Redacted<String>>)
-        -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
-    fn continue_login(&self, session: Self::LoginSession)
-        -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
-    fn refresh(&self, refresh_token: &Redacted<String>) -> impl Future<Output = Result<Tokens, ApiError>> + Send;
-    fn report_refreshed_token(&self, access_token: &Redacted<String>) -> impl Future<Output = Result<(), ApiError>> + Send;
-    fn logout(&self) -> impl Future<Output = Result<(), ApiError>> + Send;   // logoutV2, else logoutZ
+    async fn begin_login(&self, certificate: Option<Redacted<String>>)
+        -> Result<LoginProgress<Self::LoginSession>, ApiError>;
+    async fn continue_login(&self, session: Self::LoginSession)
+        -> Result<LoginProgress<Self::LoginSession>, ApiError>;
+    async fn refresh(&self, refresh_token: &Redacted<String>) -> Result<Tokens, ApiError>;
+    async fn report_refreshed_token(&self, access_token: &Redacted<String>) -> Result<(), ApiError>;
+    async fn logout(&self) -> Result<(), ApiError>;   // logoutV2, else logoutZ
 }
 
 pub enum LoginProgress<S> {
@@ -130,9 +132,10 @@ a `sync` future cancels the poll. Persisting revisions is the engine's job
 ## Request sequence numbers (`line_api::req_seq`)
 
 ```rust
+#[async_trait]
 pub trait ReqSeqSource: Send + Sync {          // implemented by the engine
     type Error: std::error::Error + Send + Sync + 'static;
-    fn issue(&self) -> impl Future<Output = Result<i32, Self::Error>> + Send;
+    async fn issue(&self) -> Result<i32, Self::Error>;
 }
 pub struct ReqSeq(/* private */);              // Copy; ReqSeq::next(&source).await?, get()
 pub struct MemoryReqSeqSource;                 // in-memory, tests only; ReqSeqExhausted at i32::MAX
