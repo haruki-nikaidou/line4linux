@@ -263,8 +263,8 @@ Evidence:
    (§7), so there is one session-bus connection stack.
 3. It handles Flatpak through the portal, so we would not need a rewrite if we ship a
    Flatpak later.
-4. Its host-side file backend (`file::UnlockedKeyring::load(path, secret)`) gives an
-   explicit opt-in fallback when no provider exists (§3.8).
+4. Its host-side file backend (`file::UnlockedKeyring::load(path, secret)`) could serve as
+   a no-provider fallback, but the owner chose to require a provider instead (§3.8).
 5. The same project's `oo7-daemon` is becoming the default provider on Fedora and is
    integrating with Plasma, so the client and provider are maintained together.
 
@@ -320,8 +320,9 @@ text/plain`), which sidesteps the KWallet UTF-8 limit.
 | `kind` | `session` \| `db-key` \| `e2ee-self` | — |
 | `version` | `1` | Lets us migrate the payload schema later. |
 
-Label (shown in keyring UIs; the UI is Japanese-only):
-`LINE for Linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`.
+Label (shown in keyring UIs; the UI is Japanese-only; no wording that suggests affiliation
+with LINE, owner decision 2026-12-08):
+`line4linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`.
 Example payload for `kind=session` (illustrative, no real values):
 
 ```json
@@ -374,8 +375,9 @@ Options:
 | B. oo7 **file backend on the host** at `$XDG_DATA_HOME/line4linux/secrets.keyring`, encrypted with a user-chosen passphrase that is asked for at each daemon start (the GUI passes it over IPC) | good | acceptable |
 | C. Plaintext file, 0600 | weak | best |
 
-**Recommendation:** A by default, B as an explicit opt-in setting
-(「パスフレーズで暗号化したファイルに保存」). Never C. Tests and CI should run
+**Decision (owner, 2026-12-08): require a provider.** Without one the daemon stays in a
+`NoSecretService` state, refuses to log in, and the GUI explains how to set up a provider
+(§2.1, §3.9). Options B and C are not implemented. Tests and CI should run
 `dbus-run-session` with an unlocked gnome-keyring or oo7-daemon, as the keyring store docs
 suggest for headless use.
 
@@ -779,7 +781,7 @@ Operational consequences:
 
 ```ini
 [Unit]
-Description=LINE for Linux daemon socket
+Description=line4linux daemon socket
 
 [Socket]
 ListenStream=%t/io.github.haruki_nikaidou.Line4Linux/daemon.sock
@@ -796,7 +798,7 @@ socket activation finds it without `Service=`):
 
 ```ini
 [Unit]
-Description=LINE for Linux background service
+Description=line4linux background service
 Requires=io.github.haruki_nikaidou.Line4Linux.Daemon.socket
 After=io.github.haruki_nikaidou.Line4Linux.Daemon.socket graphical-session.target
 PartOf=graphical-session.target
@@ -1028,9 +1030,8 @@ Plan:
   setup; §2.1), add the `inline-reply` action with
   `x-kde-reply-placeholder-text = "返信…"` and handle `NotificationReplied` as a `Send`.
 - If it contains `actions` (mako, dunst, swaync, GNOME, KDE), offer `default` (open the
-  chat) and optionally `mark-read` (「既読にする」). Sending a read receipt from a
-  notification action needs care: LINE shows the sender "既読". Whether to offer it, and
-  whether opt-in, is still open (§12).
+  chat) and `mark-read` (「既読にする」). LINE shows the sender "既読" for it; the owner
+  decided on 2026-12-08 to always offer it.
 - With dunst, users trigger actions with the middle click by default (§2.1); the body
   must make sense without any action.
 - Replace per-chat notifications with `replaces_id` to avoid floods.
@@ -1296,7 +1297,6 @@ All return `Option<PathBuf>`. There are no app-specific helpers (those are in
 |---|---|---|
 | `$XDG_DATA_HOME/line4linux/line4linux.db` (+ `-wal`, `-shm`) | messages, contacts, keys cache | dir 0700, files 0600 |
 | `$XDG_DATA_HOME/line4linux/media/` | user-saved or pinned media, e.g. 「保存」 | 0700 |
-| `$XDG_DATA_HOME/line4linux/secrets.keyring` | only with fallback B (§3.8) | 0600 |
 | `$XDG_CACHE_HOME/line4linux/{thumbs,media,stickers,avatars}/` | evictable cache, indexed by `media_cache` | 0700 |
 | `$XDG_CONFIG_HOME/line4linux/config.toml` | UI prefs, OKLCH palette ([ui-oklch.md](ui-oklch.md)) | 0600 |
 | `$XDG_STATE_HOME/line4linux/logs/` | rolling file logs when not under journald | 0700 |
@@ -1387,7 +1387,7 @@ recommendations):
 | `native-tls` | `0.2` | keep only if code uses it directly (reqwest already enables it) | hygiene |
 | `aws-lc-rs` | `1` | keep (C compiler only) | E2EE crypto ([e2ee.md](e2ee.md)) |
 | `dirs` | `7` | keep | §9.1 |
-| `license` | `AGPL-3` | SPDX is `AGPL-3.0-only` or `AGPL-3.0-or-later` | crates.io and cargo-deny want SPDX |
+| `license` | `AGPL-3` | `AGPL-3.0-only` (owner decision 2026-12-08) | crates.io and cargo-deny want SPDX |
 
 All MSRVs above (sqlx 1.94, oo7 1.95, zbus 6 1.89) are at or below our toolchain 1.100.
 
@@ -1410,20 +1410,20 @@ Resolved by the owner on 2026-12-03:
 - Login → **QR + PIN only**; no password storage (§3.5).
 - MVP scope → **no OpenChat, calls, LIFF or VOOM** (schema has no Square columns, §4.6).
 
+Resolved by the owner on 2026-12-08:
+
+- ~~TLS backend~~ → **keep native-tls/OpenSSL** for reqwest.
+- ~~Read receipts from notification actions~~ → **always offer** 「既読にする」 (§7.1).
+- ~~No-provider fallback~~ → **require a Secret Service provider** (§3.8).
+- Branding → user-visible names say line4linux, not "LINE for Linux" (§3.6, §5.1).
+
 Still open:
 
-1. **TLS backend**: keep native-tls/OpenSSL (current) or switch reqwest to rustls+aws-lc?
-   OpenSSL stays linked either way because SQLCipher uses libcrypto. Does LINE's TLS
-   fingerprinting care? See [line-api.md](line-api.md). **[UNVERIFIED]**
-2. **Read receipts from notification actions**: sending 既読 from 「既読にする」 is a
-   visible social signal. Should it be opt-in?
-3. **No-provider fallback** (§3.8): is the passphrase-encrypted file acceptable, or should
-   we hard-require a Secret Service provider? With SQLCipher decided, the DB key also
-   depends on this.
-4. **gpui-ce 0.3.0 vs main**: `activate_with_token` is confirmed on main only (§7.6).
-5. **Two zbus majors** (ksni on zbus 5): extra compile time and binary size; watch for a
+1. **gpui-ce 0.3.0 vs main**: `activate_with_token` is confirmed on main only (§7.6).
+   [gpui-ce.md §3.5](gpui-ce.md) cites it in the 0.3.0 crate source; verify with a build.
+2. **Two zbus majors** (ksni on zbus 5): extra compile time and binary size; watch for a
    ksni release on zbus 6.
-6. **systemd hardening on user units**: namespace options need unprivileged user
+3. **systemd hardening on user units**: namespace options need unprivileged user
    namespaces. Test on NixOS before enabling them.
 
 Risks (no decision needed):

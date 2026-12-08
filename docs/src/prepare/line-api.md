@@ -1039,7 +1039,7 @@ Operation struct is the same on native, so we assume the same meaning
 | **55** | `NOTIFIED_READ_MESSAGE` | chatMid | reader mid | messageId | read receipt from someone else |
 | 60 / 61 | `NOTIFIED_JOIN_CHAT` / `NOTIFIED_LEAVE_CHAT` | chatMid (61: either order, check the prefix) | member mid | | membership |
 | 62 | `NOTIFIED_TYPING` | | | | typing indicator **[UNVERIFIED params]** |
-| **64 / 65** | `DESTROY_MESSAGE` / `NOTIFIED_DESTROY_MESSAGE` (unsend) | chatMid | messageId | | remove the message |
+| **64 / 65** | `DESTROY_MESSAGE` / `NOTIFIED_DESTROY_MESSAGE` (unsend) | chatMid | messageId | | mark the message as unsent (送信取消); line4linux keeps the local copy (owner decision 2026-12-08) |
 | 73–77 | `NOTIFIED_E2EE_KEY_EXCHANGE_REQ/RESP`, `…_MESSAGE_RESEND_REQ/RESP`, `NOTIFIED_E2EE_KEY_UPDATE` | | | | see e2ee.md |
 | 121 / 122 | `UPDATE_CHAT` / `NOTIFIED_UPDATE_CHAT` | chatMid | | | re-fetch the chat |
 | 120 | `CREATE_CHAT` | chatMid | | | |
@@ -1184,8 +1184,10 @@ also says EXPIRED), so it only accepts them in auth contexts
 
 ### 7.3 Recommendation for Rust codegen (line-protocol crate)
 
-Do not generate the whole 2,843-type schema. Use a **curated, checked-in IDL
-subset** with readable names:
+**Decided (owner, 2026-12-08).** Do not generate the whole 2,843-type schema. Use a
+**curated, checked-in IDL subset** with readable names. It is our own file; upstream IDL
+files are not vendored wholesale, except to start a rewrite from one or to carry a custom
+patch:
 
 1. Start from `chrline.thrift`'s readable names and service signatures
    (TalkService, AuthService, SyncService, SecondaryQrCodeLoginService,

@@ -38,7 +38,7 @@ X11), and the UI is Japanese only. Status: the research is done
    directory is git-ignored, so search it with ignore rules disabled. Treat it as
    read-only.
 
-## Owner decisions (2026-12-03): ask the owner before changing any of these
+## Owner decisions (2026-12-03, 2026-12-08): ask the owner before changing any of these
 
 | Topic | Decision |
 |---|---|
@@ -51,12 +51,17 @@ X11), and the UI is Japanese only. Status: the research is done
 | Upstream code | linejs, softnetics/line-rs and the other clients are **references**. We write our own crates. Short copies from MIT/BSD/Apache-2.0 sources must keep attribution (see Hard rules). |
 | Daemon ↔ GUI IPC | Unix domain socket in `$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/`, carrying postcard messages over a tokio-util `LengthDelimitedCodec`. Media crosses as file paths, not bytes. |
 | Storage | SQLite via sqlx, **encrypted with SQLCipher from day one**. The raw 256-bit DB key lives in Secret Service. |
-| Credentials | Secret Service via `oo7`: tokens, certificate, E2EE identity keys, DB key. They are never written to disk in plaintext and never logged. |
+| Credentials | Secret Service via `oo7`: tokens, certificate, E2EE identity keys, DB key. They are never written to disk in plaintext and never logged. **A provider is required**: without one the daemon refuses to log in and explains how to set one up (no passphrase or plaintext file fallback). |
 | App ID | `io.github.haruki_nikaidou.Line4Linux` (frozen: keyring items, units, `.desktop` file, notifications). |
 | Platform | Linux only. No code paths for Windows or macOS. |
 | Language | Japanese UI only. No i18n framework yet. |
 | Colours | An OKLCH palette the owner can edit, from a theme file. |
-| Sources | Pinned permalinks plus clone commands. The Thrift IDL is **not vendored yet**: propose vendoring it (linejs `line.thrift`, MIT, or CHRLINE-Thrift, Apache-2.0) when the codegen work starts. |
+| Branding | Nothing may suggest affiliation with LINE / LY Corporation: the accent is shifted away from LINE green `#06C755`, no LINE marks, user-visible names (keyring labels, unit descriptions, window titles) say line4linux. |
+| Local behaviour | Wire behaviour copies the official client; local behaviour does not have to. Example: a message the sender unsent stays in the local database, marked 送信取消. |
+| Notifications | The 「既読にする」 action is always offered when the notification server supports actions, and it sends a read receipt. |
+| TLS | reqwest uses native-tls (OpenSSL). |
+| Distribution | No release binaries. Source and the Nix flake only. |
+| Sources | Pinned permalinks plus clone commands. Upstream IDLs are **not vendored**: the codegen input is our own curated, checked-in IDL subset (readable names from `chrline.thrift`, field ids from linejs `thrift.ts`, login structs from CHRLINE-Thrift) with a provenance comment per struct ([`line-api.md` §7.3](docs/src/prepare/line-api.md)). Copy an upstream file in only to start a rewrite from it or to carry a custom patch. |
 
 Integrator defaults (from the research; changing them needs no owner approval, but update this file):
 UI widgets come from `gpui_ce_components` 0.3.0, except the message bubble and composer, which
@@ -69,9 +74,9 @@ user and stops, with no automatic retry ([`line-api.md` §1.1.1](docs/src/prepar
 
 ## Workspace manifest status
 
-The workspace `Cargo.toml` still has the original dependency set. The research recommends the
-changes below, but they have **not been applied**; the owner has not approved them yet. Until they
-land, a workspace build gets HTTP/1.1-only reqwest and plain, unencrypted SQLite.
+The workspace `Cargo.toml` still has the original dependency set. The owner **approved** the
+changes below on 2026-12-08 (licence: `AGPL-3.0-only`), but they have **not been applied yet**.
+Until they land, a workspace build gets HTTP/1.1-only reqwest and plain, unencrypted SQLite.
 
 | Change | Why | Source |
 |---|---|---|
@@ -79,7 +84,7 @@ land, a workspace build gets HTTP/1.1-only reqwest and plain, unencrypted SQLite
 | sqlx: `default-features = false`, `sqlite-bundled` instead of `sqlite`, drop `tls-native-tls`; add `libsqlite3-sys` with `bundled-sqlcipher` | SQLCipher (verified by a throwaway probe build, not by this workspace) | [`linux-platform.md` §4.1, §4.8](docs/src/prepare/linux-platform.md) |
 | add `gpui_ce_platform =0.3.0` (required) and `gpui_ce_components =0.3.0`; pin `gpui-ce =0.3.0` | gpui-ce has no platform backend without it | [`gpui-ce.md` §2, §8.1](docs/src/prepare/gpui-ce.md) |
 | add `oo7`, `zbus` 6, `tokio-util` (codec), `postcard`, `serde`/`serde_json`, `sd-notify`, `tracing-journald`, `zeroize`, `base64`, `qrcode` | keyring, notifications, IPC, systemd, secrets, QR login | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md), [`e2ee.md` §17](docs/src/prepare/e2ee.md), [`line-api.md` §8](docs/src/prepare/line-api.md) |
-| `license = "AGPL-3"` → `AGPL-3.0-only` or `AGPL-3.0-or-later` | not a valid SPDX identifier | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md) |
+| `license = "AGPL-3"` → `AGPL-3.0-only` | not a valid SPDX identifier | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md) |
 
 ## Architecture
 

@@ -1123,7 +1123,7 @@ High-level only. VOOM / Notes / Albums are **out of the MVP scope** (owner decis
 | **Native Thrift surface only**; no Chrome gateway backend | everything in §§1–8 is in scope; [chrome-gateway.md](./chrome-gateway.md) is reference material only (LINE for Chrome ends 2027-01-26, [ケータイ Watch][chrome-eol]) |
 | **Default device type `DESKTOPWIN`**, configurable | default paths `/S4` + `/SYNC4` (compact), `sync` not `fetchOps`; `x-line-application` / app version per [line-api.md](./line-api.md); `/enc` not used (§4.2) |
 | **Own `line-protocol` crate on `native-tls` + `aws-lc-rs`, Thrift types generated from the IDL**; softnetics/line-rs is reference only, small pieces may be copied with MIT attribution | §9.1 / §9.2 below; line-rs is cited prior art, not a dependency |
-| IDL **not vendored yet** (pinned links); the codegen work will propose vendoring linejs `line.thrift` (MIT) or CHRLINE-Thrift (Apache-2.0) | §9.1 generator input |
+| IDL source (owner, 2026-12-08): our own **curated, checked-in IDL subset** ([line-api.md §7.3](./line-api.md)) with a provenance comment per struct; upstream IDL files are **not vendored**, except to start a rewrite from one or to carry a custom patch | §9.1 generator input |
 | Daemon↔GUI: Unix socket, length-delimited `postcard` frames; SQLite encrypted with SQLCipher, key in Secret Service; app id `io.github.haruki_nikaidou.Line4Linux` | not protocol topics; relevant here only in that the sync cursor and `reqSeq` (§5.4) live in that encrypted DB and tokens in Secret Service |
 | Round 2: **MVP excludes** OpenChat/Square, calls, in-app LIFF, VOOM/Notes/Albums; **login = QR + PIN only** (certificate reuse skips the PIN), no e-mail/password; **device identity copies the official LINE for Windows client** (`update_info.json`), never ANDROID/IOS | §5.7, §8 and push service 3 are reference only; `/SQ1`, `/SQLV1`, `/LIFF1`, `/V4`, timeline paths are not in the MVP generator allow-list; header values in §3.1 come from line-api.md. Trade-off: the session looks like a real Windows PC in 「ログイン中の端末」, so the user can tell it apart less easily |
 | Integrator default: event sync = long-poll `/SYNC4` first, push later | §6.6 recommendation |
@@ -1144,7 +1144,7 @@ input for a stock Thrift compiler** without cleanup, but a lenient parser handle
 parses the whole file at runtime with a ~500-line hand-written parser that maps `_any` to an
 inferred type and lets later duplicates override earlier ones
 ([line-rs thrift/schema.rs L1-L300][lr-schema]). linejs and line-rs are MIT, CHRLINE-Thrift is
-Apache-2.0: vendoring an IDL (with attribution) into this AGPL-3 repo is permitted.
+Apache-2.0: copying IDL excerpts (with attribution) into this AGPL-3 repo is permitted.
 
 | Option | Compact | Binary | TMC | Fits our transport | Cost / risk |
 |---|---|---|---|---|---|
@@ -1175,8 +1175,8 @@ only per the owner decision). What it shows, and what we take from it:
 tree as the common intermediate** (option 3; matches the owner decision).
 
 - TMC (needed for push, §2) is supported by no codegen crate; we own a codec anyway.
-- Generator input: an IDL pinned by SHA — line-rs's `resources/line.thrift` (superset of
-  linejs's) or linejs's; vendoring with attribution is proposed when codegen starts (§9.0).
+- Generator input: our curated IDL subset (owner decision 2026-12-08, [line-api.md §7.3](./line-api.md)),
+  checked in with per-struct provenance; no wholesale upstream IDL is vendored (§9.0).
   Parse with our own lenient parser in `build.rs` (duplicates: last definition wins, like
   line-rs; `_any` → `Value`).
 - LINE's schema is extracted from obfuscated APKs (`Pb1_X7`, `Pb1_C13154r6`...), changes

@@ -584,9 +584,9 @@ future (not MVP): line-webview helper for LIFF (see webview.md)
 Fixed facts: native Thrift surface only (no Chrome gateway backend); default
 device DESKTOPWIN (configurable); app ID `io.github.haruki_nikaidou.Line4Linux`;
 line-rs and the other repos are references only, listed as pinned links plus
-clone commands in [sources.md](./sources.md), never vendored. The Thrift IDL
-is not vendored yet either: when codegen starts, that work will propose
-vendoring linejs `line.thrift` (MIT) or CHRLINE-Thrift (Apache-2.0).
+clone commands in [sources.md](./sources.md), never vendored. Upstream Thrift IDLs
+are not vendored either (owner decision 2026-12-08): the codegen input is our own
+curated IDL subset with per-struct provenance ([line-api.md §7.3](./line-api.md)).
 
 | Our crate | Kind | Prior art to model it on | Notes |
 |---|---|---|---|
@@ -645,9 +645,9 @@ owns them):
 5. **`/enc` vs plain TLS.** linejs#280 is unresolved. Does every device type
    accept plain TLS Thrift on `legy.line-apps.com` today? line-rs claims yes.
    Verify with a live test account before committing.
-6. **ToS exposure.** Distributing an unofficial client may violate Ch.1 §15(5)
-   and (6) and Ch.2 §3. Do we warn users only, or also avoid publishing release
-   binaries? Is legal review needed?
+6. ~~**ToS exposure.**~~ **Resolved (owner, 2026-12-08):** no release binaries are
+   published; the project ships source and a Nix flake only. Users still see the
+   ToS-risk notice before the first login (§4.4 rule 7).
 7. ~~**E2EE security UX.**~~ **Resolved (owner, 2026-12-03):** chats that
    fall back to plaintext ask once, then show a persistent
    「暗号化されていません」 badge. Remaining (optional, post-MVP): replay/reorder

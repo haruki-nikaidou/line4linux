@@ -28,7 +28,7 @@ commands to fetch the reference code locally.
 | Linux plumbing | <ul><li>`oo7` for Secret Service.</li><li>sqlx 0.9 with **SQLCipher**, verified by a probe build.</li><li>A systemd user socket plus a `Type=notify` daemon.</li><li>A Unix socket with postcard frames for IPC.</li><li>zbus for notifications, `ksni` for the tray.</li></ul> | [linux-platform.md](./linux-platform.md) |
 | Risk | Unofficial clients break the LY Corporation Terms of Use. Observed triggers for bans or forced logouts: repeated logins, fast polling with wrong revisions, and request bursts. | [prior-art.md §4](./prior-art.md) |
 
-## Owner decisions (2026-12-03)
+## Owner decisions (2026-12-03, 2026-12-08)
 
 [`AGENTS.md`](https://github.com/haruki-nikaidou/line4linux-rs/blob/main/AGENTS.md)
 repeats this list for coding agents. Keep the two in sync.
@@ -45,7 +45,14 @@ repeats this list for coding agents. Keep the two in sync.
 | Storage | SQLite + SQLCipher; the DB key lives in Secret Service. |
 | App ID | `io.github.haruki_nikaidou.Line4Linux` |
 | Desktop | Wayland first (the owner runs a wlroots-style compositor on NixOS). X11 is best-effort. |
-| Sources | Pinned links plus clone commands. Nothing is vendored yet. |
+| Sources | Pinned links plus clone commands. Upstream IDLs are not vendored (2026-12-08): the codegen input is our own curated, checked-in IDL subset with a provenance comment per struct. An upstream file is copied in only to start a rewrite from it or to carry a custom patch. |
+| Workspace manifest | The recommended dependency changes are approved (2026-12-08). Licence: `AGPL-3.0-only`. |
+| Notification 「既読にする」 | Always offered when the notification server supports actions; it sends a read receipt (2026-12-08). |
+| No Secret Service provider | Require one: the daemon refuses to log in and tells the user how to set one up. No passphrase file, no plaintext file (2026-12-08). |
+| TLS backend | Keep native-tls (OpenSSL) for reqwest (2026-12-08). |
+| Branding | Avoid anything that suggests affiliation with LINE / LY Corporation: shift the accent away from LINE green, no LINE marks, user-visible names say line4linux (2026-12-08). |
+| Release binaries | Never published. Source and the Nix flake only (2026-12-08). |
+| Local behaviour | Local behaviour need not copy the official client, e.g. a message the sender unsent stays in the local database, marked 送信取消 (2026-12-08). Wire behaviour still copies the official client. |
 
 ## Pages
 
@@ -83,12 +90,9 @@ repeats this list for coding agents. Keep the two in sync.
 | # | Question | Page |
 |---|---|---|
 | 1 | Is LIFF wanted in the client at all after the MVP, and should it be a separate `line-webview` crate or a second binary? | [webview.md §7](./webview.md) |
-| 2 | Should the 「既読にする」 notification action send a read receipt, and should that be opt-in? | [linux-platform.md §12](./linux-platform.md) |
-| 3 | When no Secret Service provider is running: allow a passphrase-encrypted file, or require a provider? | [linux-platform.md §12](./linux-platform.md) |
-| 4 | TLS backend: keep native-tls/OpenSSL, or switch reqwest to rustls on aws-lc? (OpenSSL stays linked for SQLCipher either way.) | [linux-platform.md §12](./linux-platform.md) |
-| 5 | Which IDL to pin for codegen (linejs `thrift.ts`/`line.thrift`, or line-rs's superset), and when to vendor it. | [line-protocol.md §9](./line-protocol.md), [line-api.md §7](./line-api.md) |
-| 6 | Brand: keep LINE green as the accent and the bubble colours close to LINE's? | [ui-oklch.md §8](./ui-oklch.md) |
-| 7 | Publishing release binaries given the Terms of Use, and whether a legal review is needed. | [prior-art.md §6](./prior-art.md) |
+
+Resolved on 2026-12-08 (recorded in the table above): the 「既読にする」 action, the
+no-provider fallback, the TLS backend, the IDL source, branding and release binaries.
 
 ### Need one live test on a throwaway account (run manually by the owner)
 

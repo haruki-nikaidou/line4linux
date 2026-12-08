@@ -260,7 +260,9 @@ relative colors), adopt linebender `color` 0.3 for parsing only.
 Design intent:
 
 - The neutrals are slightly green-tinted (H 150, C ≤ 0.012) so they harmonize with LINE green.
-- The brand fill keeps the exact LINE green.
+- The brand fill keeps the exact LINE green. **Superseded (owner, 2026-12-08):** nothing may suggest affiliation with
+  LINE, so `accent*`, `bubble_self` and `unread_badge` must move away from `#06C755`. The tables below are the
+  pre-decision proposal; re-derive those tokens and re-run the §5.3 contrast checks.
 - Small green text and white-label buttons use a darker `accent_strong`, because white on `#06C755` is only
   **2.26:1**.
 - Contrast targets follow **WCAG 2.2**: 4.5:1 for text (SC 1.4.3), 7:1 for body/message text (SC 1.4.6, AAA),
@@ -551,14 +553,13 @@ reports `NoPreference`, which it maps to `Light`. Our theme setting therefore al
 
 ## 8. Open questions / risks
 
-1. **Brand color use.** The LINE brand guideline restricts the use of its marks and colors in co-branding contexts. An
-   unofficial client using exact LINE green may suggest affiliation. The owner should decide whether to keep
-   `#06C755` or shift the accent slightly (e.g. H 155, L 0.70). The palette is built so that only `accent*`,
-   `bubble_self` and `unread_badge` change.
+1. ~~**Brand color use.**~~ **Resolved (owner, 2026-12-08):** avoid anything that suggests affiliation. Shift the
+   accent away from `#06C755` (e.g. H 155, L 0.70 as a starting point). Only `accent*`, `bubble_self` and
+   `unread_badge` change.
 2. **APCA versus WCAG 2.x.** We target WCAG 2.2 ratios. Should we also enforce APCA thresholds? If so, dark `danger`
    and `text_muted` need more lightness.
-3. **Bubble colors.** Light `bubble_self` here is a pale green (`#A9EBAB`). LINE's actual desktop bubble colors were
-   not measured **[UNVERIFIED]**. Should we mimic LINE or differentiate?
+3. ~~**Bubble colors.**~~ **Resolved (owner, 2026-12-08):** differentiate from LINE rather than mimic it (same
+   decision as 1).
 4. **Wide gamut.** gpui renders in sRGB. There is no Display-P3 output, so OKLCH values beyond sRGB are always
    mapped down. That is acceptable but means the editor's "max chroma" depends on hue.
 5. ~~**Font choice**~~ **Resolved 2026-12-03 (integrator default):** use the system's Noto Sans CJK JP as the
