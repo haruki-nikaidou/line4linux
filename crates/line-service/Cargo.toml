@@ -1,6 +1,31 @@
 [package]
 name = "line-service"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+# Synthetic in-memory `DemoBackend` for `line-daemon --demo`.
+demo = []
 
 [dependencies]
+line-api.workspace = true
+line-core.workspace = true
+line-protocol.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+# Only `tests/sqlcipher.rs` uses sqlx in M1 (no storage implementation yet).
+sqlx.workspace = true
+# Not used directly: turns on `bundled-sqlcipher` for sqlx's libsqlite3-sys through feature unification.
+libsqlite3-sys.workspace = true
+
+[lints]
+workspace = true

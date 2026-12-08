@@ -1,14 +1,33 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! The daemon engine's contracts and their in-memory fakes.
+//!
+//! - [`backend`]: [`Backend`], what `line-daemon` serves over IPC.
+//! - [`secret`]: [`SecretStore`], credentials in the Secret Service, and [`FakeSecretStore`].
+//! - [`store`]: storage repository traits ([`Store`]) and [`FakeStore`].
+//! - [`sync`]: [`EventSource`], one batch of sync operations plus the new cursor,
+//!   [`LongPollSource`] over `line_api::TalkApi::sync`, and [`FakeEventSource`]. Errors are
+//!   `line_api::ApiError`; `reqSeq` values reach `line-api` through [`StoreReqSeq`].
+//! - `demo` (feature `demo`): `DemoBackend`, a deterministic synthetic [`Backend`].
+//!
+//! Contract: `docs/src/architecture/service.md`.
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod backend;
+pub mod secret;
+pub mod store;
+pub mod sync;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+#[cfg(feature = "demo")]
+pub mod demo;
+
+pub use backend::{Backend, EVENT_CHANNEL_CAPACITY};
+pub use secret::{AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore};
+pub use store::{
+    AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, Store, StoreError,
+    StoreReqSeq, SyncChange, SyncRepo, TALK_REQ_SEQ_COUNTER, Upsert,
+};
+pub use sync::{
+    EventSource, FakeEventFeed, FakeEventSource, LongPollSource, Resync, SYNC_BATCH_COUNT,
+    SyncBatch, SyncCursor,
+};
+
+#[cfg(feature = "demo")]
+pub use demo::{DemoBackend, DemoConfig, Fixtures};
