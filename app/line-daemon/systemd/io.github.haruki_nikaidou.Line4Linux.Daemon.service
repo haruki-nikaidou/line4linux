@@ -1,0 +1,54 @@
+# line4linux background service (docs/src/prepare/linux-platform.md §5.1,
+# docs/src/architecture/README.md). Same base name as the .socket unit, so socket
+# activation finds it without Service=.
+#
+# Milestone M1 has no LINE engine yet: line-daemon without --demo exits with status 64.
+# To run the demo backend under systemd, add a drop-in (systemctl --user edit):
+#   [Service]
+#   ExecStart=
+#   ExecStart=%h/.cargo/bin/line-daemon --demo
+[Unit]
+Description=line4linux background service
+Requires=io.github.haruki_nikaidou.Line4Linux.Daemon.socket
+After=io.github.haruki_nikaidou.Line4Linux.Daemon.socket graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+# Where `cargo install --path app/line-daemon` puts the binary. A package (the Nix flake
+# package is issue #53) must rewrite this line to the installed path.
+ExecStart=%h/.cargo/bin/line-daemon
+Restart=on-failure
+RestartSec=3s
+# 64: usage error or no engine; 75: another instance holds the lock or the socket.
+# Restarting cannot fix either.
+RestartPreventExitStatus=64 75
+TimeoutStopSec=10s
+
+# Hardening that works in user units without user namespaces. Checked on NixOS
+# (systemd 262, 2026-12-08): `line-daemon --demo` ran with exactly these options as a
+# socket-activated transient user unit (systemd-run --user --socket-property=...), sent
+# READY=1, served an IPC client and stopped cleanly on SIGTERM. Outgoing network access
+# is not exercised until the LINE engine exists.
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# AF_NETLINK: glibc getaddrinfo() with AI_ADDRCONFIG uses it.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Left out:
+# - MemoryDenyWriteExecute=: inherited by anything the daemon forks; GPU and software
+#   renderers JIT (linux-platform.md §5.1, §7.7). The GUI is launched through systemd
+#   instead, but nothing has verified the option against the M3 engine yet.
+# - ProtectSystem=, ProtectHome=, PrivateTmp= and the other mount-namespace options:
+#   in user units they implicitly enable PrivateUsers= and need ReadWritePaths= for the
+#   database, cache, state and runtime directories, which the M3 engine has not fixed yet.
+
+[Install]
+WantedBy=graphical-session.target

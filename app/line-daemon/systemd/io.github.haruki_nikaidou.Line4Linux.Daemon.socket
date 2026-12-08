@@ -1,0 +1,14 @@
+# line4linux daemon socket (docs/src/prepare/linux-platform.md §5.1). The first connect()
+# from line-gui starts io.github.haruki_nikaidou.Line4Linux.Daemon.service.
+[Unit]
+Description=line4linux daemon socket
+
+[Socket]
+# Must match line_ipc::RuntimeDir: $XDG_RUNTIME_DIR/<App ID>/daemon.sock.
+ListenStream=%t/io.github.haruki_nikaidou.Line4Linux/daemon.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
