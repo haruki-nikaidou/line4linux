@@ -1,6 +1,26 @@
 [package]
 name = "line-ipc"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
+line-core.workspace = true
+serde.workspace = true
+postcard.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+dirs.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -706,7 +706,7 @@ pub fn socket_path() -> PathBuf {   // $XDG_RUNTIME_DIR/<APP_ID>/daemon.sock (pr
 }
 pub fn framed(s: UnixStream) -> Framed<UnixStream, LengthDelimitedCodec> {
     LengthDelimitedCodec::builder().length_field_type::<u32>()   // big-endian u32 prefix (default)
-        .max_frame_length(8 << 20).new_framed(s)                 // explicit cap; media never inline
+        .max_frame_length(16 << 20).new_framed(s)                // explicit 16 MiB cap; media never inline
 }
 #[derive(Serialize, Deserialize)] pub enum Command { SendText { chat: ChatId, text: String, client_id: Uuid },
     LoadOlder { chat: ChatId, before: MessageId }, MarkRead { chat: ChatId, upto: MessageId }, /* … */ }
@@ -779,8 +779,10 @@ Rules:
   rather than retrying forever.
 - **Framing details.** `LengthDelimitedCodec` defaults to a big-endian `u32` length header
   ([module docs](https://docs.rs/tokio-util/latest/tokio_util/codec/length_delimited/index.html)) and a max frame
-  length of 8 MB ([`Builder::max_frame_length`](https://docs.rs/tokio-util/latest/tokio_util/codec/length_delimited/struct.Builder.html#method.max_frame_length)).
-  Set the cap explicitly on both ends, since media never travels inline.
+  length of 8 MiB ([`Builder::max_frame_length`](https://docs.rs/tokio-util/latest/tokio_util/codec/length_delimited/struct.Builder.html#method.max_frame_length)).
+  `line-ipc` sets the cap explicitly to **16 MiB** on both ends, the value in
+  [linux-platform.md §6.2](linux-platform.md#62-decision-resolved-2026-12-03-uds--lengthdelimitedcodec--postcard-crate-line-ipc);
+  media never travels inline.
 - **Paging.**
   1. `views/timeline` sees the top of the list via `set_scroll_handler`.
   2. It sends `Command::LoadOlder{chat, before}`.
