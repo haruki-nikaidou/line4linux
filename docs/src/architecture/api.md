@@ -1,0 +1,257 @@
+# line-api contract and errors
+
+`line-api` is the typed LINE service surface the engine (`line-service`) consumes: login, token
+refresh and logout, the TalkService/SyncService calls, and the E2EE key RPCs, plus `ApiError`, the
+one error type they return. Code: `crates/line-api/src/`. In milestone M1 the crate holds the
+contract and a scripted fake; the implementations over the byte-level
+[`RpcTransport`](transport.md) are milestone M3 (issues
+[#34](https://github.com/haruki-nikaidou/line4linux/issues/34)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)).
+
+Research this page is based on:
+[line-api.md §1.4](../prepare/line-api.md#14-reqseq--seq),
+[§3](../prepare/line-api.md#3-authentication-and-login),
+[§4](../prepare/line-api.md#4-messenger-rpc-catalogue),
+[§6](../prepare/line-api.md#6-errors-recovery-rate-limits) and
+[§8](../prepare/line-api.md#8-implementation-notes-for-line4linux-rs);
+[line-protocol.md §1.3](../prepare/line-protocol.md#13-results-and-service-exceptions) and
+[§3.3](../prepare/line-protocol.md#33-status-wrapping-x-lpv-x-lc-and-http-statuses).
+
+## Conventions
+
+- **Async traits** with return-position `impl Future<Output = Result<T, ApiError>> + Send`;
+  consumers are generic over them. `LineApi` is the blanket union of the three traits.
+- **No token arguments on Talk/E2EE calls.** Implementations read the session's current access
+  token and adopt `x-line-next-access` themselves (token store, #34). Refresh and report take
+  the token they act on.
+- **Types.** Entities that map without engine state come back as `line-core` types (`Profile`,
+  `Contact`, `Chat`, `ChatId`, `Mid`, `MessageId`). Messages, message boxes, read ranges, media
+  flows, sync responses (raw `Operation`s) and E2EE keys stay generated
+  [`line_protocol::idl`](thrift.md) types: turning a message into a `line_core::Message` needs
+  the engine's keys (sealed `chunks`) and our mid (the chat-id rule), and `line-core` has no key
+  types. Arguments use the `line-core` id types where they exist.
+- **Secrets** (tokens, certificate, QR URL, PIN) are `Redacted<String>`; private keys are
+  `Zeroizing<[u8; 32]>` with a redacting `Debug`. Generated types print their contents, so a
+  `Message` is never logged.
+- **No automatic retries** apart from the single replay after a token refresh (119) that the M3
+  call layer does. Everything else is the caller's decision, guided by the `ApiError` class.
+
+## `AuthApi` (`line_api::auth`)
+
+```rust
+pub trait AuthApi: Send + Sync {
+    type LoginSession: Send + 'static;
+    fn begin_login(&self, certificate: Option<Redacted<String>>)
+        -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
+    fn continue_login(&self, session: Self::LoginSession)
+        -> impl Future<Output = Result<LoginProgress<Self::LoginSession>, ApiError>> + Send;
+    fn refresh(&self, refresh_token: &Redacted<String>) -> impl Future<Output = Result<Tokens, ApiError>> + Send;
+    fn report_refreshed_token(&self, access_token: &Redacted<String>) -> impl Future<Output = Result<(), ApiError>> + Send;
+    fn logout(&self) -> impl Future<Output = Result<(), ApiError>> + Send;   // logoutV2, else logoutZ
+}
+
+pub enum LoginProgress<S> {
+    ShowQr { url: Redacted<String>, session: S },
+    Waiting { session: S },
+    ShowPin { pin: Redacted<String>, session: S },
+    Persist { credentials: Box<LoginCredentials>, session: S },
+    Done { profile: Profile },
+}
+pub struct LoginCredentials { pub mid: Mid, pub certificate: Redacted<String>, pub tokens: Tokens,
+                              pub key_chain: Option<KeyChain> }
+pub struct Tokens { pub access_token: Redacted<String>, pub refresh_token: Option<Redacted<String>>,
+                    pub refresh_at: Option<Timestamp>, pub retry_policy: Option<RetryPolicy> }
+pub struct RetryPolicy { pub initial_delay: Duration, pub max_delay: Duration,
+                         pub multiplier: f64, pub jitter_rate: f64 }
+pub struct KeyChain { pub current_key_id: i32, pub keys: Vec<KeyPair> }
+pub struct KeyPair { pub key_id: i32, pub public: [u8; 32], pub private: Zeroizing<[u8; 32]> }
+```
+
+Login is QR + PIN only (owner decision; no password handling). The engine drives it one step at
+a time ([line-api.md §3.2](../prepare/line-api.md#32-qr-login-forsecure-current-needed-for-line-26)):
+
+| Call | RPCs | Returns |
+|---|---|---|
+| `begin_login(saved certificate)` | `createSession`, `createQrCodeForSecure`; QR URL with our ephemeral `secret` (steps 1–3) | `ShowQr` → engine emits `LoginStep::Qr` |
+| `continue_login` after `ShowQr` | one `checkQrCodeVerified` long-poll; then `verifyCertificate` and `qrCodeLoginV2ForSecure`, or `createPinCode` (steps 4–6, 8–10) | `Waiting`, `Persist` (certificate accepted), or `ShowPin` → `LoginStep::Pin` |
+| `continue_login` after `ShowPin` | one `checkPinCodeVerified` long-poll, then `qrCodeLoginV2ForSecure` and the keychain hand-over (steps 7–10) | `Waiting` or `Persist` |
+| `continue_login` after `Persist` | install the token, `getProfile`, compare our key with `getE2EEPublicKeys` (step 11, [e2ee contract](e2ee.md#login-key-hand-over-qr--pin)) | `Done` → `LoginStep::Done` |
+
+Invariants:
+
+- **Persist before profile.** The engine stores `LoginCredentials` in the keyring when it gets
+  `Persist`, before the next step calls `getProfile`, so a failure there keeps them (§3.2 step 11).
+- **No retry.** Any `Err` ends the attempt and drops the session; the user starts a new login.
+  `Waiting` (a long-poll window ended: timeout, 408, 410) is not a retry: the engine keeps showing
+  the QR code or PIN and continues. After `longPollingMaxCount` windows the step fails with
+  `LoginExpired`. Dropping the session abandons the attempt.
+- **No new identity key.** `key_chain` is `None` when `metaData` carried no keychain; the session
+  then runs without E2EE and the user is told. `KeyChain` mirrors `line_protocol::e2ee::KeyChain`
+  of the [E2EE contract](e2ee.md) and is replaced by it once that module exists.
+- `Tokens.refresh_token` is always set after login; after `refresh` it is set only when the
+  server rotated it, and must then be stored ([§3.6](../prepare/line-api.md#36-refresh-accesstokenrefreshservice)).
+  `refresh_at` is `tokenIssueTimeEpochSec + durationUntilRefreshInSec`, for the engine's proactive
+  refresh.
+
+## `TalkApi` (`line_api::talk`)
+
+| Method | RPC ([§4](../prepare/line-api.md#4-messenger-rpc-catalogue)) | Returns |
+|---|---|---|
+| `get_profile()` | `getProfile` | `line_core::Profile` |
+| `get_all_contact_ids()` | `getAllContactIds` | `Vec<Mid>` |
+| `get_contacts(&[Mid])` | `getContactsV2`, chunked at 100 | `Vec<line_core::Contact>` |
+| `get_all_chat_mids()` | `getAllChatMids` | `ChatMids { member, invited }` |
+| `get_chats(&[ChatId])` | `getChats`, chunked at 100 | `Vec<line_core::Chat>` |
+| `get_message_boxes(idl::MessageBoxListRequest)` | `getMessageBoxes` | `idl::MessageBoxList` |
+| `get_recent_messages(&ChatId, count: u16)` | `getRecentMessagesV2` | `Vec<idl::Message>` |
+| `get_previous_messages(&ChatId, MessageAnchor, count)` | `getPreviousMessagesV2WithRequest` | `Vec<idl::Message>` |
+| `send_message(ReqSeq, idl::Message)` | `sendMessage` | server copy, `idl::Message` |
+| `unsend_message(ReqSeq, MessageId)` | `unsendMessage` | `()` |
+| `react(ReqSeq, MessageId, PredefinedReaction)` / `cancel_reaction(ReqSeq, MessageId)` | `react` / `cancelReaction` | `()` |
+| `send_chat_checked(ReqSeq, &ChatId, last: MessageId)` | `sendChatChecked` (chat = group mid or peer mid) | `()` |
+| `get_read_ranges(&[ChatId])` | `getMessageReadRange` | `Vec<idl::TMessageReadRange>` |
+| `determine_media_flow(&ChatId)` | `determineMediaMessageFlow` | `idl::DetermineMediaMessageFlowResponse` |
+| `get_last_op_revision()` | `getLastOpRevision` | `i64` |
+| `sync(idl::SyncRequest)` | one `/SYNC4` long-poll | `Option<idl::SyncResponse>`; `None` = idle `410`, poll again at once |
+
+`MessageAnchor { delivered_at: Timestamp, id: MessageId }` is `MessageBoxV2MessageId`. Dropping
+a `sync` future cancels the poll. Persisting revisions is the engine's job
+([line-protocol.md §5.3](../prepare/line-protocol.md#53-revision-bookkeeping)).
+
+## `E2eeKeyApi` (`line_api::e2ee`)
+
+`get_own_public_keys`, `get_public_key(&Mid, key_version, key_id)`, `negotiate_public_key(&Mid)`,
+`get_last_public_keys(&ChatId) -> BTreeMap<Mid, idl::E2EEPublicKey>`,
+`get_group_shared_key(&ChatId, key_version, group_key_id)`,
+`get_last_group_shared_key(&ChatId, key_version)` and
+`register_group_key(GroupKeyRegistration { key_version, chat, members, key_ids, encrypted_shared_keys })`
+([§4.6](../prepare/line-api.md#46-e2ee-key-rpcs-names-and-purpose-only)). There is no
+`registerE2EEPublicKey`: this client never registers or rotates identity keys (hard rule 6).
+
+## Request sequence numbers (`line_api::req_seq`)
+
+```rust
+pub trait ReqSeqSource: Send + Sync {          // implemented by the engine
+    type Error: std::error::Error + Send + Sync + 'static;
+    fn issue(&self) -> impl Future<Output = Result<i32, Self::Error>> + Send;
+}
+pub struct ReqSeq(/* private */);              // Copy; ReqSeq::next(&source).await?, get()
+pub struct MemoryReqSeqSource;                 // in-memory, tests only; ReqSeqExhausted at i32::MAX
+```
+
+`ReqSeq` can only come from a source, and every mutating `TalkApi` method takes one. A source
+persists each value before returning it, issues strictly increasing values and fails instead of
+wrapping ([§1.4](../prepare/line-api.md#14-reqseq--seq)). Take a fresh `ReqSeq` per request; the
+only reuse is resending the same message (the 119 replay, or re-encrypting after an E2EE key
+error, [§4.4](../prepare/line-api.md#44-messages)).
+
+## `ApiError` and classification (`line_api::error`)
+
+```rust
+pub enum ApiError {
+    LoggedOut { reason: LogoutReason }, MustUpgrade, NotCapable, RateLimited(RateLimit),
+    E2ee { code: ErrorCode }, Retryable(Retry), InvalidRequest { code: Option<ErrorCode> },
+    NotFound { code: ErrorCode }, LoginRejected { code: Option<SecondaryQrCodeErrorCode> },
+    LoginExpired, Transport(TransportError), Protocol(DecodeError),
+}
+pub enum RateLimit { Code(ErrorCode), Http { status: u16 } }
+pub enum Retry { RefreshToken, RefreshMediaFlow, Once, BackOff, PollAgain }
+pub enum CallContext { Login, TokenRefresh, Session, Talk }
+pub enum CallFailure { Transport(TransportError), Decode(DecodeError), Exception(ServiceException) }
+pub fn classify(context: CallContext, failure: CallFailure) -> ApiError;
+```
+
+`classify` is pure. `CallContext::Session` covers `getProfile` (also the one right after login)
+and logout; `Talk` every other TalkService/SyncService call. Messages never contain the server's
+free-text `reason`. Rules, first match wins
+([§6.2](../prepare/line-api.md#62-common-errorcode-values-and-what-to-do)–[§6.5](../prepare/line-api.md#65-rate-limits-and-ban-risk),
+[§3.6](../prepare/line-api.md#36-refresh-accesstokenrefreshservice),
+[§4.10](../prepare/line-api.md#410-device-gating-api-method-not-capable)):
+
+| Input | Context | `ApiError` |
+|---|---|---|
+| `TransportError::Status` 408, 410 | any | `Retryable(PollAgain)` |
+| status 429, 500–599 | any | `RateLimited(Http)` |
+| status 400, 401, 403 | `Session`, `Talk` | `Retryable(RefreshToken)` |
+| status 400, 401, 403 | `TokenRefresh` | `LoggedOut(Unauthorized)` |
+| any other transport failure (timeout, connection, unparsable, gateway, `ResponseTooLarge`, other status) | any | `Transport` |
+| `DecodeError` (incl. `TooLarge` and `TApplicationException`) | any | `Protocol` |
+| `TalkException` code name or `reason` exactly `NOT_AUTHORIZED_DEVICE` (8), `AUTHENTICATION_DIVESTED_BY_OTHER_DEVICE`, `V3_TOKEN_CLIENT_LOGGED_OUT`, `DEVICE_LOSE`, `IDENTIFY_MODIFIED`, `DELETED_ACCOUNT`; `reason` starting with `suspended` | any | `LoggedOut` |
+| `reason` `EXPIRED`, `LOG_OUT`, `REVOKE` | `Session`, `TokenRefresh` | `LoggedOut` |
+| code 1 `AUTHENTICATION_FAILED` | any | `LoggedOut(AuthenticationFailed)` |
+| code 7 `NOT_AVAILABLE_USER` | `Session`, `TokenRefresh` | `LoggedOut(NotAvailableUser)` |
+| `reason` contains "API method not capable" (any case) | any | `NotCapable` |
+| 119 `MUST_REFRESH_V3_TOKEN` | any | `Retryable(RefreshToken)` |
+| 122 `REFRESH_MEDIA_FLOW` / 115 `SHOULD_RETRY` | any | `Retryable(RefreshMediaFlow)` / `Retryable(Once)` |
+| 11 `INCOMPATIBLE_APP_VERSION`, 50 `MUST_UPGRADE` | `Login`, `Session` | `MustUpgrade` |
+| 11, 50 | `Talk` | `NotCapable` (11 also answers Flex sends) |
+| 117 `NOT_AVAILABLE_API` **[INFERENCE from the name]** | any | `NotCapable` |
+| 4, 35, 58, 101 (`EXCESSIVE_ACCESS`, `ABUSE_BLOCK`, `CONGESTION_CONTROL`, `SERVER_BUSY`) | any | `RateLimited(Code)` |
+| 5, 25, 26, 64, and 7 outside session calls | any | `NotFound` |
+| any `E2EE_*` code (81–92, 94, 97–100) | any | `E2ee` |
+| any other code / no code | any | `InvalidRequest { code }` |
+| `SecondaryQrCodeException` 101 `APP_UPGRADE_REQUIRED` | any | `MustUpgrade` |
+| other `SecondaryQrCodeException` (e.g. 3 `NOT_ALLOWED_QR_CODE_LOGIN`) | any | `LoginRejected { code }` |
+| `AccessTokenRefreshException` 1000 `INVALID_REQUEST` / 1001 `RETRY_REQUIRED` / other | any | `LoggedOut(RefreshRejected)` / `Retryable(BackOff)` / `InvalidRequest { code: None }` |
+
+`LogoutReason::kick_reason()` gives the `line_core::KickReason`: `DivestedByOtherDevice` →
+`OtherDevice`; `NotAuthorizedDevice`, `TokenLoggedOut`, `DeviceLose`, `Expired`, `LogOut`,
+`Revoke`, `RefreshRejected` → `Revoked`; `AuthenticationFailed`, `NotAvailableUser` →
+`Other { code: Some(1 | 7) }`; the rest → `Other { code: None }`.
+
+### `ApiError` → user-visible state
+
+What the engine does with each class, and what the GUI then shows. The `AppError` column is
+`impl From<ApiError> for AppError`; the other columns are engine behaviour
+([service.md](service.md)).
+
+| `ApiError` | Engine action | `SessionState` | Request fails with `AppError` | During login: `LoginStep::Error(..)` |
+|---|---|---|---|---|
+| `LoggedOut { reason }` | stop sync and sends, drop the tokens, keep the database | `Kicked { reason: reason.kick_reason() }` | `NotLoggedIn` | — |
+| `MustUpgrade` | tell the user and stop; no automatic retry (§8.3) | `UpgradeRequired` | `UpgradeRequired` | `UpgradeRequired` |
+| `NotCapable` | hide the feature | unchanged | `Unsupported` | — |
+| `RateLimited(_)` | back off for minutes; stop sending after `ABUSE_BLOCK`; sync shows `SyncState::Offline` | unchanged | `RateLimited`; outbox `SendFailure::RateLimited` | `Network` |
+| `E2ee { code }` | E2EE send policy: re-negotiate/re-encrypt with the same `ReqSeq`, or ask for plaintext consent once per chat | unchanged | `Server { code }`; outbox `AwaitingConsent` or `Rejected { code }` | — |
+| `Retryable(RefreshToken)` | refresh, replay once; a failed refresh is `LoggedOut` | unchanged | `Network` if it still fails | — |
+| `Retryable(RefreshMediaFlow \| Once)` | retry once | unchanged | `Network` if it still fails | — |
+| `Retryable(BackOff)` | retry the refresh with `RetryPolicy`, keep the old token | unchanged | — | — |
+| `Retryable(PollAgain)` | poll again at once (long-polls only) | unchanged | — | (`Waiting`) |
+| `InvalidRequest { code }` | drop the request | unchanged | `Server { code }`, or `Invalid` without a code; outbox `Rejected { code }` | `Rejected { code }` |
+| `NotFound { .. }` | drop the request | unchanged | `NotFound` | — |
+| `LoginRejected { code }` | end the attempt | `LoggedOut` | `QrLoginRejected { code }`, or `Invalid` without a code | `QrRejected { code }`, or `Network` without a code |
+| `LoginExpired` | end the attempt | `LoggedOut` | `LoginState` | `Timeout` |
+| `Transport(_)`, `Protocol(_)` | back off; sync shows `SyncState::Offline` | unchanged | `Network`; outbox `SendFailure::Network` | `Network` |
+
+## Fake (`line_api::fake`)
+
+`FakeLineApi` implements all three traits in memory. Clones share one script and one call log.
+
+```rust
+let fake = FakeLineApi::new();
+fake.script_qr_pin_login(url, pin, credentials, profile);    // ShowQr, ShowPin, Persist, Done
+fake.script_certificate_login(url, credentials, profile);    // ShowQr, Persist, Done
+fake.script(|s| {
+    s.send_message.push_back(Err(classify(CallContext::Talk, exception.into())));  // inject
+    s.send_message.push_back(Ok(server_copy));
+    s.login.push_back(Ok(FakeLoginStep::Waiting));
+});
+let calls: Vec<ApiCall> = fake.take_calls();                 // e.g. ApiCall::SendMessage { seq, message }
+```
+
+- `Script` has one `VecDeque<Result<T, ApiError>>` per method; `login` serves `begin_login` and
+  `continue_login` as `FakeLoginStep`s (`ShowQr`, `Waiting`, `ShowPin`, `Persist`, `Done`).
+- Every call is recorded as an `ApiCall` with its arguments (`method()` gives its name), then
+  answered with the oldest scripted outcome. An unscripted call fails with
+  `ApiError::Transport(Connection("FakeLineApi: nothing scripted for <method>"))`.
+- Only the newest login attempt can continue; an older session, or one whose attempt ended,
+  fails with `LoginExpired`.
+
+`tests/fake_engine.rs` is the reference use: a small engine drives a scripted QR → PIN → persist
+→ done login, a send with an injected 119 (refresh, replay with the same `ReqSeq`), a rate limit
+that is not retried, a refused refresh that kicks the session, certificate reuse, and a login
+error that ends the attempt without a retry.
+
+## Open
+
+- `KeyChain`/`KeyPair` duplicate the planned `line_protocol::e2ee` types; switch when #33 lands.
+- `NOT_AVAILABLE_USER` (7) outside session calls and `NOT_AVAILABLE_API` (117) are classified
+  from their names; settle against `mocked-server` scenarios and live checks in M3.
