@@ -1,13 +1,14 @@
-//! The semantic colour tokens and the compiled-in default palette.
+//! The semantic colour tokens, the compiled-in default palettes and the contrast pairs they
+//! must meet.
 //!
-//! Values come from `docs/src/prepare/ui-oklch.md` §5.1/§5.2. Per the owner decision of
-//! 2026-12-08 (ui-oklch.md §8 items 1 and 3), `accent*`, `bubble_self` and `unread_badge` are
-//! moved away from LINE green `#06C755` (hue 148.63) to hue 155–160 with lower chroma; the
-//! contrast targets of §5.3 are re-checked by the tests below.
+//! Values are `docs/src/prepare/ui-oklch.md` §5.1/§5.2. Per the owner decision of 2026-12-08
+//! (ui-oklch.md §8 items 1 and 3), `accent*`, `bubble_self` and `unread_badge` sit at hue
+//! 160–165 with lower chroma, away from LINE green `#06C755` (hue 148.63). The tests below keep
+//! the hex values of §5.1/§5.2 and the contrast targets of §5.3 as regression checks.
 
 use gpui::Rgba;
 
-use super::color::{Oklch, oklch, to_rgba};
+use super::color::{Oklch, contrast_ratio, oklch, to_rgba};
 
 macro_rules! tokens {
     ($($(#[doc = $doc:literal])+ $name:ident,)+) => {
@@ -27,6 +28,22 @@ macro_rules! tokens {
             /// Gamut-maps every token to sRGB (CSS Color 4) for gpui.
             pub fn resolve(&self) -> Tokens {
                 Tokens { $($name: to_rgba(self.$name),)+ }
+            }
+
+            /// The token named `name` as written in the theme file, if there is one.
+            pub fn token_mut(&mut self, name: &str) -> Option<&mut Oklch> {
+                match name {
+                    $(stringify!($name) => Some(&mut self.$name),)+
+                    _ => None,
+                }
+            }
+        }
+
+        #[cfg(test)]
+        impl Tokens {
+            /// Every token with its theme-file name, in declaration order.
+            pub fn iter(&self) -> impl Iterator<Item = (&'static str, Rgba)> {
+                [$((stringify!($name), self.$name),)+].into_iter()
             }
         }
     };
@@ -151,57 +168,167 @@ pub const DARK: Palette = Palette {
     link: oklch(0.75, 0.12, 255.0),
 };
 
+/// A foreground/background pair and its WCAG 2.2 target (ui-oklch.md §5.3).
+pub struct ContrastPair {
+    /// Foreground token name.
+    pub fg: &'static str,
+    /// Background token name.
+    pub bg: &'static str,
+    /// Minimum contrast ratio.
+    pub target: f64,
+    colours: fn(&Tokens) -> (Rgba, Rgba),
+}
+
+impl ContrastPair {
+    /// The pair's contrast ratio in `tokens`.
+    pub fn ratio(&self, tokens: &Tokens) -> f64 {
+        let (fg, bg) = (self.colours)(tokens);
+        contrast_ratio(fg, bg)
+    }
+}
+
+macro_rules! pairs {
+    ($(($fg:ident, $bg:ident, $target:expr),)+) => {
+        [$(ContrastPair {
+            fg: stringify!($fg),
+            bg: stringify!($bg),
+            target: $target,
+            colours: |t| (t.$fg, t.$bg),
+        },)+]
+    };
+}
+
+/// Every pair of ui-oklch.md §5.3: 7:1 for body and message text (SC 1.4.6), 4.5:1 for other
+/// text (SC 1.4.3), 3:1 for control edges, icons and focus rings (SC 1.4.11). The defaults meet
+/// all of them (tested); a theme file that breaks one gets a warning, not an error.
+pub const CONTRAST_PAIRS: [ContrastPair; 23] = pairs![
+    (text, bg, 7.0),
+    (text, surface, 7.0),
+    (text, surface_hover, 7.0),
+    (text_muted, bg, 4.5),
+    (text_muted, surface, 4.5),
+    (border_strong, bg, 3.0),
+    (border_strong, surface, 3.0),
+    (text_on_accent, accent, 4.5),
+    (accent_text_on_strong, accent_strong, 4.5),
+    (accent_strong, surface, 3.0),
+    (bubble_self_text, bubble_self, 7.0),
+    (bubble_other_text, bubble_other, 7.0),
+    (unread_badge_text, unread_badge, 4.5),
+    (danger, surface, 4.5),
+    (on_danger, danger, 4.5),
+    (on_warning, warning, 4.5),
+    (warning_text, surface, 4.5),
+    (success, surface, 4.5),
+    (focus_ring, bg, 3.0),
+    (focus_ring, surface, 3.0),
+    (text, selection, 4.5),
+    (link, surface, 4.5),
+    (link, bubble_other, 4.5),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::color::contrast_ratio;
+    use crate::theme::color::to_hex;
+
+    fn hex_values(p: &Palette) -> Vec<(&'static str, u32)> {
+        p.resolve()
+            .iter()
+            .map(|(name, c)| (name, to_hex(c)))
+            .collect()
+    }
+
+    /// ui-oklch.md §5.1: every light token after gamut mapping and 8-bit rounding.
+    #[test]
+    fn light_hex_values() {
+        assert_eq!(
+            hex_values(&LIGHT),
+            [
+                ("bg", 0xF5F7F5),
+                ("surface", 0xFCFEFD),
+                ("surface_raised", 0xFFFFFF),
+                ("surface_hover", 0xEAEEEB),
+                ("border", 0xDBDFDC),
+                ("border_strong", 0x888E89),
+                ("text", 0x1E231F),
+                ("text_muted", 0x5F6560),
+                ("text_on_accent", 0x0C1A0F),
+                ("accent", 0x23BA7D),
+                ("accent_strong", 0x007D50),
+                ("accent_text_on_strong", 0xFFFFFF),
+                ("bubble_self", 0xA5E9CA),
+                ("bubble_self_text", 0x101F13),
+                ("bubble_other", 0xFFFFFF),
+                ("bubble_other_text", 0x1E231F),
+                ("unread_badge", 0x007D50),
+                ("unread_badge_text", 0xFFFFFF),
+                ("danger", 0xC9222B),
+                ("on_danger", 0xFFFFFF),
+                ("warning", 0xF0B135),
+                ("on_warning", 0x24180A),
+                ("warning_text", 0x915C08),
+                ("success", 0x17843F),
+                ("focus_ring", 0x0A72DA),
+                ("selection", 0xB2D9FF),
+                ("link", 0x0961BB),
+            ]
+        );
+    }
+
+    /// ui-oklch.md §5.2: every dark token after gamut mapping and 8-bit rounding.
+    #[test]
+    fn dark_hex_values() {
+        assert_eq!(
+            hex_values(&DARK),
+            [
+                ("bg", 0x101210),
+                ("surface", 0x171A18),
+                ("surface_raised", 0x202421),
+                ("surface_hover", 0x272B28),
+                ("border", 0x323733),
+                ("border_strong", 0x707771),
+                ("text", 0xE5E9E6),
+                ("text_muted", 0xADB3AE),
+                ("text_on_accent", 0x0C1A0F),
+                ("accent", 0x23BA7D),
+                ("accent_strong", 0x56D298),
+                ("accent_text_on_strong", 0x0C1A0F),
+                ("bubble_self", 0x135B42),
+                ("bubble_self_text", 0xF1F7F2),
+                ("bubble_other", 0x242824),
+                ("bubble_other_text", 0xE5E9E6),
+                ("unread_badge", 0x23BA7D),
+                ("unread_badge_text", 0x07150A),
+                ("danger", 0xF97770),
+                ("on_danger", 0x1A0E0D),
+                ("warning", 0xF0B135),
+                ("on_warning", 0x24180A),
+                ("warning_text", 0xF3B94C),
+                ("success", 0x4BCB71),
+                ("focus_ring", 0x65A7FA),
+                ("selection", 0x234877),
+                ("link", 0x79B1F9),
+            ]
+        );
+    }
 
     /// ui-oklch.md §5.3: every listed foreground/background pair meets its WCAG 2.2 target.
-    fn assert_contrast(name: &str, t: &Tokens) {
-        let pairs = [
-            ("text/bg", t.text, t.bg, 7.0),
-            ("text/surface", t.text, t.surface, 7.0),
-            ("text/surface_hover", t.text, t.surface_hover, 7.0),
-            ("text_muted/bg", t.text_muted, t.bg, 4.5),
-            ("text_muted/surface", t.text_muted, t.surface, 4.5),
-            ("border_strong/bg", t.border_strong, t.bg, 3.0),
-            ("border_strong/surface", t.border_strong, t.surface, 3.0),
-            ("text_on_accent/accent", t.text_on_accent, t.accent, 4.5),
-            (
-                "on_strong/accent_strong",
-                t.accent_text_on_strong,
-                t.accent_strong,
-                4.5,
-            ),
-            ("accent_strong/surface", t.accent_strong, t.surface, 3.0),
-            ("bubble_self", t.bubble_self_text, t.bubble_self, 7.0),
-            ("bubble_other", t.bubble_other_text, t.bubble_other, 7.0),
-            ("unread_badge", t.unread_badge_text, t.unread_badge, 4.5),
-            ("danger/surface", t.danger, t.surface, 4.5),
-            ("on_danger/danger", t.on_danger, t.danger, 4.5),
-            ("on_warning/warning", t.on_warning, t.warning, 4.5),
-            ("warning_text/surface", t.warning_text, t.surface, 4.5),
-            ("success/surface", t.success, t.surface, 4.5),
-            ("focus_ring/bg", t.focus_ring, t.bg, 3.0),
-            ("focus_ring/surface", t.focus_ring, t.surface, 3.0),
-            ("text/selection", t.text, t.selection, 4.5),
-            ("link/surface", t.link, t.surface, 4.5),
-            ("link/bubble_other", t.link, t.bubble_other, 4.5),
-        ];
-        for (pair, fg, bg, target) in pairs {
-            let ratio = contrast_ratio(fg, bg);
-            assert!(ratio >= target, "{name} {pair}: {ratio:.2} < {target}");
+    #[test]
+    fn default_palettes_meet_every_contrast_target() {
+        for (name, palette) in [("light", LIGHT), ("dark", DARK)] {
+            let tokens = palette.resolve();
+            for pair in &CONTRAST_PAIRS {
+                let ratio = pair.ratio(&tokens);
+                assert!(
+                    ratio >= pair.target,
+                    "{name} {} on {}: {ratio:.2} < {}",
+                    pair.fg,
+                    pair.bg,
+                    pair.target
+                );
+            }
         }
-    }
-
-    #[test]
-    fn light_palette_meets_contrast_targets() {
-        assert_contrast("light", &LIGHT.resolve());
-    }
-
-    #[test]
-    fn dark_palette_meets_contrast_targets() {
-        assert_contrast("dark", &DARK.resolve());
     }
 
     /// Owner decision 2026-12-08: the brand tokens keep a visible hue distance from LINE green

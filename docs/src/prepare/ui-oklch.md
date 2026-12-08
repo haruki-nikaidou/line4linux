@@ -14,8 +14,9 @@ recommended design has five parts:
 4. **Gamut-map them with the CSS Color 4 algorithm**, then hand `gpui::Rgba` to gpui.
 5. Hot-reload the file and check contrast at load time.
 
-§5 gives a proposed light/dark semantic palette built on LINE green `#06C755` = `oklch(0.7245 0.2053 148.63)`, with
-computed sRGB hex values and WCAG 2.x / APCA contrast. It is a **starting proposal**, not a final design.
+§5 gives the light/dark semantic palette that `app/line-gui/src/theme/` ships, with computed sRGB hex values and
+WCAG 2.x / APCA contrast. Its accent sits at hue 160 with lower chroma, away from LINE green `#06C755` =
+`oklch(0.7245 0.2053 148.63)` (owner decision 2026-12-08). It is a **starting point**, not a final design.
 
 > **Status / confidence** (observed 2026-12-03)
 > - Math and gamut mapping follow CSS Color Module Level 4, **W3C Candidate Recommendation Draft, 1 December 2026**
@@ -26,7 +27,8 @@ computed sRGB hex values and WCAG 2.x / APCA contrast. It is a **starting propos
 > - All hex values and contrast numbers in §5 were **computed by this author** with the formulas in §2–§3 (double
 >   precision, 8-bit rounding). They were not measured on screen, so recompute them in a unit test (§7) before relying
 >   on them.
-> - The palette is a **proposal**. Design review and owner taste are expected to change it.
+> - The palette is a **starting point**. Design review and owner taste are expected to change it. The accent tokens
+>   were re-derived on 2026-12-08 and every §5 number was recomputed then; the `line-gui` unit tests check them.
 
 ---
 
@@ -255,16 +257,17 @@ relative colors), adopt linebender `color` 0.3 for parsing only.
 
 ---
 
-## 5. Proposed semantic palette (starting proposal)
+## 5. Semantic palette (as built)
 
 Design intent:
 
-- The neutrals are slightly green-tinted (H 150, C ≤ 0.012) so they harmonize with LINE green.
-- The brand fill keeps the exact LINE green. **Superseded (owner, 2026-12-08):** nothing may suggest affiliation with
-  LINE, so `accent*`, `bubble_self` and `unread_badge` must move away from `#06C755`. The tables below are the
-  pre-decision proposal; re-derive those tokens and re-run the §5.3 contrast checks.
-- Small green text and white-label buttons use a darker `accent_strong`, because white on `#06C755` is only
-  **2.26:1**.
+- The neutrals are slightly green-tinted (H 150, C ≤ 0.012) so they harmonize with the accent.
+- **No LINE green (owner, 2026-12-08).** Nothing may suggest affiliation with LINE, so `accent*`, `bubble_self` and
+  `unread_badge` sit at **H 160–165 with C ≤ 0.15**, away from `#06C755` (H 148.63, C 0.205). The pre-decision
+  proposal used the exact LINE green for `accent` and dark `unread_badge`; it is kept only as the §2.5 conversion
+  fixture. A unit test keeps every brand token at least 10° of hue away from it.
+- Small accent text and white-label buttons use a darker `accent_strong`, because white on `accent` (`#23BA7D`) is
+  only **2.50:1** (white on `#06C755` was 2.26:1).
 - Contrast targets follow **WCAG 2.2**: 4.5:1 for text (SC 1.4.3), 7:1 for body/message text (SC 1.4.6, AAA),
   and 3:1 for UI component boundaries and focus indicators (SC 1.4.11)
   ([WCAG 2.2](https://www.w3.org/TR/WCAG22/#contrast-minimum); contrast ratio = (L1 + 0.05)/(L2 + 0.05) with
@@ -273,8 +276,8 @@ Design intent:
   [apca-w3 `src/apca-w3.js` L148-L172 @ 6c5c066](https://github.com/Myndex/apca-w3/blob/6c5c066cf0c853507930a4239b129283b8e05353/src/apca-w3.js#L148-L172))
   is listed for information only. A positive Lc means dark text on a light background, a negative Lc means light
   text on a dark background.
-- Hex values are the result of §3 gamut mapping plus 8-bit rounding. Only `selection` (light) was out of gamut, and it
-  was within one JND, so it was clipped.
+- Hex values are the result of §3 gamut mapping plus 8-bit rounding. Three light tokens are out of gamut, all within
+  one JND, so they are clipped: `selection`, and `accent_strong` = `unread_badge` (linear-light red −0.035).
 
 ### 5.1 Light theme
 
@@ -289,14 +292,14 @@ Design intent:
 | `text` | `oklch(0.25 0.01 150)` | `#1E231F` | Primary text |
 | `text_muted` | `oklch(0.5 0.012 150)` | `#5F6560` | Secondary text, timestamps, 既読 |
 | `text_on_accent` | `oklch(0.2 0.03 150)` | `#0C1A0F` | Label on `accent` fill |
-| `accent` | `oklch(0.7245 0.2053 148.63)` | `#06C755` | LINE green: brand fills, icons, large buttons |
-| `accent_strong` | `oklch(0.52 0.14 150)` | `#0A7E3A` | Green for small text/icons; primary button fill (label = `accent_text_on_strong`) |
+| `accent` | `oklch(0.7 0.15 160)` | `#23BA7D` | Accent fills, icons, large buttons |
+| `accent_strong` | `oklch(0.52 0.12 160)` | `#007D50` (gamut-mapped) | Accent for small text/icons; primary button fill (label = `accent_text_on_strong`) |
 | `accent_text_on_strong` | `oklch(1 0 0)` | `#FFFFFF` | Label on `accent_strong` |
-| `bubble_self` | `oklch(0.88 0.11 145)` | `#A9EBAB` | Own message bubble |
+| `bubble_self` | `oklch(0.88 0.08 165)` | `#A5E9CA` | Own message bubble |
 | `bubble_self_text` | `oklch(0.22 0.03 150)` | `#101F13` | Text in own bubble |
 | `bubble_other` | `oklch(1 0 0)` | `#FFFFFF` | Other party bubble |
 | `bubble_other_text` | `oklch(0.25 0.01 150)` | `#1E231F` | Text in other bubble |
-| `unread_badge` | `oklch(0.52 0.14 150)` | `#0A7E3A` | Unread count pill |
+| `unread_badge` | `oklch(0.52 0.12 160)` | `#007D50` (gamut-mapped) | Unread count pill |
 | `unread_badge_text` | `oklch(1 0 0)` | `#FFFFFF` | Digits in unread pill |
 | `danger` | `oklch(0.54 0.2 25)` | `#C9222B` | Errors, destructive (text & fill) |
 | `on_danger` | `oklch(1 0 0)` | `#FFFFFF` | Label on `danger` fill |
@@ -321,14 +324,14 @@ Design intent:
 | `text` | `oklch(0.93 0.006 150)` | `#E5E9E6` | Primary text |
 | `text_muted` | `oklch(0.76 0.01 150)` | `#ADB3AE` | Secondary text, timestamps, 既読 |
 | `text_on_accent` | `oklch(0.2 0.03 150)` | `#0C1A0F` | Label on `accent` fill |
-| `accent` | `oklch(0.7245 0.2053 148.63)` | `#06C755` | LINE green: brand fills, icons, large buttons |
-| `accent_strong` | `oklch(0.78 0.18 150)` | `#4CD676` | Green for small text/icons; primary button fill (label = `accent_text_on_strong`) |
+| `accent` | `oklch(0.7 0.15 160)` | `#23BA7D` | Accent fills, icons, large buttons |
+| `accent_strong` | `oklch(0.78 0.14 160)` | `#56D298` | Accent for small text/icons; primary button fill (label = `accent_text_on_strong`) |
 | `accent_text_on_strong` | `oklch(0.2 0.03 150)` | `#0C1A0F` | Label on `accent_strong` |
-| `bubble_self` | `oklch(0.43 0.1 150)` | `#1C5F31` | Own message bubble |
+| `bubble_self` | `oklch(0.42 0.08 165)` | `#135B42` | Own message bubble |
 | `bubble_self_text` | `oklch(0.97 0.01 150)` | `#F1F7F2` | Text in own bubble |
 | `bubble_other` | `oklch(0.27 0.008 150)` | `#242824` | Other party bubble |
 | `bubble_other_text` | `oklch(0.93 0.006 150)` | `#E5E9E6` | Text in other bubble |
-| `unread_badge` | `oklch(0.7245 0.2053 148.63)` | `#06C755` | Unread count pill |
+| `unread_badge` | `oklch(0.7 0.15 160)` | `#23BA7D` | Unread count pill |
 | `unread_badge_text` | `oklch(0.18 0.03 150)` | `#07150A` | Digits in unread pill |
 | `danger` | `oklch(0.72 0.16 25)` | `#F97770` | Errors, destructive (text & fill) |
 | `on_danger` | `oklch(0.18 0.02 25)` | `#1A0E0D` | Label on `danger` fill |
@@ -340,7 +343,7 @@ Design intent:
 | `selection` | `oklch(0.4 0.09 255)` | `#234877` | Text selection background |
 | `link` | `oklch(0.75 0.12 255)` | `#79B1F9` | Hyperlinks |
 
-### 5.3 Contrast check (computed)
+### 5.3 Contrast check (computed 2026-12-08)
 
 | Foreground on background | Target (WCAG 2.2) | Light: ratio / APCA Lc | Dark: ratio / APCA Lc |
 |---|---|---|---|
@@ -351,12 +354,12 @@ Design intent:
 | `text_muted` on `surface` | ≥4.5:1 (AA small text) | 5.90 / +79 | 8.21 / −59 |
 | `border_strong` on `bg` | ≥3:1 (1.4.11 non-text) | 3.11 / +56 | 4.09 / −29 |
 | `border_strong` on `surface` | ≥3:1 (1.4.11 non-text) | 3.30 / +60 | 3.81 / −28 |
-| `text_on_accent` on `accent` | ≥4.5:1 (AA label) | 7.95 / +59 | 7.95 / +59 |
-| `accent_text_on_strong` on `accent_strong` | ≥4.5:1 (AA label) | 5.17 / −80 | 9.56 / +67 |
-| `accent_strong` on `surface` | ≥3:1 (1.4.11 icon) | 5.11 / +74 | 9.34 / −66 |
-| `bubble_self_text` on `bubble_self` | ≥7:1 (AAA message) | 12.35 / +83 | 7.08 / −85 |
+| `text_on_accent` on `accent` | ≥4.5:1 (AA label) | 7.17 / +54 | 7.17 / +54 |
+| `accent_text_on_strong` on `accent_strong` | ≥4.5:1 (AA label) | 5.19 / −80 | 9.46 / +67 |
+| `accent_strong` on `surface` | ≥3:1 (1.4.11 icon) | 5.12 / +74 | 9.24 / −65 |
+| `bubble_self_text` on `bubble_self` | ≥7:1 (AAA message) | 12.31 / +83 | 7.43 / −86 |
 | `bubble_other_text` on `bubble_other` | ≥7:1 (AAA message) | 15.96 / +103 | 12.20 / −90 |
-| `unread_badge_text` on `unread_badge` | ≥4.5:1 (AA badge) | 5.17 / −80 | 8.31 / +59 |
+| `unread_badge_text` on `unread_badge` | ≥4.5:1 (AA badge) | 5.19 / −80 | 7.49 / +55 |
 | `danger` on `surface` | ≥4.5:1 (AA error text) | 5.53 / +75 | 6.60 / −49 |
 | `on_danger` on `danger` | ≥4.5:1 (AA label) | 5.60 / −82 | 7.10 / +52 |
 | `on_warning` on `warning` | ≥4.5:1 (AA label) | 9.13 / +66 | 9.13 / +66 |
@@ -368,12 +371,12 @@ Design intent:
 | `link` on `surface` | ≥4.5:1 (AA link) | 6.03 / +79 | 7.91 / −57 |
 | `link` on `bubble_other` | ≥4.5:1 (AA link in bubble) | 6.11 / +80 | 6.74 / −55 |
 
-All listed pairs meet their WCAG 2.2 target. Things to watch:
+All listed pairs meet their WCAG 2.2 target (`theme::tokens` tests). Things to watch:
 
 - **Light `bubble_other` (white) on `bg` is 1.08:1**, so the other party's bubble is barely distinguishable from the
   background. Give it a 1px `border` outline or a soft shadow in the light theme, as LINE itself does on plain
   backgrounds **[UNVERIFIED for current LINE desktop]**.
-- **Dark `bubble_self_text` on `bubble_self` is 7.08:1**, right at the AAA edge. Don't lower `bubble_self` L
+- **Dark `bubble_self_text` on `bubble_self` is 7.43:1**, close to the AAA edge. Don't raise `bubble_self` L
   without re-checking.
 - **Light `success` is 4.70:1** and `border_strong` is 3.11:1, both near their limits.
 - In APCA terms, dark-theme `text_muted` (|Lc| ≈ 60) and `danger` (|Lc| ≈ 49) are fine for UI labels but marginal for
@@ -381,8 +384,14 @@ All listed pairs meet their WCAG 2.2 target. Things to watch:
 
 ### 5.4 Editable file format (TOML)
 
-File: `$XDG_CONFIG_HOME/io.github.haruki_nikaidou.Line4Linux/theme.toml`, resolved with `dirs::config_dir()`. The
-default is embedded with `include_str!`, and the user file only overrides the tokens it lists.
+File: **`$XDG_CONFIG_HOME/line4linux/theme.toml`** (`dirs::config_dir()` joined with `line_ipc::XDG_SUBDIR`), the
+same `line4linux` subdirectory as every other XDG path ([linux-platform.md §9.2](linux-platform.md#92-layout-proposal-xdg-subdirectory-name-line4linux-runtime-directory-named-after-the-app-id)).
+Settled 2026-12-08: the App ID names only the runtime directory and the desktop identities; an earlier draft of this
+page put the file under the App ID instead. The theme gets its own file rather than a section of a general
+`config.toml`, so it can be hot-reloaded and reset (by deleting it) on its own.
+
+The defaults are compiled in (`app/line-gui/src/theme/tokens.rs`, the §5.1/§5.2 values). The file is optional and
+lists only what it changes; every token name of §5.1/§5.2 is a key of `[light]` and `[dark]`. Example:
 
 ```toml
 # theme.toml — line4linux palette (OKLCH). Values: "oklch(L C H)" | "oklch(L C H / A)" | "#RRGGBB[AA]".
@@ -392,116 +401,71 @@ version = 1
 mode = "system"          # "system" | "light" | "dark"
 
 [light]
-bg                     = "oklch(0.975 0.004 150)"
-surface                = "oklch(0.995 0.002 150)"
-surface_raised         = "oklch(1 0 0)"
-surface_hover          = "oklch(0.945 0.006 150)"
-border                 = "oklch(0.9 0.006 150)"
-border_strong          = "oklch(0.64 0.01 150)"
-text                   = "oklch(0.25 0.01 150)"
-text_muted             = "oklch(0.5 0.012 150)"
-text_on_accent         = "oklch(0.2 0.03 150)"
-accent                 = "oklch(0.7245 0.2053 148.63)"
-accent_strong          = "oklch(0.52 0.14 150)"
-accent_text_on_strong  = "oklch(1 0 0)"
-bubble_self            = "oklch(0.88 0.11 145)"
-bubble_self_text       = "oklch(0.22 0.03 150)"
-bubble_other           = "oklch(1 0 0)"
-bubble_other_text      = "oklch(0.25 0.01 150)"
-unread_badge           = "oklch(0.52 0.14 150)"
-unread_badge_text      = "oklch(1 0 0)"
-danger                 = "oklch(0.54 0.2 25)"
-on_danger              = "oklch(1 0 0)"
-warning                = "oklch(0.8 0.15 80)"
-on_warning             = "oklch(0.22 0.03 70)"
-warning_text           = "oklch(0.52 0.11 70)"
-success                = "oklch(0.54 0.14 150)"
-focus_ring             = "oklch(0.56 0.18 255)"
-selection              = "oklch(0.87 0.07 250)"
-link                   = "oklch(0.5 0.16 255)"
+accent        = "oklch(0.62 0.14 250)"
+accent_strong = "oklch(0.5 0.14 250)"
 
 [dark]
-bg                     = "oklch(0.18 0.006 150)"
-surface                = "oklch(0.215 0.007 150)"
-surface_raised         = "oklch(0.255 0.008 150)"
-surface_hover          = "oklch(0.285 0.009 150)"
-border                 = "oklch(0.33 0.01 150)"
-border_strong          = "oklch(0.56 0.012 150)"
-text                   = "oklch(0.93 0.006 150)"
-text_muted             = "oklch(0.76 0.01 150)"
-text_on_accent         = "oklch(0.2 0.03 150)"
-accent                 = "oklch(0.7245 0.2053 148.63)"
-accent_strong          = "oklch(0.78 0.18 150)"
-accent_text_on_strong  = "oklch(0.2 0.03 150)"
-bubble_self            = "oklch(0.43 0.1 150)"
-bubble_self_text       = "oklch(0.97 0.01 150)"
-bubble_other           = "oklch(0.27 0.008 150)"
-bubble_other_text      = "oklch(0.93 0.006 150)"
-unread_badge           = "oklch(0.7245 0.2053 148.63)"
-unread_badge_text      = "oklch(0.18 0.03 150)"
-danger                 = "oklch(0.72 0.16 25)"
-on_danger              = "oklch(0.18 0.02 25)"
-warning                = "oklch(0.8 0.15 80)"
-on_warning             = "oklch(0.22 0.03 70)"
-warning_text           = "oklch(0.82 0.14 80)"
-success                = "oklch(0.75 0.17 150)"
-focus_ring             = "oklch(0.72 0.14 255)"
-selection              = "oklch(0.4 0.09 255)"
-link                   = "oklch(0.75 0.12 255)"
+bg            = "oklch(0.16 0.006 250)"
+bubble_self   = "#1E4A7A"
 ```
 
-Parsing rules:
+Parsing rules (`theme/color.rs`, `theme/load.rs`):
 
-- Accept a lowercase `oklch(` and whitespace-separated components with an optional `/ alpha`.
-- Accept `%` on L, C and A, per CSS ([§9.4](https://www.w3.org/TR/css-color-4/#specifying-oklab-oklch)). Clamp L to
-  0..1 and C to ≥ 0 at parse time, as CSS does.
-- Accept `none`? No; reject it, since we don't interpolate.
-- Unknown keys produce a warning. A missing key falls back to the default.
-- Error messages are in Japanese (e.g. `theme.toml 12行目: "oklch(0.5 0.1)" の形式が不正です`), because the UI is
-  Japanese-only.
+- Accept a lowercase `oklch(` and whitespace-separated components with an optional `/ alpha`. H takes a number
+  or a `deg` angle; commas and other functions are rejected.
+- Accept `%` on L, C and A, per CSS ([§9.4](https://www.w3.org/TR/css-color-4/#specifying-oklab-oklch)). Clamp L and
+  A to 0..1 and C to ≥ 0 at parse time, as CSS does. Hex is `#RRGGBB` or `#RRGGBBAA`, converted with §2.4.
+- Reject `none`, since we don't interpolate.
+- `version` must be `1` when present; `mode` defaults to `"system"`.
+- Unknown keys produce a warning. A missing key falls back to the default; a missing file is the default theme.
+- Errors and warnings are in Japanese, carry the line number (e.g. `theme.toml 12行目: "oklch(0.5 0.1)" の形式が不正です`),
+  and are all reported at once, in file order, because the UI is Japanese-only.
 
 ### 5.5 Hot reload
 
-1. A foreground task polls the file's mtime every 1 s with `cx.background_executor().timer(..)`. Polling avoids
-   adding `notify` and survives editors that save via rename. Alternatively, `notify` is already in the tree if
-   `gpui_ce_components` is used.
-2. On a change, read and parse on the background executor. Gamut-map every token and compute the §5.3 contrast pairs.
-3. If parsing fails, **keep the previous theme** and show an in-app toast containing the error.
-4. If it succeeds, call `cx.set_global(ResolvedTheme)`, sync the `gpui_component::Theme` (§5.6), then
-   `cx.refresh_windows()`. Report contrast failures as warnings in the settings screen and do not block the reload.
-   The owner may want unusual colors.
-5. A later settings screen can offer L/C/H sliders that write the same TOML. Show the gamut-mapped swatch and a ✗
+1. A foreground task polls the file's modification time and size every 1 s with
+   `cx.background_executor().timer(..)` (`theme/watch.rs`). Polling avoids adding `notify` and survives editors that
+   save via rename.
+2. The stat, the read and the parse run on the background executor. Every token is gamut-mapped and the §5.3
+   contrast pairs are computed there.
+3. If parsing fails, **keep the theme in use** and show an in-app toast with every error.
+4. If it succeeds, update the `AppTheme` global, sync the `gpui_component::Theme` (§5.6), which refreshes every
+   window. Contrast failures are warnings in a toast and do not block the reload: the owner may want unusual
+   colors. Deleting the file goes back to the defaults.
+5. The same checks run at start-up; the toast then appears in the first window.
+6. A later settings screen can offer L/C/H sliders that write the same TOML. Show the gamut-mapped swatch and a ✗
    when a pair drops below its target.
 
 ### 5.6 Applying the palette in gpui-ce
 
 ```rust
-// Resolved, gamut-mapped theme as a gpui Global (main thread only).
-pub struct ResolvedTheme { pub mode: Appearance, pub t: Tokens /* each field: gpui::Rgba */ }
-impl gpui::Global for ResolvedTheme {}
+// theme/mod.rs: resolved, gamut-mapped theme as a gpui Global (main thread only).
+pub struct AppTheme { pub tokens: Tokens /* active palette, each field gpui::Rgba */, config: ThemeConfig, .. }
 
-// In views:
-let t = &cx.global::<ResolvedTheme>().t;
+// In views (theme::ActiveTokens):
+let t = cx.tokens();
 div().bg(t.bubble_self).text_color(t.bubble_self_text).rounded_xl().px_3().py_2()
 
-// Mirror into gpui_component's theme (fields are Hsla); gpui::rgb_to_hsla converts (color.rs L44-L50).
-let c = &mut gpui_component::Theme::global_mut(cx).colors;
-c.background = rgb_to_hsla(t.bg);              c.foreground = rgb_to_hsla(t.text);
-c.muted_foreground = rgb_to_hsla(t.text_muted); c.border = rgb_to_hsla(t.border);
-c.input = rgb_to_hsla(t.border_strong);        c.ring = rgb_to_hsla(t.focus_ring);
-c.primary = rgb_to_hsla(t.accent_strong);      c.primary_foreground = rgb_to_hsla(t.accent_text_on_strong);
-c.popover = rgb_to_hsla(t.surface_raised);     c.sidebar = rgb_to_hsla(t.surface);
-c.list_active = rgb_to_hsla(t.surface_hover);  c.selection = rgb_to_hsla(t.selection);
-c.danger = rgb_to_hsla(t.danger); c.warning = rgb_to_hsla(t.warning); c.success = rgb_to_hsla(t.success);
-c.caret = rgb_to_hsla(t.text);
+// Mirror into gpui_component's theme (fields are Hsla) after Theme::change(mode); gpui::rgb_to_hsla converts.
+Theme::update(cx, |theme| {
+    let c = &mut theme.colors;
+    c.background = rgb_to_hsla(t.bg);              c.foreground = rgb_to_hsla(t.text);
+    c.primary = rgb_to_hsla(t.accent_strong);      c.primary_foreground = rgb_to_hsla(t.accent_text_on_strong);
+    c.primary_hover = c.primary.mix_oklab(c.foreground, 0.92);   // hover/active mixed in Oklab
+    /* … every field listed in theme::mirror */
+});
 ```
 
 Field names were verified in [theme_color.rs](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/theme/theme_color.rs#61-347).
 Many `button_*` and `*_hover` fields fall back to the base tokens when not set. Check the hover/active derivations
 visually.
 
-The appearance follows `window.appearance()` and is updated via `window.observe_window_appearance(..)` when
-`mode = "system"`. gpui reads this from the portal's `org.freedesktop.appearance color-scheme`
+The 「暗号化されていません」 badge (chat list and timeline header) uses `warning` / `on_warning`, not `danger`: it is a
+persistent state, not an error (resolved 2026-12-08, §8 item 6).
+
+With `mode = "system"` the palette follows `window.appearance()` and is updated via
+`window.observe_window_appearance(..)`; `"light"` and `"dark"` ignore it. gpui reads the appearance from the portal's
+`org.freedesktop.appearance color-scheme`
 ([xdg_desktop_portal.rs L119-L190](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/xdg_desktop_portal.rs#119-190)).
 On the owner's wlroots-style compositor (Hyprland, Sway or niri, with no GNOME/KDE), that setting is present only
 if a portal backend implementing `Settings` is installed. `xdg-desktop-portal-gtk` reads the gsettings
@@ -532,22 +496,26 @@ reports `NoPreference`, which it maps to `Light`. Our theme setting therefore al
 ## 7. Implementation notes for line4linux-rs
 
 - **Crate placement.** The whole theme system is GUI-local and lives in `app/line-gui/src/theme/`
-  (`color.rs` math, `tokens.rs` struct plus defaults, `load.rs` TOML and validation, `watch.rs`). It does not
-  belong in `line-core` or `line-ipc`. The theme file is GUI preference data, not daemon state. All UI strings,
-  including theme error messages, are Japanese constants in `strings.rs`.
+  (`color.rs` math, parser and contrast; `tokens.rs` struct, defaults and contrast pairs; `load.rs` TOML and
+  validation; `watch.rs` mtime polling; `mod.rs` the `AppTheme` global, mode and the `gpui_component` mirror). It
+  does not belong in `line-core` or `line-ipc`. The theme file is GUI preference data, not daemon state. All UI
+  strings, including theme error messages, are Japanese in `strings.rs`.
 - **Dependencies.**
-  - Add `serde` (derive) and `toml` to `[workspace.dependencies]`. Neither is declared today.
+  - `toml` (workspace) parses the file. Its `toml::de::DeTable` keeps the spans of keys and values, which gives
+    the line numbers of §5.4; no `serde` derive is needed.
   - `palette` is optional (§4). The in-house conversion targets `gpui::Rgba` directly.
-  - `notify` is not needed if mtime polling is used.
-- **Unit tests** (deterministic, no GPU):
-  1. `#06C755` ↔ `oklch(0.7245 0.2053 148.63)` round trip (§2.5).
+  - `notify` is not needed: mtime polling (§5.5).
+- **Unit tests** (deterministic, no GPU), all in `line-gui`:
+  1. `#06C755` ↔ `oklch(0.7245 0.2053 148.63)` round trip (§2.5), kept as a conversion fixture.
   2. Gamut map of `oklch(0.70 0.30 150)` → `#00C248` (§3.1).
   3. Every hex value in §5.1/§5.2.
   4. Every contrast pair in §5.3 meets its target. This turns the table into a regression test, so palette edits
-     in the default file cannot silently break accessibility.
-  5. Parser accepts and rejects the forms listed in §5.4.
+     in the defaults cannot silently break accessibility. The brand tokens stay ≥ 10° of hue away from LINE green.
+  5. Parser accepts and rejects the forms listed in §5.4; the loader's errors, warnings and partial overrides.
+  6. `#[gpui::test]`: mode and appearance switching, and a failed reload keeping the theme in use.
 - **Where colors enter gpui.** Use only `Tokens` fields (`gpui::Rgba`). Views must not call `gpui::oklcha()` or
-  `gpui_component::oklch()` with hand-typed values, since both skip gamut mapping.
+  `gpui_component::oklch()` with hand-typed values, since both skip gamut mapping. `app/line-gui/clippy.toml`
+  enforces this with `disallowed-methods` (also `gpui::rgb`/`rgba`/`hsla` and the named-colour helpers).
 - **Gradients and transitions.** gpui already interpolates gradients in Oklab, so hover transitions between two
   tokens look even without extra work.
 
@@ -556,6 +524,7 @@ reports `NoPreference`, which it maps to `Light`. Our theme setting therefore al
 1. ~~**Brand color use.**~~ **Resolved (owner, 2026-12-08):** avoid anything that suggests affiliation. Shift the
    accent away from `#06C755` (e.g. H 155, L 0.70 as a starting point). Only `accent*`, `bubble_self` and
    `unread_badge` change.
+   Applied 2026-12-08: H 160 (bubbles H 165) with C ≤ 0.15, see §5.
 2. **APCA versus WCAG 2.x.** We target WCAG 2.2 ratios. Should we also enforce APCA thresholds? If so, dark `danger`
    and `text_muted` need more lightness.
 3. ~~**Bubble colors.**~~ **Resolved (owner, 2026-12-08):** differentiate from LINE rather than mimic it (same
@@ -564,9 +533,9 @@ reports `NoPreference`, which it maps to `Light`. Our theme setting therefore al
    mapped down. That is acceptable but means the editor's "max chroma" depends on hue.
 5. ~~**Font choice**~~ **Resolved 2026-12-03 (integrator default):** use the system's Noto Sans CJK JP as the
    explicit family, with no bundled LINE Seed JP. See [gpui-ce.md §4.2](gpui-ce.md#42-fonts-and-cjk-fallback).
-6. **Encryption badge color.** 「暗号化されていません」 (shown when Letter Sealing is unavailable, per the 2026-12-03
-   owner decision) should use `warning` / `on_warning` or `warning_text`, not `danger`, because it is a persistent
-   state rather than an error. It needs a design review.
+6. ~~**Encryption badge color.**~~ **Resolved 2026-12-08 (integrator default):** 「暗号化されていません」 (shown when
+   Letter Sealing is unavailable, per the 2026-12-03 owner decision) uses `warning` / `on_warning`, not `danger`,
+   because it is a persistent state rather than an error. Design review may still move it to `warning_text`.
 
 ## Sources
 

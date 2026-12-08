@@ -1298,7 +1298,7 @@ All return `Option<PathBuf>`. There are no app-specific helpers (those are in
 | `$XDG_DATA_HOME/line4linux/line4linux.db` (+ `-wal`, `-shm`) | messages, contacts, keys cache | dir 0700, files 0600 |
 | `$XDG_DATA_HOME/line4linux/media/` | user-saved or pinned media, e.g. 「保存」 | 0700 |
 | `$XDG_CACHE_HOME/line4linux/{thumbs,media,stickers,avatars}/` | evictable cache, indexed by `media_cache` | 0700 |
-| `$XDG_CONFIG_HOME/line4linux/config.toml` | UI prefs, OKLCH palette ([ui-oklch.md](ui-oklch.md)) | 0600 |
+| `$XDG_CONFIG_HOME/line4linux/theme.toml` | GUI OKLCH palette and light/dark mode, hot-reloaded ([ui-oklch.md §5.4](ui-oklch.md#54-editable-file-format-toml)); other UI prefs get their own file when they exist | written by the user; the GUI only reads it |
 | `$XDG_STATE_HOME/line4linux/logs/` | rolling file logs when not under journald | 0700 |
 | `$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/daemon.sock`, `daemon.lock` | IPC + single instance | dir 0700 |
 

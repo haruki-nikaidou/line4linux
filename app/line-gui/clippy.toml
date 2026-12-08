@@ -1,0 +1,18 @@
+# Views take every colour from the OKLCH theme tokens (`theme::ActiveTokens`), never from
+# hand-typed values: gpui's and gpui_component's constructors skip gamut mapping and bypass the
+# editable palette (docs/src/prepare/ui-oklch.md §7).
+disallowed-methods = [
+    { path = "gpui::oklcha", reason = "no gamut mapping; use a theme token" },
+    { path = "gpui_component::oklch", reason = "per-channel clip; use a theme token" },
+    { path = "gpui::rgb", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::rgba", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::hsla", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::black", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::white", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::red", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::green", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::blue", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui::yellow", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui_component::black", reason = "hard-coded colour; use a theme token" },
+    { path = "gpui_component::white", reason = "hard-coded colour; use a theme token" },
+]

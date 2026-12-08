@@ -613,7 +613,7 @@ options) differ from gpui-ce 0.3.0 in places (§1.2).
 | `gpui_ce_tokio` | missing (optional) | add if the GUI uses tokio-only libraries. Otherwise the IPC thread owns tokio |
 | `palette 0.7` | in the tree via gpui-ce | add as a direct dependency to name `palette::Oklch` etc. (see [ui-oklch.md](ui-oklch.md)) |
 | `image` with `png` | in the tree (`image-default-formats` default) | add directly for APNG decoding |
-| `toml` + `serde` | missing | theme file |
+| `toml` | declared (workspace) | `line-gui` reads the theme file with `toml::de::DeTable` for line numbers; no `serde` derive ([ui-oklch.md §7](ui-oklch.md#7-implementation-notes-for-line4linux-rs)) |
 | `ksni 0.3` | present | the tray should live in the **daemon** (§8.3). 0.3.8 provides activation tokens |
 | `reqwest` | present | GUI does **not** need it (daemon downloads media) |
 | `tokio-util` (`codec`) + `postcard` (`use-std`) + `serde` | **missing** | needed by `line-ipc` for the owner-mandated framing (§8.3). Both GUI and daemon depend on it |

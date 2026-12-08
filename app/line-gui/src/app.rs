@@ -40,7 +40,7 @@ fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
             fonts::PRIMARY_FAMILY
         );
     }
-    theme::apply(cx.window_appearance(), ui_font.family.clone(), cx);
+    let theme_notice = theme::init(cx.window_appearance(), ui_font.family.clone(), cx);
     cx.set_global(ui_font.clone());
 
     let Bridge { daemon, ev_rx } = bridge;
@@ -60,17 +60,19 @@ fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
             cx.new(|cx| Root::new(view, window, cx))
         })
         .context("open the main window")?;
-
-    if ui_font.primary_missing {
-        window
-            .update(cx, |_, window, cx| {
+    window
+        .update(cx, |_, window, cx| {
+            if ui_font.primary_missing {
                 window.push_notification(
                     Notification::warning(strings::FONT_MISSING_HINT).title(strings::FONT_MISSING),
                     cx,
                 );
-            })
-            .context("show the font notice")?;
-    }
+            }
+            if let Some(notice) = theme_notice {
+                window.push_notification(notice.notification(), cx);
+            }
+        })
+        .context("show the start-up notices")?;
     cx.activate(true);
     Ok(())
 }

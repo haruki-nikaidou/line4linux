@@ -4175,6 +4175,7 @@ version = "0.0.1-alpha1"
 dependencies = [
  "anyhow",
  "chrono",
+ "dirs 7.0.0",
  "futures",
  "gpui-ce",
  "gpui_ce_components",
@@ -4184,6 +4185,7 @@ dependencies = [
  "line-ipc",
  "tempfile",
  "tokio",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
 ]

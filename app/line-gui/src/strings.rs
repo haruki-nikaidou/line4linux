@@ -60,6 +60,61 @@ pub const FONT_MISSING: &str = "Noto Sans CJK JP が見つかりません";
 pub const FONT_MISSING_HINT: &str =
     "代わりのフォントで表示しています。漢字の字形が日本語と異なる場合があります。";
 
+/// Title of the toast shown when `theme.toml` cannot be applied.
+pub const THEME_ERROR: &str = "テーマを適用できませんでした";
+
+/// Last line of the [`THEME_ERROR`] toast: the theme in use stays.
+pub const THEME_KEPT: &str = "現在のテーマのまま表示しています。";
+
+/// Title of the toast listing `theme.toml` warnings (the theme was applied).
+pub const THEME_WARNING: &str = "テーマの警告";
+
+/// `theme.toml` exists but cannot be read (permissions, not UTF-8, …).
+pub const THEME_UNREADABLE: &str = "theme.toml を読み込めません";
+
+/// `theme.toml` is not valid TOML.
+pub fn theme_syntax(line: usize) -> String {
+    format!("theme.toml {line}行目: TOML の書式が正しくありません")
+}
+
+/// A colour value that is neither `oklch(…)` nor `#RRGGBB[AA]` (ui-oklch.md §5.4).
+pub fn theme_invalid_colour(line: usize, value: &str) -> String {
+    format!("theme.toml {line}行目: \"{value}\" の形式が不正です")
+}
+
+/// A colour or `mode` that is not a TOML string.
+pub fn theme_not_a_string(line: usize, key: &str) -> String {
+    format!("theme.toml {line}行目: {key} は文字列で指定してください")
+}
+
+/// `light` or `dark` that is not a table.
+pub fn theme_not_a_table(line: usize, key: &str) -> String {
+    format!("theme.toml {line}行目: [{key}] はテーブルで指定してください")
+}
+
+/// A `mode` other than system, light or dark.
+pub fn theme_invalid_mode(line: usize) -> String {
+    format!("theme.toml {line}行目: mode は \"system\"、\"light\"、\"dark\" のいずれかです")
+}
+
+/// A `version` this build does not know.
+pub fn theme_unsupported_version(line: usize) -> String {
+    format!("theme.toml {line}行目: この version には対応していません（対応: 1）")
+}
+
+/// A key the theme file does not define; it is skipped.
+pub fn theme_unknown_key(line: usize, key: &str) -> String {
+    format!("theme.toml {line}行目: 不明なキー \"{key}\" を無視しました")
+}
+
+/// A token pair below its WCAG 2.2 contrast target (ui-oklch.md §5.3).
+pub fn theme_low_contrast(dark: bool, fg: &str, bg: &str, ratio: f64, target: f64) -> String {
+    let palette = if dark { "ダーク" } else { "ライト" };
+    format!(
+        "{palette}: {fg} と {bg} のコントラスト比 {ratio:.2}:1 が目標の {target}:1 を下回っています"
+    )
+}
+
 /// Suffix for unread counts above the pill's limit, e.g. `999+`.
 pub const UNREAD_OVERFLOW: &str = "+";
 

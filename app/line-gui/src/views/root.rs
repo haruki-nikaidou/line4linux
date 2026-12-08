@@ -41,8 +41,7 @@ impl RootView {
                 }
             }),
             window.observe_window_appearance(|window, cx| {
-                let family = cx.global::<UiFont>().family.clone();
-                theme::apply(window.appearance(), family, cx);
+                theme::set_appearance(window.appearance(), cx);
             }),
         ];
         Self {

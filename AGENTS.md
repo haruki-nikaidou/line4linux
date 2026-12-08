@@ -73,7 +73,10 @@ serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) a
 Integrator defaults (from the research; changing them needs no owner approval, but update this file):
 UI widgets come from `gpui_ce_components` 0.3.0, except the message bubble and composer, which
 are our own views. Japanese text uses the system's Noto Sans CJK JP as an explicit family. The GUI
-process exits when its last window closes, and the daemon's tray or a notification relaunches it.
+process exits when its last window closes, and the daemon's tray or a notification relaunches it. The
+palette is compiled in and overridden by `$XDG_CONFIG_HOME/line4linux/theme.toml` (hot-reloaded; all XDG
+paths use the `line4linux` subdirectory, only the runtime directory is named after the App ID); the accent
+sits at hue 160, and the 「暗号化されていません」 badge uses the warning tokens ([`ui-oklch.md` §5](docs/src/prepare/ui-oklch.md)).
 Event sync starts with long-poll `/SYNC4`; HTTP/2 push comes later. The identity profile (device type,
 app version, UA format) is a config value with a pinned default. A maintainer script bumps the default
 from LINE's `update_info.json`; the daemon never polls it. On a "must upgrade" error the daemon tells the

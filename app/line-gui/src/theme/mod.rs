@@ -1,23 +1,44 @@
-//! The compiled-in OKLCH palette and its projection onto gpui and `gpui_component`.
+//! The OKLCH theme: compiled-in palettes, the editable `theme.toml` with hot reload, and the
+//! projection onto gpui and `gpui_component` (ui-oklch.md §5.4–§5.6).
 //!
-//! Views read colours only through [`ActiveTokens::tokens`]; nothing else names a colour. The
-//! editable theme file and hot reload are a later milestone (ui-oklch.md §5.4, §5.5).
+//! Views read colours only through [`ActiveTokens::tokens`]; nothing else names a colour.
 
 pub mod color;
+pub mod load;
 pub mod tokens;
+mod watch;
+
+use std::path::Path;
+use std::sync::Arc;
 
 use gpui::{App, Global, SharedString, WindowAppearance, rgb_to_hsla};
-use gpui_component::{Colorize as _, Theme, ThemeMode};
+use gpui_component::{Colorize as _, Theme, ThemeMode, WindowExt as _, notification::Notification};
+use tracing::{debug, info, warn};
 
-pub use tokens::{DARK, LIGHT, Tokens};
+use crate::strings;
+use load::{LoadError, Loaded, Mode, ThemeConfig};
+pub use tokens::Tokens;
 
 /// The resolved theme in use: a gpui global, main thread only.
 pub struct AppTheme {
-    /// The gamut-mapped tokens of the active palette (light or dark, per system appearance).
+    /// The gamut-mapped tokens of the active palette.
     pub tokens: Tokens,
+    config: ThemeConfig,
+    appearance: WindowAppearance,
+    font_family: SharedString,
 }
 
 impl Global for AppTheme {}
+
+impl AppTheme {
+    fn is_dark(&self) -> bool {
+        match self.config.mode {
+            Mode::System => ThemeMode::from(self.appearance).is_dark(),
+            Mode::Light => false,
+            Mode::Dark => true,
+        }
+    }
+}
 
 /// Read access to the active tokens from any context that derefs to [`App`].
 pub trait ActiveTokens {
@@ -31,14 +52,147 @@ impl ActiveTokens for App {
     }
 }
 
-/// Resolves the palette for `appearance`, installs it as [`AppTheme`] and mirrors it into the
-/// `gpui_component` theme together with the UI font family. Call after `gpui_component::init`.
-pub fn apply(appearance: WindowAppearance, font_family: SharedString, cx: &mut App) {
-    let mode = ThemeMode::from(appearance);
-    let tokens = if mode.is_dark() { DARK } else { LIGHT }.resolve();
-    cx.set_global(AppTheme { tokens });
+/// Something about the theme file the user should see, as an in-app toast.
+pub struct Notice {
+    error: bool,
+    message: SharedString,
+}
+
+impl Notice {
+    fn from_result(result: &Result<Loaded, LoadError>) -> Option<Self> {
+        match result {
+            Ok(loaded) if loaded.warnings.is_empty() => None,
+            Ok(loaded) => Some(Self {
+                error: false,
+                message: loaded.warnings.join("\n").into(),
+            }),
+            Err(err) => Some(Self {
+                error: true,
+                message: format!("{err}\n{}", strings::THEME_KEPT).into(),
+            }),
+        }
+    }
+
+    /// The toast. All theme toasts share one id, so a newer one replaces an older one.
+    pub fn notification(&self) -> Notification {
+        let notification = if self.error {
+            Notification::error(self.message.clone()).title(strings::THEME_ERROR)
+        } else {
+            Notification::warning(self.message.clone()).title(strings::THEME_WARNING)
+        };
+        notification.id::<Notice>()
+    }
+}
+
+/// Loads the theme file, installs the theme for `appearance` and starts the hot reload.
+/// Call after `gpui_component::init`. Returns what the first window should show: a load
+/// error (the defaults are in use) or the file's warnings.
+pub fn init(
+    appearance: WindowAppearance,
+    font_family: SharedString,
+    cx: &mut App,
+) -> Option<Notice> {
+    let Some(path) = load::path() else {
+        warn!("no config directory (XDG_CONFIG_HOME, HOME); using the default theme");
+        start(ThemeConfig::default(), appearance, font_family, cx);
+        return None;
+    };
+    let path: Arc<Path> = path.into();
+    let stamp = watch::Stamp::of(&path);
+    let result = load::load(&path);
+    log_result(&path, &result);
+    let config = result
+        .as_ref()
+        .map_or_else(|_| ThemeConfig::default(), |loaded| loaded.config);
+    start(config, appearance, font_family, cx);
+    watch::spawn(path, stamp, cx);
+    Notice::from_result(&result)
+}
+
+/// Installs `config` as the theme in use.
+fn start(
+    config: ThemeConfig,
+    appearance: WindowAppearance,
+    font_family: SharedString,
+    cx: &mut App,
+) {
+    let theme = AppTheme {
+        tokens: config.light,
+        config,
+        appearance,
+        font_family,
+    };
+    cx.set_global(theme);
+    install(cx);
+}
+
+/// Follows the system appearance; only `mode = "system"` changes palette.
+pub fn set_appearance(appearance: WindowAppearance, cx: &mut App) {
+    let theme = cx.global_mut::<AppTheme>();
+    let was_dark = theme.is_dark();
+    theme.appearance = appearance;
+    if theme.is_dark() != was_dark {
+        install(cx);
+    }
+}
+
+/// Applies a theme file reloaded from `path`. On error the theme in use stays. Either way,
+/// errors and warnings go to every window as a toast.
+fn reloaded(path: &Path, result: Result<Loaded, LoadError>, cx: &mut App) {
+    log_result(path, &result);
+    if let Ok(loaded) = &result {
+        let theme = cx.global_mut::<AppTheme>();
+        if theme.config != loaded.config {
+            theme.config = loaded.config;
+            install(cx);
+        }
+    }
+    if let Some(notice) = Notice::from_result(&result) {
+        for window in cx.windows() {
+            let pushed = window.update(cx, |_, window, cx| {
+                window.push_notification(notice.notification(), cx);
+            });
+            if let Err(err) = pushed {
+                debug!("theme notice not shown in a closing window: {err:#}");
+            }
+        }
+    }
+}
+
+fn log_result(path: &Path, result: &Result<Loaded, LoadError>) {
+    // The messages are the Japanese user-facing text; the log only says what happened.
+    match result {
+        Ok(loaded) => info!(
+            path = %path.display(),
+            warnings = loaded.warnings.len(),
+            "theme loaded"
+        ),
+        Err(err) => warn!(
+            path = %path.display(),
+            errors = err.0.len(),
+            "theme file rejected; keeping the theme in use"
+        ),
+    }
+}
+
+/// Activates the palette that the mode and appearance select, and mirrors it into the
+/// `gpui_component` theme together with the UI font family.
+fn install(cx: &mut App) {
+    let theme = cx.global_mut::<AppTheme>();
+    let dark = theme.is_dark();
+    theme.tokens = if dark {
+        theme.config.dark
+    } else {
+        theme.config.light
+    };
+    let (tokens, font_family) = (theme.tokens, theme.font_family.clone());
     // `change` loads the kit's registered theme for the mode; our colours go on top in a second
-    // edit, as `Theme::update` documents.
+    // edit, as `Theme::update` documents. Both refresh every window.
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
         theme.font_family = font_family;
@@ -107,4 +261,97 @@ fn mirror(t: &Tokens, theme: &mut Theme) {
     c.success_hover = hovered(c.success);
     c.success_active = active(c.success);
     c.success_foreground = h(t.surface);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::color::{oklch, to_rgba};
+    use gpui::TestAppContext;
+    use gpui_component::ActiveTheme as _;
+
+    const PATH: &str = "theme.toml";
+
+    fn with_mode(mode: Mode) -> ThemeConfig {
+        ThemeConfig {
+            mode,
+            ..ThemeConfig::default()
+        }
+    }
+
+    fn start_light(config: ThemeConfig, cx: &mut App) {
+        gpui_component::init(cx);
+        start(
+            config,
+            WindowAppearance::Light,
+            "Noto Sans CJK JP".into(),
+            cx,
+        );
+    }
+
+    #[gpui::test]
+    fn system_mode_follows_the_appearance(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let defaults = ThemeConfig::default();
+            start_light(with_mode(Mode::System), cx);
+            assert_eq!(*cx.tokens(), defaults.light);
+            assert!(!cx.theme().mode.is_dark());
+
+            set_appearance(WindowAppearance::Dark, cx);
+            assert_eq!(*cx.tokens(), defaults.dark);
+            assert!(cx.theme().mode.is_dark());
+            assert_eq!(cx.theme().colors.background, rgb_to_hsla(defaults.dark.bg));
+            assert_eq!(cx.theme().font_family.as_ref(), "Noto Sans CJK JP");
+        });
+    }
+
+    #[gpui::test]
+    fn pinned_mode_ignores_the_appearance(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let defaults = ThemeConfig::default();
+            start_light(with_mode(Mode::Dark), cx);
+            assert_eq!(*cx.tokens(), defaults.dark);
+            set_appearance(WindowAppearance::Light, cx);
+            assert_eq!(*cx.tokens(), defaults.dark);
+
+            let light = Loaded {
+                config: with_mode(Mode::Light),
+                warnings: Vec::new(),
+            };
+            reloaded(Path::new(PATH), Ok(light), cx);
+            set_appearance(WindowAppearance::Dark, cx);
+            assert_eq!(*cx.tokens(), defaults.light);
+            assert!(!cx.theme().mode.is_dark());
+        });
+    }
+
+    /// ui-oklch.md §5.5: a reload that fails keeps the previous theme; one that parses
+    /// replaces it.
+    #[gpui::test]
+    fn reload_replaces_the_theme_only_when_the_file_parses(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let mut edited = ThemeConfig::default();
+            edited.light.accent = to_rgba(oklch(0.6, 0.1, 250.0));
+            start_light(edited, cx);
+
+            reloaded(
+                Path::new(PATH),
+                load::parse("[light]\naccent = \"bad\""),
+                cx,
+            );
+            assert_eq!(*cx.tokens(), edited.light);
+
+            reloaded(
+                Path::new(PATH),
+                load::parse("[light]\nlink = \"#000000\""),
+                cx,
+            );
+            let expected = Tokens {
+                link: to_rgba(oklch(0.0, 0.0, 0.0)),
+                ..ThemeConfig::default().light
+            };
+            assert_eq!(*cx.tokens(), expected);
+            assert_eq!(cx.theme().colors.link, rgb_to_hsla(expected.link));
+        });
+    }
 }

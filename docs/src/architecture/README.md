@@ -169,6 +169,11 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   it to the running GUI, and exits.
 - **Media** arrives as file paths in the daemon's cache directory (same uid, mode 0700); the GUI
   reads and decodes them itself.
+- **Theme.** Colours come only from the OKLCH tokens in `app/line-gui/src/theme/`: compiled-in light and dark
+  palettes, overridden by `$XDG_CONFIG_HOME/line4linux/theme.toml` and hot-reloaded by mtime polling. A file that
+  does not parse keeps the theme in use and shows a toast; `mode = "system"` follows the portal's colour scheme
+  ([ui-oklch.md §5.4–§5.6](../prepare/ui-oklch.md#54-editable-file-format-toml)). `app/line-gui/clippy.toml`
+  forbids hand-typed colour constructors.
 
 ## Contract pages
 
