@@ -244,7 +244,7 @@ the table:
 | `x-lam` | `w` / `m` | optional | Same place. Probably wifi/mobile **[INFERENCE]** |
 | `x-lac` | carrier code (CHRLINE uses `46692`) | optional | Same place. Do not send it from a desktop client **[INFERENCE]** |
 | `x-lai` | request id = `reqSeq` | `/CA5`, `/ECA5` only | Compact-message endpoints ([talk/mod.ts L228-L250][lj-talk-compactreq]) |
-| `x-le`, `x-lap`, `x-lcs`, `x-lpqs`, `x-lt` | LEGY encryption | only through `/enc` | See [line-protocol.md](./line-protocol.md) and [legy.ts L104-L119][lj-legy-headers] |
+| `x-le`, `x-lap`, `x-lcs`, `x-lpqs`, `x-lt` | LEGY encryption | only through `/enc` | See [line-protocol.md](./line-protocol.md) and [legy.ts L104-L119][lj-legy-headers]. **Conflict (noted 2026-12-08):** the plain-HTTPS request of the real LINE for Windows recorded by Vyline (§1.1.1, profile B) carries `x-lap: 5` and no `accept` or `x-lhm`, which contradicts this table for the official client. The M1 header contract follows this table until a live check decides **[UNVERIFIED]**. |
 
 Response headers to handle:
 
