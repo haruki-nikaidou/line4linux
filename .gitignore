@@ -25,3 +25,6 @@ rustc-ice-*.txt
 
 # Reference sources fetched by the commands in docs/src/prepare/sources.md
 /reference/
+
+# direnv cache (.envrc loads the flake dev shell)
+/.direnv/

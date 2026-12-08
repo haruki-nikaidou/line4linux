@@ -190,7 +190,8 @@ the system browser.
 
 Everything runs inside the Nix dev shell (`flake.nix`: the toolchain from `rust-toolchain.toml`,
 pkg-config, OpenSSL for native-tls and SQLCipher, gpui-ce's Wayland/X11/Vulkan/font libraries on
-`LD_LIBRARY_PATH`, SQLite-only `sqlx-cli`, `dbus`, `mdbook`). `scripts/check.sh` runs all checks:
+`LD_LIBRARY_PATH`, SQLite-only `sqlx-cli`, `dbus`, `mdbook`). With direnv, `direnv allow` once and
+`.envrc` loads the shell on `cd` (nix-direnv caches it in `.direnv/`). `scripts/check.sh` runs all checks:
 
 ```sh
 nix develop -c scripts/check.sh
