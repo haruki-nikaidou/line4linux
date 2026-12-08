@@ -1,0 +1,79 @@
+//! Application start-up: platform, components, keymap, font, theme, store and main window.
+
+use anyhow::Context as _;
+use gpui::{
+    App, AppContext as _, QuitMode, SharedString, TitlebarOptions, WindowBounds, WindowDecorations,
+    WindowOptions, px, size,
+};
+use gpui_component::{Root, WindowExt as _, notification::Notification};
+use tracing::{error, warn};
+
+use crate::{
+    fonts::{self, UiFont},
+    ipc::{self, Bridge},
+    keymap,
+    store::Store,
+    strings, theme,
+    views::root::RootView,
+};
+
+/// Runs the gpui event loop until the last window closes. The daemon keeps running.
+pub fn run(bridge: Bridge) {
+    gpui_ce_platform::application()
+        .with_assets(gpui_component_assets::Assets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(move |cx: &mut App| {
+            if let Err(err) = init(bridge, cx) {
+                error!("start-up failed: {err:#}");
+                cx.quit();
+            }
+        });
+}
+
+fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
+    // No `set_locale`: the kit has no `ja` locale, our views pass labels from `strings`.
+    gpui_component::init(cx);
+    keymap::init(cx);
+
+    let ui_font = UiFont::detect(&cx.text_system().all_font_names());
+    if ui_font.primary_missing {
+        warn!(
+            fallback = %ui_font.family,
+            "system font {:?} is not installed",
+            fonts::PRIMARY_FAMILY
+        );
+    }
+    theme::apply(cx.window_appearance(), ui_font.family.clone(), cx);
+    cx.set_global(ui_font.clone());
+
+    let Bridge { daemon, ev_rx } = bridge;
+    cx.set_global(daemon);
+    let store = cx.new(|_| Store::default());
+    ipc::pump(ev_rx, store.downgrade(), cx);
+
+    let options = WindowOptions::default()
+        .app_id(line_ipc::APP_ID.to_owned())
+        .titlebar(TitlebarOptions::default().title(SharedString::from(strings::APP_NAME)))
+        .window_bounds(WindowBounds::centered(size(px(1000.), px(700.)), cx))
+        .window_min_size(size(px(640.), px(420.)))
+        .window_decorations(WindowDecorations::Server);
+    let window = cx
+        .open_window(options, |window, cx| {
+            let view = cx.new(|cx| RootView::new(store, window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        })
+        .context("open the main window")?;
+
+    if ui_font.primary_missing {
+        window
+            .update(cx, |_, window, cx| {
+                window.push_notification(
+                    Notification::warning(strings::FONT_MISSING_HINT).title(strings::FONT_MISSING),
+                    cx,
+                );
+            })
+            .context("show the font notice")?;
+    }
+    cx.activate(true);
+    Ok(())
+}

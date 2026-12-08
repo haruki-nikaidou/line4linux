@@ -1,6 +1,28 @@
 [package]
 name = "line-gui"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
+gpui-ce.workspace = true
+gpui_ce_platform.workspace = true
+gpui_ce_components.workspace = true
+gpui_ce_components_assets.workspace = true
+line-core.workspace = true
+line-ipc.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+gpui-ce = { workspace = true, features = ["test-support"] }
+futures.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
