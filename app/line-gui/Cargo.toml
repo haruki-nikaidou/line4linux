@@ -10,7 +10,7 @@ publish.workspace = true
 gpui-ce.workspace = true
 gpui_ce_platform.workspace = true
 gpui_ce_components.workspace = true
-gpui_ce_components_assets.workspace = true
+rust-embed.workspace = true
 line-core.workspace = true
 line-ipc.workspace = true
 chrono.workspace = true
@@ -23,6 +23,7 @@ dirs.workspace = true
 
 [dev-dependencies]
 gpui-ce = { workspace = true, features = ["test-support"] }
+gpui_ce_components_assets.workspace = true
 futures.workspace = true
 tempfile.workspace = true
 

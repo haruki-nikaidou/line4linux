@@ -174,6 +174,9 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   does not parse keeps the theme in use and shows a toast; `mode = "system"` follows the portal's colour scheme
   ([ui-oklch.md §5.4–§5.6](../prepare/ui-oklch.md#54-editable-file-format-toml)). `app/line-gui/clippy.toml`
   forbids hand-typed colour constructors.
+- **Icons.** Hugeicons free (MIT), vendored in `app/line-gui/assets/icons/` under the paths gpui-component's
+  `IconName` asks for, so built-in widgets and our views draw the same set; the kit's Lucide bundle is never
+  registered ([gpui-ce.md §6.1](../prepare/gpui-ce.md#61-icons)).
 
 ## Contract pages
 

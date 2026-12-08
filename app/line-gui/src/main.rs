@@ -1,6 +1,7 @@
 //! line4linux GUI: a thin gpui-ce client of `line-daemon` (AGENTS.md, gpui-ce.md §8).
 
 mod app;
+mod assets;
 mod strings;
 pub mod system;
 mod theme;

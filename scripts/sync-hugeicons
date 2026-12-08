@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Vendors the Hugeicons free icons (MIT) that line-gui ships, from a pinned upstream commit
+# (docs/src/prepare/gpui-ce.md §6.1). app/line-gui/assets/hugeicons.tsv maps each asset path to a
+# Hugeicons name; this script rewrites app/line-gui/assets/icons/ and LICENSE-HUGEICONS.md from it.
+# Developer tool; needs network; not part of the build or CI.
+#
+# Usage:
+#   scripts/sync-hugeicons           rewrite the icons from the map
+#   scripts/sync-hugeicons --check   compare only
+# Exit status: 0 in sync, 1 differences listed (--check), 2 error.
+set -euo pipefail
+
+# hugeicons/hugeicons main, 2026-12-01.
+COMMIT=d6da3bbb86dab22c2a6659430cce2782f699a115
+BASE="https://raw.githubusercontent.com/hugeicons/hugeicons/$COMMIT"
+
+check=false
+case "${1-}" in
+    "") ;;
+    --check) check=true ;;
+    *) echo "usage: $0 [--check]" >&2; exit 2 ;;
+esac
+
+cd "$(dirname "$0")/../app/line-gui/assets"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# One curl run fetches every file in parallel.
+{
+    printf 'url = "%s/LICENSE.md"\noutput = "%s/LICENSE-HUGEICONS.md"\n' "$BASE" "$tmp"
+    while IFS=$'\t' read -r path name _; do
+        [[ -z $path || $path == \#* ]] && continue
+        printf 'url = "%s/icons/%s.svg"\noutput = "%s/%s"\n' "$BASE" "$name" "$tmp" "$path"
+    done < hugeicons.tsv
+} > "$tmp/curl.conf"
+curl -sSfL --parallel --create-dirs -K "$tmp/curl.conf" || { echo "download failed" >&2; exit 2; }
+rm "$tmp/curl.conf"
+
+while IFS=$'\t' read -r path _ style; do
+    [[ -z $path || $path == \#* ]] && continue
+    case "$style" in
+        "") ;;
+        filled) sed -i 's|<path |<path fill="#141B34" |' "$tmp/$path" ;;
+        *) echo "$path: unknown style '$style'" >&2; exit 2 ;;
+    esac
+done < hugeicons.tsv
+
+if $check; then
+    status=0
+    diff -rq icons "$tmp/icons" || status=1
+    cmp -s LICENSE-HUGEICONS.md "$tmp/LICENSE-HUGEICONS.md" || { echo "LICENSE-HUGEICONS.md differs"; status=1; }
+    exit "$status"
+fi
+rm -rf icons
+mv "$tmp/icons" icons
+mv "$tmp/LICENSE-HUGEICONS.md" LICENSE-HUGEICONS.md
+echo "synced $(find icons -name '*.svg' | wc -l) icons from hugeicons/hugeicons@${COMMIT:0:7}"

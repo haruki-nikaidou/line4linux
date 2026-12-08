@@ -35,6 +35,7 @@ gpui-ce = "=0.3.0"
 gpui_ce_platform = "=0.3.0"
 gpui_ce_components = "=0.3.0"
 gpui_ce_components_assets = "=0.3.0"
+rust-embed = { version = "8", features = ["include-exclude"] }
 ksni = "0.3"
 
 # Logging

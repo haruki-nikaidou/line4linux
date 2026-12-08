@@ -1,0 +1,114 @@
+# Icons that line-gui ships: <asset path> TAB <Hugeicons free icon name> [TAB filled].
+# The SVGs come unchanged from hugeicons/hugeicons `icons/` at the commit pinned in
+# scripts/sync-hugeicons (MIT, see LICENSE-HUGEICONS.md); `filled` fills the outline, because the
+# free set is stroke-only. After editing this file, run scripts/sync-hugeicons.
+#
+# The paths below are every path gpui-component's IconName asks for (Lucide names, from
+# gpui_ce_components_assets 0.3.0 default-icons.txt), so the built-in widgets draw Hugeicons too.
+# Names follow Hugeicons' Lucide migration rules (same name, then the -01 variant, then their
+# curated table) unless the shape differed; gpui-kit's own icons (close, dash, window-*,
+# resize-corner, sort-*, star-fill) are matched by shape. Icons for our own views go below them.
+icons/a-large-small.svg	a-large-small
+icons/arrow-down.svg	arrow-down-02
+icons/arrow-left.svg	arrow-left-02
+icons/arrow-right.svg	arrow-right-02
+icons/arrow-up.svg	arrow-up-02
+icons/asterisk.svg	asterisk
+icons/ban.svg	ban
+icons/battery-charging.svg	battery-charging-01
+icons/battery-full.svg	battery-full
+icons/battery-low.svg	battery-low
+icons/battery-medium.svg	battery-medium-01
+icons/battery-warning.svg	battery-warning
+icons/battery.svg	battery
+icons/bell.svg	bell
+icons/book-open.svg	book-open-01
+icons/bot.svg	bot
+icons/building-2.svg	building-02
+icons/calendar.svg	calendar-04
+icons/case-sensitive.svg	case-sensitive
+icons/chart-pie.svg	pie-chart
+icons/check.svg	check
+icons/chevron-down.svg	chevron-down
+icons/chevron-left.svg	chevron-left
+icons/chevron-right.svg	chevron-right
+icons/chevron-up.svg	chevron-up
+icons/chevrons-up-down.svg	unfold-more
+icons/circle-alert.svg	alert-circle
+icons/circle-check.svg	circle-check
+icons/circle-user.svg	user-circle
+icons/circle-x.svg	circle-x
+icons/close.svg	x
+icons/copy.svg	copy
+icons/cpu.svg	cpu
+icons/dash.svg	minus
+icons/delete.svg	delete-01
+icons/ellipsis-vertical.svg	ellipsis-vertical
+icons/ellipsis.svg	ellipsis
+icons/external-link.svg	external-link
+icons/eye-off.svg	eye-off
+icons/eye.svg	eye
+icons/file-text.svg	file-text
+icons/file.svg	file-empty-02
+icons/folder-closed.svg	folder-closed
+icons/folder-open.svg	folder-open
+icons/folder.svg	folder-01
+icons/frame.svg	frame
+icons/gallery-vertical-end.svg	gallery-vertical-end
+icons/github.svg	github
+icons/globe.svg	globe
+icons/hard-drive.svg	hard-drive
+icons/heart-off.svg	heart-off
+icons/heart.svg	heart
+icons/inbox.svg	inbox
+icons/info.svg	info
+icons/inspector.svg	square-dashed-mouse-pointer
+icons/layout-dashboard.svg	layout-dashboard
+icons/loader-circle.svg	loader-circle
+icons/loader.svg	loader
+icons/map.svg	map
+icons/maximize.svg	full-screen
+icons/memory-stick.svg	memory-stick
+icons/menu.svg	menu-01
+icons/minimize.svg	minimize
+icons/minus.svg	minus
+icons/moon.svg	moon-02
+icons/network.svg	network
+icons/palette.svg	palette
+icons/panel-bottom-open.svg	panel-bottom-open
+icons/panel-bottom.svg	panel-bottom
+icons/panel-left-close.svg	panel-left-close
+icons/panel-left-open.svg	panel-left-open
+icons/panel-left.svg	panel-left
+icons/panel-right-close.svg	panel-right-close
+icons/panel-right-open.svg	panel-right-open
+icons/panel-right.svg	panel-right
+icons/pause.svg	pause
+icons/play.svg	play
+icons/plus.svg	plus
+icons/redo-2.svg	redo-03
+icons/redo.svg	redo
+icons/refresh-cw.svg	refresh-cw
+icons/replace.svg	replace
+icons/resize-corner.svg	resize-field
+icons/rotate-cw.svg	rotate-01
+icons/search.svg	search-01
+icons/settings-2.svg	sliders-horizontal
+icons/settings.svg	settings-01
+icons/sort-ascending.svg	arrow-up-01
+icons/sort-descending.svg	arrow-down-01
+icons/square-terminal.svg	square-terminal
+icons/star-fill.svg	star	filled
+icons/star-off.svg	star-off
+icons/star.svg	star
+icons/sun.svg	sun-01
+icons/thumbs-down.svg	thumbs-down
+icons/thumbs-up.svg	thumbs-up
+icons/triangle-alert.svg	triangle-alert
+icons/undo-2.svg	undo-03
+icons/undo.svg	undo
+icons/user.svg	user
+icons/window-close.svg	x
+icons/window-maximize.svg	square
+icons/window-minimize.svg	minus
+icons/window-restore.svg	copy-01

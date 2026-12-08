@@ -4183,6 +4183,7 @@ dependencies = [
  "gpui_ce_platform",
  "line-core",
  "line-ipc",
+ "rust-embed",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",

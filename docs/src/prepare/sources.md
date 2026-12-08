@@ -77,8 +77,9 @@ ref gpui-ce/gpui-ce              150633ad50feab986d737c6b097c4aa2f8978fd6
 ref gpui-ce/gpui-component       d248729826757c96133ab723da3fee1cd2ed0ad6
 ref Riey/xim-rs                  9ec84062d5350b02937f3e02cb3c9588fad5dd3d
 ref Myndex/apca-w3               6c5c066cf0c853507930a4239b129283b8e05353
+ref hugeicons/hugeicons          d6da3bbb86dab22c2a6659430cce2782f699a115
 for c in gpui-ce gpui_ce_linux gpui_ce_platform gpui_ce_elements gpui_ce_tokio gpui_ce_wgpu \
-         gpui_ce_parley gpui_ce_components gpui_ce_components_base; do
+         gpui_ce_parley gpui_ce_components gpui_ce_components_base gpui_ce_components_assets; do
   crate "$c" 0.3.0
 done
 crate parley 0.11.1; crate fontique 0.11.1
@@ -153,6 +154,7 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 | [gpui-ce/gpui-component](https://github.com/gpui-ce/gpui-component/tree/d248729826757c96133ab723da3fee1cd2ed0ad6) | `d248729` (2026-10-27) | Apache-2.0 | Repo of `gpui_ce_components`. Its manifest still says 0.2.0, so read the 0.3.0 crate instead | gpui-ce |
 | [Riey/xim-rs](https://github.com/Riey/xim-rs/tree/9ec84062d5350b02937f3e02cb3c9588fad5dd3d) | `9ec8406` (2025-10-17) | MIT | `xim-ctext` fix for doubled Japanese preedit on X11 | gpui-ce |
 | [Myndex/apca-w3](https://github.com/Myndex/apca-w3/tree/6c5c066cf0c853507930a4239b129283b8e05353) | `6c5c066` (2026-05-06) | see repo | APCA contrast algorithm | ui-oklch |
+| [hugeicons/hugeicons](https://github.com/hugeicons/hugeicons/tree/d6da3bbb86dab22c2a6659430cce2782f699a115) | `d6da3bb` (2026-12-01) | MIT (free icons) | The free icon set we vendor, its licence and the Lucide name map | gpui-ce |
 
 ### 2.3 Webview research (post-MVP)
 
@@ -209,7 +211,7 @@ commit (`58ff7977…`) is not on GitHub.
 | Crate(s) | Version | Licence | Cited in |
 |---|---|---|---|
 | `gpui-ce` (lib `gpui`), `gpui_ce_linux`, `gpui_ce_platform`, `gpui_ce_elements`, `gpui_ce_tokio`, `gpui_ce_wgpu`, `gpui_ce_parley` | 0.3.0 | Apache-2.0 | gpui-ce, ui-oklch, webview |
-| `gpui_ce_components` (lib `gpui_component`), `gpui_ce_components_base` (lib `gpui_base`) | 0.3.0 | Apache-2.0 | gpui-ce, ui-oklch |
+| `gpui_ce_components` (lib `gpui_component`), `gpui_ce_components_base` (lib `gpui_base`), `gpui_ce_components_assets` (lib `gpui_component_assets`) | 0.3.0 | Apache-2.0 (Lucide icons: ISC/MIT) | gpui-ce, ui-oklch |
 | `parley`, `fontique` | 0.11.1 | see crate | gpui-ce |
 | `palette` 0.7.7, `color` 0.3.3, `csscolorparser` 0.9.2 | — | see crate | ui-oklch |
 | `libsqlite3-sys` (`bundled-sqlcipher`, FTS5) | 0.40.0 | MIT | linux-platform |

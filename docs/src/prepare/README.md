@@ -51,6 +51,7 @@ repeats this list for coding agents. Keep the two in sync.
 | No Secret Service provider | Require one: the daemon refuses to log in and tells the user how to set one up. No passphrase file, no plaintext file (2026-12-08). |
 | TLS backend | Keep native-tls (OpenSSL) for reqwest (2026-12-08). |
 | Branding | Avoid anything that suggests affiliation with LINE / LY Corporation: shift the accent away from LINE green, no LINE marks, user-visible names say line4linux (2026-12-08). |
+| Icons | Hugeicons free (MIT) everywhere, including gpui-component's built-in widgets; vendored from a pinned upstream commit. No Hugeicons Pro, no icon crate (2026-12-08). See [gpui-ce.md §6.1](./gpui-ce.md#61-icons). |
 | Release binaries | Never published. Source and the Nix flake only (2026-12-08). |
 | Local behaviour | Local behaviour need not copy the official client, e.g. a message the sender unsent stays in the local database, marked 送信取消 (2026-12-08). Wire behaviour still copies the official client. |
 

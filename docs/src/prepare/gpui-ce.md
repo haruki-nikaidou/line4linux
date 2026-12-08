@@ -584,6 +584,58 @@ composer are our own views, so the LINE-specific layout (read receipts "既読",
 the 「暗号化されていません」 badge) stays under our control. If the dependency weight or fork lag becomes a problem,
 fall back to `gpui_ce_elements` + `gpui_base` only.
 
+### 6.1 Icons
+
+**Owner decision (2026-12-08): Hugeicons free everywhere**, including the built-in widgets of
+`gpui_ce_components`. No Hugeicons Pro and no icon crate.
+
+How the kit draws icons:
+
+- `gpui_component::IconName` resolves to an asset path `icons/<lucide-name>.svg`
+  ([icon.rs L13-L38](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/icon.rs#13-38)). The 104 paths are
+  listed in `gpui_ce_components_assets`
+  ([default-icons.txt L1-L104](https://docs.rs/crate/gpui_ce_components_assets/0.3.0/source/default-icons.txt#1-104)),
+  a hard dependency of `gpui_ce_components`
+  ([Cargo.toml L289-L291](https://docs.rs/crate/gpui_ce_components/0.3.0/source/Cargo.toml#289-291)) that bundles
+  Lucide 1.43.0 (ISC; the Feather-derived icons MIT)
+  ([README L51-L53, L110-L113](https://docs.rs/crate/gpui_ce_components_assets/0.3.0/source/README.md#51-113)).
+- The application chooses the files: it registers an `AssetSource`, and the kit's Lucide `Assets` is only one
+  option ([README L55-L69](https://docs.rs/crate/gpui_ce_components_assets/0.3.0/source/README.md#55-69)).
+- gpui renders an SVG as an alpha mask and tints it with the element's text colour
+  ([svg_renderer.rs L278-L299](https://docs.rs/crate/gpui-ce/0.3.0/source/src/svg_renderer.rs#278-299)). The stroke
+  colour inside a file does not matter, and icons take their colour from the OKLCH tokens.
+
+Hugeicons (checked 2026-12-08):
+
+- The free set is 6,143 Stroke Rounded SVGs in `icons/` of
+  [hugeicons/hugeicons @ `d6da3bb`](https://github.com/hugeicons/hugeicons/tree/d6da3bbb86dab22c2a6659430cce2782f699a115/icons)
+  (2026-12-01), under MIT
+  ([LICENSE.md](https://github.com/hugeicons/hugeicons/blob/d6da3bbb86dab22c2a6659430cce2782f699a115/LICENSE.md);
+  [README L192-L196](https://github.com/hugeicons/hugeicons/blob/d6da3bbb86dab22c2a6659430cce2782f699a115/README.md#L192-L196)).
+- Pro icons are a separate product. Their licence forbids putting them in an open-source repository, and every
+  developer who touches them needs a seat ([licensing FAQ](https://hugeicons.com/faq/general/license),
+  [licence agreement](https://hugeicons.com/license-agreement)).
+- Since `@hugeicons/core-free-icons` 4.3 the free set also carries Lucide-compatible names. Hugeicons documents how
+  to resolve a Lucide name (same name, Lucide's alias, the `-01` variant, a curated table)
+  ([from-lucide.md L3-L5, L70-L128](https://github.com/hugeicons/hugeicons/blob/d6da3bbb86dab22c2a6659430cce2782f699a115/skills/hugeicons-migrate/references/from-lucide.md#L3-L128)).
+- Rust crates (crates.io search, 2026-12-08): [`gpui-hugeicons`](https://crates.io/crates/gpui-hugeicons) 0.1.0
+  (2026-08-07) depends on Zed's `gpui ^0.2.2`, not gpui-ce, so its `AssetSource` and `Icon` do not fit our
+  application, and it would compile a second GPUI. It bundles an older catalogue (Hugeicons 1.1.9, 4,497 SVGs) and
+  has one maintainer and a single-commit repository. The other crates target egui
+  (`shadcn-egui-icons-hugeicons`), Iced (`softfern-icons`) or Native Shell (`supernsh-icons-hugeicons`).
+
+As built in `app/line-gui`:
+
+- `assets/hugeicons.tsv` maps each asset path to a Hugeicons name. It covers every path in `default-icons.txt`, so
+  the built-in widgets draw Hugeicons too. Names follow Hugeicons' rules above, except where the shape differed;
+  gpui-kit's own icons (`close`, `dash`, `window-*`, `resize-corner`, `sort-*`) are matched by shape. The free set
+  has no filled star, so `star-fill` is the outline star with a fill added.
+- `scripts/sync-hugeicons` downloads the listed SVGs unchanged from the pinned commit into `assets/icons/` and
+  upstream's `LICENSE.md` into `assets/LICENSE-HUGEICONS.md`; `--check` compares without writing.
+- `line-gui` registers only its own `assets::Assets` (rust-embed). A unit test fails when a gpui-component bump
+  adds an icon path that the map does not cover.
+- Icons for our own views get a row in the map like any other.
+
 ---
 
 ## 7. Example apps worth reading

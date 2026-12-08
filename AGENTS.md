@@ -63,6 +63,7 @@ serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) a
 | Platform | Linux only. No code paths for Windows or macOS. |
 | Language | Japanese UI only. No i18n framework yet. |
 | Colours | An OKLCH palette the owner can edit, from a theme file. |
+| Icons | **Hugeicons free** (MIT, Stroke Rounded) everywhere, including gpui-component's built-in widgets. Never Hugeicons Pro: its licence forbids open-source repositories. The SVGs are vendored from a pinned upstream commit, with no icon crate (`gpui-hugeicons` targets Zed's gpui 0.2.2 and has a single maintainer) ([`gpui-ce.md` §6.1](docs/src/prepare/gpui-ce.md#61-icons)). |
 | Branding | Nothing may suggest affiliation with LINE / LY Corporation: the accent is shifted away from LINE green `#06C755`, no LINE marks, user-visible names (keyring labels, unit descriptions, window titles) say line4linux. |
 | Local behaviour | Wire behaviour copies the official client; local behaviour does not have to. Example: a message the sender unsent stays in the local database, marked 送信取消. |
 | Notifications | The 「既読にする」 action is always offered when the notification server supports actions, and it sends a read receipt. |
@@ -188,6 +189,9 @@ the system browser.
   for developers, code comments and docs are English.
 - Colours: never hard-code colours in components. Read them from the OKLCH
   theme ([`ui-oklch.md`](docs/src/prepare/ui-oklch.md)).
+- Icons: Hugeicons free only. Add a row to `app/line-gui/assets/hugeicons.tsv`, then run
+  `scripts/sync-hugeicons`; never register gpui-component's Lucide `Assets`
+  ([`gpui-ce.md` §6.1](docs/src/prepare/gpui-ce.md#61-icons)).
 - Logging: `tracing`. The daemon logs to journald when it runs under systemd.
 
 ## Checks
