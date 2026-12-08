@@ -1,0 +1,34 @@
+# Rename map: linejs `packages/types/thrift.ts` name -> name used in the curated IDL.
+#
+# linejs's APK-synced IDL keeps R8-obfuscated names where LINE ships no readable one. The
+# generator (build.rs) applies this map to every type name it reads, so a definition pasted from
+# thrift.ts with obfuscated references still resolves; `scripts/idl-diff` uses it the other way
+# round to find our types in a newer thrift.ts. Readable names come from chrline.thrift where it
+# has one; see the provenance comment of each type in types.thrift.
+# Format: `<linejs name> <our name>`.
+
+P70_g AccessTokenRefreshErrorCode
+P70_k ReportRefreshedAccessTokenResponse
+Pb1_A6 PeerExtra
+Pb1_B AppExtensionType
+Pb1_C13097n4 E2EEPublicKey
+Pb1_C13154r6 Operation
+Pb1_C13208v4 Extra
+Pb1_D6 PlaceSearchProvider
+Pb1_E7 ServiceCode
+Pb1_EnumC13015h6 MessageRelationType
+Pb1_EnumC13050k GeolocationAccuracyMode
+Pb1_EnumC13082m3 ContactCalendarEventState
+Pb1_EnumC13127p6 OpStatus
+Pb1_EnumC13151r3 ContactRelation
+Pb1_EnumC13209v5 GlobalEventType
+Pb1_J4 FullSyncRequestReason
+Pb1_N6 PictureSource
+Pb1_O6 ProfileType
+Pb1_U3 E2EEGroupSharedKey
+Pb1_V3 E2EEKey
+Pb1_V7 TalkSyncReason
+Pb1_X7 SyncResponse
+Pb1_Z2 ChatType
+q80_EnumC33651c SecondaryQrCodeErrorCode
+th TMessageReadRangeEntry

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Compares the curated Thrift IDL (crates/line-protocol/idl/) with a linejs
+# packages/types/thrift.ts and lists new fields, new enum values and wire-type changes
+# (docs/src/prepare/line-api.md §7.3 step 6). Developer tool; not part of the build or CI.
+#
+# Usage, inside the dev shell:
+#   scripts/idl-diff [path/to/thrift.ts]
+# Default input: reference/evex-dev__linejs/packages/types/thrift.ts (clone it with the
+# commands in docs/src/prepare/sources.md, or check out a newer linejs commit there).
+# Exit status: 0 no differences, 1 differences listed, 2 error.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+args=()
+if [[ $# -gt 0 ]]; then
+    args=("$(realpath "$1")")
+fi
+exec cargo run --quiet -p line-protocol --example idl_diff -- "${args[@]}"

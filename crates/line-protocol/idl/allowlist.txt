@@ -1,0 +1,60 @@
+# MVP allow-list for the Thrift code generator (build.rs).
+#
+# `method <Service>.<method> <Endpoint>`: generate args/result structs and the `Method` impl, and
+# put the method into the method table, served on `line_protocol::endpoint::Endpoint::<Endpoint>`.
+# `type <Name>`: also generate a type that no allow-listed method reaches (for example structs
+# that are decoded from bytes outside an RPC).
+# Everything the listed items reference is generated too (reachable closure).
+# Scope: docs/src/prepare/line-api.md §3-§4; post-MVP services (Square, calls, LIFF, VOOM) stay out.
+
+# TalkService on /S4 (docs/src/prepare/line-api.md §4)
+method TalkService.noop Talk
+method TalkService.getProfile Talk
+method TalkService.getAllContactIds Talk
+method TalkService.getContact Talk
+method TalkService.getContacts Talk
+method TalkService.getContactsV2 Talk
+method TalkService.getAllChatMids Talk
+method TalkService.getChats Talk
+method TalkService.getMessageBoxes Talk
+method TalkService.getRecentMessagesV2 Talk
+method TalkService.getPreviousMessagesV2WithRequest Talk
+method TalkService.sendMessage Talk
+method TalkService.sendChatChecked Talk
+method TalkService.unsendMessage Talk
+method TalkService.react Talk
+method TalkService.cancelReaction Talk
+method TalkService.getMessageReadRange Talk
+method TalkService.determineMediaMessageFlow Talk
+method TalkService.getE2EEPublicKeys Talk
+method TalkService.registerE2EEPublicKey Talk
+method TalkService.negotiateE2EEPublicKey Talk
+method TalkService.getE2EEPublicKey Talk
+method TalkService.getLastE2EEPublicKeys Talk
+method TalkService.registerE2EEGroupKey Talk
+method TalkService.getE2EEGroupSharedKey Talk
+method TalkService.getLastE2EEGroupSharedKey Talk
+method TalkService.getLastOpRevision Talk
+
+# Event feed (docs/src/prepare/line-protocol.md §5.1)
+method SyncService.sync Sync
+
+# QR + PIN login (docs/src/prepare/line-api.md §3.2)
+method SecondaryQrCodeLoginService.createSession SecondaryQrLogin
+method SecondaryQrCodeLoginService.createQrCodeForSecure SecondaryQrLogin
+method SecondaryQrCodeLoginService.verifyCertificate SecondaryQrLogin
+method SecondaryQrCodeLoginService.createPinCode SecondaryQrLogin
+method SecondaryQrCodeLoginService.qrCodeLoginV2ForSecure SecondaryQrLogin
+method SecondaryQrCodeLoginPermitNoticeService.checkQrCodeVerified SecondaryQrLoginPermitNotice
+method SecondaryQrCodeLoginPermitNoticeService.checkPinCodeVerified SecondaryQrLoginPermitNotice
+
+# Token refresh (docs/src/prepare/line-api.md §3.6)
+method AccessTokenRefreshService.refresh TokenRefresh
+method AccessTokenRefreshService.reportRefreshedAccessToken TokenRefresh
+
+# Logout (docs/src/prepare/line-api.md §3.7)
+method AuthService.logoutV2 Auth
+method AuthService.logoutZ AuthRs
+
+# Decoded from the decrypted QR-login `encryptedKeyChain` (docs/src/prepare/line-api.md §3.2 step 10)
+type E2EEKeyChain
