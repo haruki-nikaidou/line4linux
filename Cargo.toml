@@ -13,45 +13,97 @@ members = [
 [workspace.package]
 version = "0.0.1-alpha1"
 edition = "2024"
-license = "AGPL-3"
+license = "AGPL-3.0-only"
+rust-version = "1.100"
+publish = false
+
+# Some approved dependencies (issue #5) are declared ahead of the milestones that use them
+# (oo7, zbus, ksni, qrcode, …); do not warn about them in every build.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
 
 [workspace.dependencies]
-# GUI
-gpui-ce = "0.3.0"
+# Workspace crates
+line-core = { path = "crates/line-core" }
+line-protocol = { path = "crates/line-protocol" }
+line-api = { path = "crates/line-api" }
+line-service = { path = "crates/line-service" }
+line-ipc = { path = "crates/line-ipc" }
+
+# GUI (every gpui-ce crate pinned to the same exact version)
+gpui-ce = "=0.3.0"
+gpui_ce_platform = "=0.3.0"
+gpui_ce_components = "=0.3.0"
+gpui_ce_components_assets = "=0.3.0"
 ksni = "0.3"
 
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+tracing-journald = "0.3"
+tracing-appender = "0.2"
 
 # HTTP
 reqwest = {
     version = "0.13",
     default-features = false,
-    features = ["native-tls", "gzip", "brotli", "zstd", "deflate"] }
+    features = ["native-tls", "http2", "gzip", "brotli", "zstd", "deflate", "json", "stream"] }
 native-tls = "0.2"
 
-# Cryptography
-aws-lc-rs = "1"
+# Test TLS server (mocked-server only)
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["server", "server-auto", "tokio", "http1", "http2"] }
+http-body-util = "0.1"
 
-# Presistant Storage
-sqlx = { version = "0.9",
+# Cryptography and secrets
+aws-lc-rs = "1"
+zeroize = { version = "1", features = ["derive"] }
+oo7 = "0.7"
+
+# Persistent storage (SQLCipher through libsqlite3-sys feature unification)
+sqlx = {
+    version = "0.9",
+    default-features = false,
     features = [
         "runtime-tokio",
-        "tls-native-tls",
-        "chrono",
-        "sqlite",
-        "derive",
+        "sqlite-bundled",
         "macros",
+        "migrate",
+        "derive",
+        "chrono",
         "uuid",
         "json"
     ] }
+libsqlite3-sys = { version = ">=0.30.1, <0.41.0", features = ["bundled-sqlcipher"] }
+
+# Desktop integration
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+sd-notify = "0.5"
+
+# Serialization and IPC
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+postcard = { version = "1", features = ["use-std"] }
+toml = "1"
+base64 = "0.22"
+qrcode = "0.15"
 
 # Runtime & Utilities
 tokio = { version = "1.54", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+futures = "0.3"
+bytes = "1"
 arc-swap = "1"
 uuid = { version = "1", features = ["serde", "v4", "v8"] }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 anyhow = "1"
 thiserror = "2"
 dirs = "7"
+libc = "0.2"
+
+# Testing
+proptest = "1"
+tempfile = "3"

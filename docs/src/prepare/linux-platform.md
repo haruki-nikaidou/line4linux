@@ -743,11 +743,11 @@ How it works with our stack:
     database`.
   - Reopening with the key returns the rows.
   - FTS5 `tokenize = 'trigram'` matches Japanese text (`MATCH '東京タワ'`).
-  - **Caveat:** this was a dev-only probe in a throwaway project under `/tmp`. The
-    repository's workspace `Cargo.toml` still declares plain sqlx `sqlite` features and no
-    `libsqlite3-sys`/`bundled-sqlcipher` entry. A workspace build is **not** SQLCipher-capable
-    until the manifest changes in §11 are applied (tracked in `AGENTS.md`, "Workspace manifest
-    status").
+  - **Caveat (resolved 2026-12-08):** this was a dev-only probe in a throwaway project under `/tmp`.
+    The workspace manifest changes in §11 are now applied (issue #5), and
+    `crates/line-service/tests/sqlcipher.rs` repeats the check in the workspace: a keyed
+    database answers `PRAGMA cipher_version`, has no `SQLite format 3` header and cannot be
+    read without the key.
 
 Trade-offs considered (for the record):
 

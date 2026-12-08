@@ -74,16 +74,18 @@ user and stops, with no automatic retry ([`line-api.md` §1.1.1](docs/src/prepar
 
 ## Workspace manifest status
 
-The workspace `Cargo.toml` still has the original dependency set. The owner **approved** the
-changes below on 2026-12-08 (licence: `AGPL-3.0-only`), but they have **not been applied yet**.
-Until they land, a workspace build gets HTTP/1.1-only reqwest and plain, unencrypted SQLite.
+The owner-approved changes below (2026-12-08, licence `AGPL-3.0-only`) are **applied** in the
+workspace `Cargo.toml` (issue #5). `crates/line-service/tests/sqlcipher.rs` proves that SQLCipher is
+linked, and reqwest builds with HTTP/2. Every crate inherits `version`, `edition`, `license`,
+`rust-version` and `publish` from `[workspace.package]`; workspace crates are declared in
+`[workspace.dependencies]` too.
 
 | Change | Why | Source |
 |---|---|---|
 | reqwest: add `http2`, `json`, `stream` | `default-features = false` drops HTTP/2 entirely; push and media need streaming | [`linux-platform.md` §8.1](docs/src/prepare/linux-platform.md) |
-| sqlx: `default-features = false`, `sqlite-bundled` instead of `sqlite`, drop `tls-native-tls`; add `libsqlite3-sys` with `bundled-sqlcipher` | SQLCipher (verified by a throwaway probe build, not by this workspace) | [`linux-platform.md` §4.1, §4.8](docs/src/prepare/linux-platform.md) |
+| sqlx: `default-features = false`, `sqlite-bundled` instead of `sqlite`, drop `tls-native-tls`; add `libsqlite3-sys` with `bundled-sqlcipher` | SQLCipher (verified in this workspace by `crates/line-service/tests/sqlcipher.rs`) | [`linux-platform.md` §4.1, §4.8](docs/src/prepare/linux-platform.md) |
 | add `gpui_ce_platform =0.3.0` (required) and `gpui_ce_components =0.3.0`; pin `gpui-ce =0.3.0` | gpui-ce has no platform backend without it | [`gpui-ce.md` §2, §8.1](docs/src/prepare/gpui-ce.md) |
-| add `oo7`, `zbus` 6, `tokio-util` (codec), `postcard`, `serde`/`serde_json`, `sd-notify`, `tracing-journald`, `zeroize`, `base64`, `qrcode` | keyring, notifications, IPC, systemd, secrets, QR login | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md), [`e2ee.md` §17](docs/src/prepare/e2ee.md), [`line-api.md` §8](docs/src/prepare/line-api.md) |
+| add `oo7`, `zbus` 6, `tokio-util` (codec), `postcard`, `serde`/`serde_json`, `sd-notify`, `tracing-journald`, `zeroize`, `base64`, `qrcode`, `toml`, `futures` | keyring, notifications, IPC, systemd, secrets, QR login, config | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md), [`e2ee.md` §17](docs/src/prepare/e2ee.md), [`line-api.md` §8](docs/src/prepare/line-api.md) |
 | `license = "AGPL-3"` → `AGPL-3.0-only` | not a valid SPDX identifier | [`linux-platform.md` §11](docs/src/prepare/linux-platform.md) |
 
 ## Architecture
@@ -180,18 +182,27 @@ the system browser.
 
 ## Checks
 
+Everything runs inside the Nix dev shell (`flake.nix`: the toolchain from `rust-toolchain.toml`,
+pkg-config, OpenSSL for native-tls and SQLCipher, gpui-ce's Wayland/X11/Vulkan/font libraries on
+`LD_LIBRARY_PATH`, SQLite-only `sqlx-cli`, `dbus`, `mdbook`). `scripts/check.sh` runs all checks:
+
+```sh
+nix develop -c scripts/check.sh
+```
+
+It runs, in order:
+
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-mdbook build docs        # after editing docs; new pages must be listed in docs/src/SUMMARY.md
+cargo sqlx prepare --check --workspace   # once .sqlx/ exists
+mdbook build docs        # fails on any WARN; new pages must be listed in docs/src/SUMMARY.md
 ```
 
-Native build dependencies (C compiler, pkg-config, OpenSSL for native-tls and
-SQLCipher, and gpui-ce's Wayland/X11/Vulkan/font libraries, with NixOS notes)
-are listed in
+The native build dependencies are explained in
 [`linux-platform.md` §8](docs/src/prepare/linux-platform.md) and
-[`gpui-ce.md`](docs/src/prepare/gpui-ce.md).
+[`gpui-ce.md` §3.3–§3.4](docs/src/prepare/gpui-ce.md).
 
 ## Docs
 
