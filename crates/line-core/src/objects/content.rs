@@ -10,8 +10,8 @@ use std::ops::Range;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
-use crate::id::{Mid, Timestamp};
 use crate::macros::open_i32_enum;
+use crate::objects::id::{Mid, Timestamp};
 
 open_i32_enum! {
     /// `Message.contentType` (`line-api.md` §5.3). Unknown values are preserved.

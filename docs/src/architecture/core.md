@@ -9,7 +9,14 @@ that postcard cannot encode (no untagged or flattened types).
 There is no trait boundary in this crate, so it has no fake. Tests build values directly
 from synthetic mids (`u` + 32 hex digits).
 
-## Identifiers (`line_core::id`)
+Data is split by mutability. `line_core::objects` holds **value objects**: immutable data
+without an identity of its own, equal when their fields are equal, replaced as a whole.
+`line_core::entities` holds **entities**: mutable data with an identity (`Message` by
+`MessageId`, `Contact` and `Profile` by mid, `Chat` by `ChatId`) whose fields change over
+time; the latest copy with the same id replaces the earlier one. Every type is also
+re-exported at the crate root.
+
+## Identifiers (`line_core::objects::id`)
 
 Research: [line-api.md §5.1](../prepare/line-api.md#51-mids),
 [§5.2](../prepare/line-api.md#52-message) and
@@ -25,7 +32,7 @@ Research: [line-api.md §5.1](../prepare/line-api.md#51-mids),
 | `ClientMsgId` | A uuid chosen by the GUI for an outgoing message (`new_random()` is v4). It is the idempotency key across retries and comes back on the server copy (`Message::client_msg_id`). |
 | `Timestamp` | Milliseconds since the Unix epoch, as LINE sends `createdTime`. |
 
-## Content (`line_core::content`)
+## Content (`line_core::objects::content`)
 
 Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
 [§5.4](../prepare/line-api.md#54-common-contentmetadata-keys).
@@ -58,7 +65,7 @@ Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
   same for one offset. `parse_mentions` accepts `S`/`E` as decimal strings or numbers;
   `encode_mentions` writes strings, as linejs does.
 
-## Reactions (`line_core::reaction`)
+## Reactions (`line_core::objects::reaction`)
 
 Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
 [§5.7](../prepare/line-api.md#57-operation-and-optype).
@@ -73,32 +80,41 @@ Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
   `predefinedReactionType` may be a number or a decimal string. A `curr` with neither type
   is an error.
 
-## Entities and state (`line_core::model`)
+## Other value objects (`line_core::objects::{message, contact, e2ee, send}`)
 
 Research: [line-api.md §5](../prepare/line-api.md#5-core-data-model) and
 [e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs).
 
-- `Message` holds `id`, `chat`, `from`, `to`, `created_at`, `content_type`,
-  `text: Option<Redacted<String>>`, `metadata`, `related: Option<RelatedMessage>`
-  (reply/forward), `reactions`, `read_count`, `e2ee`, `unsent` and `client_msg_id`.
-  Invariants:
+- `objects::message`: `RelatedMessage { id, relation: RelationType }` (reply/forward
+  target) and `ReadMarker { chat, reader, up_to }`. For our own reads
+  (`SEND_CHAT_CHECKED`), `reader` is our mid.
+- `objects::contact`: `ContactStatus` and `ContactRelation`.
+- `objects::e2ee`: `E2eeState` is `Plain`, `Sealed(SealVersion::{V1, V2})`, or
+  `CannotDecrypt { reason: DecryptFailure }`, where `DecryptFailure` is one of
+  `UnknownKeyId`, `MissingKey`, `AuthenticationFailed`, `Malformed` or
+  `UnsupportedVersion`. `KeyFingerprint` is a display string for "key changed".
+  `PlaintextConsent` (`NotAsked`, `Granted`, `Refused`) records the owner decision to ask
+  once per chat ([line-api.md §4.4](../prepare/line-api.md#44-messages)).
+- `objects::send`: `SendState` tracks the send queue: `Queued`, `AwaitingConsent`,
+  `Sending`, `Sent { id }`, or `Failed { reason: SendFailure }`.
+
+## Entities (`line_core::entities`)
+
+Research: [line-api.md §5](../prepare/line-api.md#5-core-data-model).
+
+- `entities::message::Message` holds `id`, `chat`, `from`, `to`, `created_at`,
+  `content_type`, `text: Option<Redacted<String>>`, `metadata`,
+  `related: Option<RelatedMessage>` (reply/forward), `reactions`, `read_count`, `e2ee`,
+  `unsent` and `client_msg_id`. Invariants:
   - `chat` follows the chat-id rule.
   - `text` is plaintext, already opened if it was sealed. It is `None` for non-text
     content and for messages that could not be decrypted.
   - An unsent message (送信取消) stays, with `unsent = true`.
-- `E2eeState`: `Plain`, `Sealed(SealVersion::{V1, V2})`, or
-  `CannotDecrypt { reason: DecryptFailure }`, where `DecryptFailure` is one of
-  `UnknownKeyId`, `MissingKey`, `AuthenticationFailed`, `Malformed` or
-  `UnsupportedVersion`. `KeyFingerprint` is a display string for "key changed".
-- `Contact` is a display subset: no phone numbers or e-mail addresses. `name()` prefers
-  our override. `Profile` is our own profile. `Chat` and `GroupExtra` are the
-  group/room subset; 1:1 chats have no `Chat`.
-- `ReadMarker { chat, reader, up_to }`. For our own reads (`SEND_CHAT_CHECKED`), `reader`
-  is our mid.
-- `PlaintextConsent` (`NotAsked`, `Granted`, `Refused`) records the owner decision to ask
-  once per chat ([line-api.md §4.4](../prepare/line-api.md#44-messages)).
-- `SendState` tracks the send queue: `Queued`, `AwaitingConsent`, `Sending`,
-  `Sent { id }`, or `Failed { reason: SendFailure }`.
+- `entities::contact::Contact` is a display subset: no phone numbers or e-mail addresses.
+  `name()` prefers our override.
+- `entities::profile::Profile` is our own profile.
+- `entities::chat::{Chat, GroupExtra}` are the group/room subset; 1:1 chats have no
+  `Chat`.
 
 ## Domain events (`line_core::event`)
 

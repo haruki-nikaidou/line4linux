@@ -6,9 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::content::MetadataError;
-use crate::id::{Mid, Timestamp};
 use crate::macros::open_i32_enum;
+use crate::objects::content::MetadataError;
+use crate::objects::id::{Mid, Timestamp};
 
 open_i32_enum! {
     /// `MessageReactionType` values a user can react with. `ALL = 0` and `UNDO = 1` are

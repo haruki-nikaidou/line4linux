@@ -11,7 +11,7 @@ use line_core::{
     ContentType, DecryptFailure, E2eeState, GroupExtra, Mention, MentionTarget, Message, MessageId,
     Mid, OutboxEntry, Outgoing, OutgoingContent, PlaintextConsent, PredefinedReaction, Profile,
     Reaction, ReactionKind, ReadMarker, Redacted, RelatedMessage, RelationType, SealVersion,
-    SendFailure, SendState, Sticker, Timestamp, content::keys,
+    SendFailure, SendState, Sticker, Timestamp, objects::content::keys,
 };
 use uuid::Uuid;
 

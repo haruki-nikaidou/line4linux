@@ -1,11 +1,8 @@
 //! Shared, I/O-free domain types of line4linux.
 //!
-//! - [`id`]: mids, chat ids (with the chat-id rule), message ids, client message ids,
-//!   timestamps.
-//! - [`content`]: `ContentType` and typed `contentMetadata` helpers (mentions with UTF-16
-//!   offsets, stickers, sticons, media keys, edit markers).
-//! - [`reaction`]: reactions and the reaction operation's `param2` JSON.
-//! - [`model`]: messages, contacts, profiles, chats, read markers, E2EE / send / consent state.
+//! - [`objects`]: immutable value objects (ids, content metadata, reactions, relations,
+//!   read markers, E2EE / send / consent state).
+//! - [`entities`]: mutable data with an identity (messages, contacts, our profile, chats).
 //! - [`event`]: domain events.
 //! - [`app`]: view types shared by the engine `Backend` and the IPC protocol.
 //! - [`Redacted`]: keeps secrets and message bodies out of logs.
@@ -16,11 +13,9 @@ mod macros;
 mod redacted;
 
 pub mod app;
-pub mod content;
+pub mod entities;
 pub mod event;
-pub mod id;
-pub mod model;
-pub mod reaction;
+pub mod objects;
 
 pub use app::{
     AppError, AppEvent, ChatEncryption, ChatListEntry, DaemonState, DeviceKind, HISTORY_PAGE_SIZE,
@@ -29,19 +24,24 @@ pub use app::{
     OutboxEntry, Outgoing, OutgoingContent, SearchHit, SearchQuery, SessionState, Settings,
     Snapshot, SyncState, TextRange,
 };
-pub use content::{
+pub use entities::chat::{Chat, GroupExtra};
+pub use entities::contact::Contact;
+pub use entities::message::Message;
+pub use entities::profile::Profile;
+pub use event::{DomainEvent, MembershipChange};
+pub use objects::contact::{ContactRelation, ContactStatus};
+pub use objects::content::{
     ContentMetadata, ContentType, EditInfo, MediaInfo, Mention, MentionTarget, MetadataError,
     Sticker, Sticon,
 };
-pub use event::{DomainEvent, MembershipChange};
-pub use id::{
+pub use objects::e2ee::{DecryptFailure, E2eeState, KeyFingerprint, PlaintextConsent, SealVersion};
+pub use objects::id::{
     ChatId, ChatIdError, ChatKind, ClientMsgId, MessageId, MessageIdError, Mid, MidError, MidType,
     Timestamp,
 };
-pub use model::{
-    Chat, Contact, ContactRelation, ContactStatus, DecryptFailure, E2eeState, GroupExtra,
-    KeyFingerprint, Message, PlaintextConsent, Profile, ReadMarker, RelatedMessage, RelationType,
-    SealVersion, SendFailure, SendState,
+pub use objects::message::{ReadMarker, RelatedMessage, RelationType};
+pub use objects::reaction::{
+    PaidReaction, PredefinedReaction, Reaction, ReactionChange, ReactionKind,
 };
-pub use reaction::{PaidReaction, PredefinedReaction, Reaction, ReactionChange, ReactionKind};
+pub use objects::send::{SendFailure, SendState};
 pub use redacted::Redacted;

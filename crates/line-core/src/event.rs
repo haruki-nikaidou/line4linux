@@ -4,9 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{ChatId, MessageId, Mid, Timestamp};
-use crate::model::{Chat, Contact, KeyFingerprint, Message, Profile, ReadMarker};
-use crate::reaction::ReactionKind;
+use crate::entities::chat::Chat;
+use crate::entities::contact::Contact;
+use crate::entities::message::Message;
+use crate::entities::profile::Profile;
+use crate::objects::e2ee::KeyFingerprint;
+use crate::objects::id::{ChatId, MessageId, Mid, Timestamp};
+use crate::objects::message::ReadMarker;
+use crate::objects::reaction::ReactionKind;
 
 /// How a chat's membership changed (OpTypes 60/61, 123–133).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

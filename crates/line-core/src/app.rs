@@ -10,10 +10,13 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::content::{ContentType, Mention, Sticker};
+use crate::entities::message::Message;
+use crate::entities::profile::Profile;
 use crate::event::DomainEvent;
-use crate::id::{ChatId, ClientMsgId, MessageId, Mid, Timestamp};
-use crate::model::{E2eeState, Message, PlaintextConsent, Profile, SendState};
+use crate::objects::content::{ContentType, Mention, Sticker};
+use crate::objects::e2ee::{E2eeState, PlaintextConsent};
+use crate::objects::id::{ChatId, ClientMsgId, MessageId, Mid, Timestamp};
+use crate::objects::send::SendState;
 use crate::redacted::Redacted;
 
 /// Messages per history page unless the GUI asks otherwise (`linux-platform.md` §6.2).

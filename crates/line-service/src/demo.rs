@@ -22,7 +22,7 @@ use line_core::{
     MediaSource, MediaVariant, MentionTarget, Message, MessageId, Mid, OutboxEntry, Outgoing,
     OutgoingContent, PlaintextConsent, PredefinedReaction, Profile, ReactionKind, ReadMarker,
     RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery, SendFailure, SendState,
-    SessionState, Settings, Snapshot, SyncState, Timestamp, content::keys,
+    SessionState, Settings, Snapshot, SyncState, Timestamp, objects::content::keys,
 };
 use tokio::sync::broadcast;
 use tokio::task::{AbortHandle, JoinHandle};
