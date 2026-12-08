@@ -1,15 +1,13 @@
 //! line4linux GUI: a thin gpui-ce client of `line-daemon` (AGENTS.md, gpui-ce.md §8).
 
 mod app;
-mod fonts;
-mod ipc;
-mod keymap;
-mod store;
 mod strings;
 mod theme;
 mod views;
+pub mod system;
 
 use anyhow::Context as _;
+use system::ipc;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {

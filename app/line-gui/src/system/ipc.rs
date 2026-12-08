@@ -19,7 +19,7 @@ use tokio::sync::{
 };
 use tracing::{debug, info, warn};
 
-use crate::store::{self, Store, StoreEvent};
+use crate::system::store::{self, Store, StoreEvent};
 
 /// Capacity of the event channel; it back-pressures the socket if the UI stalls.
 pub const EVENT_CAPACITY: usize = 256;
@@ -275,7 +275,7 @@ mod tests {
     use line_ipc::{EventPublisher, Frame, Handler, PROTO_VERSION, Server};
     use tokio::net::UnixListener;
 
-    use crate::store::Connection;
+    use crate::system::store::Connection;
 
     use super::*;
 

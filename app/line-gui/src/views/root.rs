@@ -6,9 +6,9 @@ use gpui::{
 };
 use gpui_component::{TitleBar, alert::Alert, h_flex, v_flex};
 
+use crate::system::fonts::UiFont;
+use crate::system::store::{Connection, RaiseWindow, Store};
 use crate::{
-    fonts::UiFont,
-    store::{Connection, RaiseWindow, Store},
     strings,
     theme::{self, ActiveTokens as _},
     views::{chat_list::ChatListView, timeline::TimelineView},

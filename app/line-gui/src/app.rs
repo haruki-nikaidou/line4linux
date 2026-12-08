@@ -8,11 +8,11 @@ use gpui::{
 use gpui_component::{Root, WindowExt as _, notification::Notification};
 use tracing::{error, warn};
 
+use crate::system::fonts::{self, UiFont};
+use crate::system::ipc::{self, Bridge};
+use crate::system::keymap;
+use crate::system::store::Store;
 use crate::{
-    fonts::{self, UiFont},
-    ipc::{self, Bridge},
-    keymap,
-    store::Store,
     strings, theme,
     views::root::RootView,
 };

@@ -16,9 +16,9 @@ use line_core::{ChatEncryption, ChatId, ChatListEntry, MediaRequest, MediaSource
 use line_ipc::{Request, RequestError, Response};
 use tracing::{debug, warn};
 
+use crate::system::ipc::Daemon;
+use crate::system::store::{Connection, Store};
 use crate::{
-    ipc::Daemon,
-    store::{Connection, Store},
     strings,
     theme::{ActiveTokens as _, Tokens},
     views::format,
