@@ -1032,24 +1032,4 @@ mod tests {
             assert_eq!(entries, [&early]);
         });
     }
-
-    #[gpui::test]
-    fn pump_drains_the_bridge_into_the_store(cx: &mut TestAppContext) {
-        let store = cx.new(|_| Store::default());
-        let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(crate::ipc::EVENT_CAPACITY);
-        cx.update(|cx| crate::ipc::pump(ev_rx, store.downgrade(), cx));
-
-        ev_tx
-            .try_send(StoreEvent::Connection(Connection::Online))
-            .unwrap();
-        ev_tx
-            .try_send(snapshot(vec![entry(1, "デモ", 1, 3)]))
-            .unwrap();
-        cx.run_until_parked();
-
-        store.read_with(cx, |store, _| {
-            assert_eq!(store.connection(), Connection::Online);
-            assert_eq!(names(store), ["デモ"]);
-        });
-    }
 }

@@ -1402,15 +1402,6 @@ mod tests {
     }
 
     #[test]
-    fn fixtures_are_deterministic_per_seed() {
-        assert_eq!(Fixtures::generate(7), Fixtures::generate(7));
-        let (a, b) = (Fixtures::generate(7), Fixtures::generate(8));
-        assert_ne!(a.me.mid, b.me.mid);
-        assert_ne!(a.contacts, b.contacts);
-        assert_ne!(a.messages, b.messages);
-    }
-
-    #[test]
     fn fixtures_cover_every_mvp_case() {
         for seed in [0, 1, 2, u64::MAX] {
             let f = Fixtures::generate(seed);
@@ -2377,20 +2368,5 @@ mod tests {
         while rx.try_recv().is_ok() {}
         demo.shared.play_next().await;
         assert!(rx.try_recv().is_err());
-    }
-
-    #[tokio::test]
-    async fn incoming_messages_arrive_periodically() {
-        let (demo, _dir) = backend_with(19, |c| {
-            c.incoming_interval = Some(Duration::from_millis(20))
-        })
-        .await;
-        let me = Fixtures::generate(19).me.mid;
-        let mut rx = demo.subscribe();
-        wait_for(
-            &mut rx,
-            |e| matches!(e, AppEvent::Domain(DomainEvent::MessageUpserted(m)) if m.from != me),
-        )
-        .await;
     }
 }

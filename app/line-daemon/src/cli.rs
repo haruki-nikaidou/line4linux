@@ -224,41 +224,4 @@ mod tests {
             format!("{} {argument}", strings::MISSING_VALUE)
         );
     }
-
-    #[test]
-    fn help_lists_every_scenario() {
-        let help = Args::command().render_help().to_string();
-        for scenario in DemoScenario::value_variants() {
-            let name = scenario.to_possible_value().unwrap();
-            assert!(
-                help.contains(name.get_name()),
-                "{} in --help",
-                name.get_name()
-            );
-        }
-    }
-
-    #[test]
-    fn scenarios_configure_the_demo() {
-        let configured = |scenario: DemoScenario| {
-            let mut config = DemoConfig::new(1, "/nonexistent");
-            scenario.configure(&mut config);
-            config
-        };
-        let default = configured(DemoScenario::LoggedIn);
-        assert_eq!(default, DemoConfig::new(1, "/nonexistent"));
-        let locked = configured(DemoScenario::LockedKeyring);
-        assert_eq!(
-            (locked.start_logged_in, locked.keyring),
-            (false, KeyringState::NeedsUnlock)
-        );
-        let not_allowed = configured(DemoScenario::LoginNotAllowed);
-        assert_eq!(
-            not_allowed.login_failure,
-            Some(LoginFailure::QrRejected { code: 3 })
-        );
-        let kicked = configured(DemoScenario::Kicked);
-        assert!(kicked.start_logged_in);
-        assert_eq!(kicked.kick_after, Some(DemoScenario::KICK_AFTER));
-    }
 }

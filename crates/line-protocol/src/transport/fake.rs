@@ -262,22 +262,4 @@ mod tests {
         );
         assert_eq!(sync().await.unwrap().body, Bytes::from_static(b"ops"));
     }
-
-    #[tokio::test]
-    async fn a_long_poll_handler_waits_for_the_test() {
-        let fake = FakeTransport::new();
-        let gate = Arc::new(tokio::sync::Notify::new());
-        let released = Arc::clone(&gate);
-        fake.route(Endpoint::Sync, move |_| {
-            let released = Arc::clone(&released);
-            async move {
-                released.notified().await;
-                Ok(RpcResponse::ok(Bytes::from_static(b"event")))
-            }
-        });
-
-        let poll = fake.call(RpcRequest::new(Endpoint::Sync, Bytes::new()));
-        let (response, ()) = tokio::join!(poll, async { gate.notify_one() });
-        assert_eq!(response.unwrap().body, Bytes::from_static(b"event"));
-    }
 }

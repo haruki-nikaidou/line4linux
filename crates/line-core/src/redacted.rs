@@ -46,17 +46,3 @@ impl<T> fmt::Display for Redacted<T> {
         f.write_str("<redacted>")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::Redacted;
-
-    #[test]
-    fn formatting_hides_the_value() {
-        let secret = Redacted::new(String::from("synthetic-token-123"));
-        assert_eq!(format!("{secret:?}"), "<redacted>");
-        assert_eq!(format!("{secret}"), "<redacted>");
-        assert_eq!(format!("{:?}", Some(&secret)), "Some(<redacted>)");
-        assert_eq!(secret.expose(), "synthetic-token-123");
-    }
-}

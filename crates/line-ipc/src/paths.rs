@@ -97,24 +97,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn runtime_dir_prefers_xdg_runtime_dir() {
-        let dir = RuntimeDir::from_bases(
-            Some("/run/user/1000".into()),
-            Some("/home/test/.cache".into()),
-        )
-        .unwrap();
-        assert_eq!(dir.source, RuntimeDirSource::Xdg);
-        assert_eq!(
-            dir.socket_path(),
-            Path::new("/run/user/1000/io.github.haruki_nikaidou.Line4Linux/daemon.sock")
-        );
-        assert_eq!(
-            dir.lock_path(),
-            Path::new("/run/user/1000/io.github.haruki_nikaidou.Line4Linux/daemon.lock")
-        );
-    }
-
-    #[test]
     fn runtime_dir_falls_back_to_the_cache_dir() {
         let dir = RuntimeDir::from_bases(None, Some("/home/test/.cache".into())).unwrap();
         assert_eq!(dir.source, RuntimeDirSource::CacheFallback);

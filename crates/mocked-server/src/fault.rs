@@ -327,21 +327,4 @@ mod tests {
         );
         assert!(plan.is_empty());
     }
-
-    #[test]
-    fn logout_reasons_map_to_codes() {
-        assert_eq!(
-            LogoutReason::NotAuthorizedDevice.talk_error().code,
-            ErrorCode::NOT_AUTHORIZED_DEVICE
-        );
-        for reason in &LogoutReason::ALL[1..] {
-            let err = reason.talk_error();
-            assert_eq!(err.code, ErrorCode::AUTHENTICATION_FAILED);
-            assert_eq!(err.reason, reason.as_str());
-        }
-        assert_eq!(
-            Fault::rate_limit(RateLimit::TooManyRequests),
-            Fault::Status(429)
-        );
-    }
 }

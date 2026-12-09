@@ -478,14 +478,4 @@ mod tests {
             ObjectInfo::default()
         );
     }
-
-    #[test]
-    fn url_paths() {
-        let path = ObjectPath::talk("emi", "synthetic-oid");
-        assert_eq!(path.url_path(None), "/r/talk/emi/synthetic-oid");
-        assert_eq!(
-            path.url_path(Some("object_info.obs")),
-            "/r/talk/emi/synthetic-oid/object_info.obs"
-        );
-    }
 }

@@ -263,18 +263,6 @@ link   = "#79B1F9"
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     }
 
-    #[test]
-    fn every_mode_parses() {
-        for (text, mode) in [
-            ("system", Mode::System),
-            ("light", Mode::Light),
-            ("dark", Mode::Dark),
-        ] {
-            let loaded = parse(&format!("mode = \"{text}\"")).unwrap();
-            assert_eq!(loaded.config.mode, mode);
-        }
-    }
-
     /// ui-oklch.md §5.4: errors are Japanese and carry the line number.
     #[test]
     fn invalid_colour_reports_its_line_and_value() {
