@@ -37,6 +37,11 @@ gpui_ce_components = "=0.3.0"
 gpui_ce_components_assets = "=0.3.0"
 rust-embed = { version = "8", features = ["include-exclude"] }
 ksni = "0.3"
+# Decoding APNG stickers ourselves (gpui-ce.md §5.2); the same 0.25 line gpui-ce uses, so
+# `image::Frame` is gpui's frame type.
+image = { version = "0.25", default-features = false, features = ["png", "gif", "webp"] }
+# Writing the demo's synthetic (animated) PNG stickers.
+png = "0.18"
 
 # Logging
 tracing = "0.1"

@@ -4,14 +4,15 @@
 //! makes loading an older page a pure insertion at the top, so `ListState::splice` keeps the
 //! visible content in place (gpui-ce.md §5.3).
 
-use std::{fmt, ops::Range};
+use std::{fmt, ops::Range, path::Path};
 
 use chrono::NaiveDate;
 use gpui::SharedString;
 use line_core::{
-    ChatKind, ChatListEntry, ClientMsgId, ContentType, DecryptFailure, E2eeState, MembershipChange,
-    Mention, MentionTarget, Message, MessageId, Mid, OutboxEntry, OutgoingContent,
-    PredefinedReaction, ReactionKind, RelationType, SendFailure, SendState,
+    ChatKind, ChatListEntry, ClientMsgId, ContentType, DecryptFailure, E2eeState, MediaRequest,
+    MediaSource, MediaVariant, MembershipChange, Mention, MentionTarget, Message, MessageId, Mid,
+    OutboxEntry, OutgoingContent, PredefinedReaction, ReactionKind, RelationType, SendFailure,
+    SendState, Sticker, Sticon,
 };
 
 use crate::icons::AppIcon;
@@ -119,14 +120,26 @@ pub struct MessageRow {
 /// What a bubble shows.
 #[derive(Clone, PartialEq)]
 pub enum Content {
-    /// Text with its links and mentions (byte ranges, disjoint, sorted).
+    /// Text with its links and mentions (byte ranges, disjoint, sorted) and its inline LINE
+    /// emoji (byte ranges of their placeholders, disjoint, sorted, each with its image).
     Text {
         /// The text.
         text: SharedString,
         /// Styled ranges.
         spans: Vec<(Range<usize>, Span)>,
+        /// Inline LINE emoji.
+        emoji: Vec<(Range<usize>, MediaSource)>,
     },
-    /// A kind shown as a label until its own rendering lands (media: issue #22).
+    /// A sticker, shown without a bubble.
+    Sticker {
+        /// Its image.
+        source: MediaSource,
+        /// Its alt text, shown when the image is missing.
+        alt: SharedString,
+    },
+    /// A photo, video, voice message or file of a message.
+    Media(Media),
+    /// A kind shown as a label: calls, locations, contacts, and the outbox's local files.
     Label {
         /// Leading icon.
         icon: Option<AppIcon>,
@@ -137,6 +150,71 @@ pub enum Content {
     Undecryptable(SharedString),
     /// A kind this client cannot show (gpui-ce.md §8.3).
     Unsupported,
+}
+
+/// The kinds of [`Media`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaKind {
+    /// A photo: its thumbnail, the original in the viewer.
+    Image,
+    /// A video: its thumbnail and duration; played by the system application.
+    Video,
+    /// A voice message or other audio; played by the system application.
+    Audio,
+    /// Any other file; opened by the system application.
+    File,
+}
+
+/// A message's attachment: what its bubble shows and where its file comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Media {
+    /// The message.
+    pub message: MessageId,
+    /// What it is.
+    pub kind: MediaKind,
+    /// `FILE_NAME`.
+    pub name: Option<SharedString>,
+    /// `2:05`.
+    pub duration: Option<SharedString>,
+    /// `3.4 MB`.
+    pub size: Option<SharedString>,
+}
+
+impl Media {
+    /// The request for the file or its thumbnail.
+    pub fn request(&self, variant: MediaVariant) -> MediaRequest {
+        MediaRequest {
+            source: MediaSource::Message(self.message),
+            variant,
+        }
+    }
+
+    /// The name the save dialog suggests: the file's own name, else the kind and the message
+    /// id with the extension of the cached file `path`.
+    pub fn save_name(&self, path: &Path) -> String {
+        if let Some(name) = &self.name {
+            return name.to_string();
+        }
+        let label = match self.kind {
+            MediaKind::Image => strings::PREVIEW_IMAGE,
+            MediaKind::Video => strings::PREVIEW_VIDEO,
+            MediaKind::Audio => strings::PREVIEW_AUDIO,
+            MediaKind::File => strings::PREVIEW_FILE,
+        };
+        match path.extension() {
+            Some(ext) => format!("{label}_{}.{}", self.message, ext.to_string_lossy()),
+            None => format!("{label}_{}", self.message),
+        }
+    }
+}
+
+impl fmt::Debug for Media {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Media")
+            .field("message", &self.message)
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Content {
@@ -151,7 +229,7 @@ impl Content {
     /// The links of a text, in order.
     pub fn links(&self) -> Vec<SharedString> {
         match self {
-            Content::Text { text, spans } => spans
+            Content::Text { text, spans, .. } => spans
                 .iter()
                 .filter(|(_, span)| *span == Span::Link)
                 .map(|(range, _)| SharedString::from(text[range.clone()].to_owned()))
@@ -159,12 +237,28 @@ impl Content {
             _ => Vec::new(),
         }
     }
+
+    /// Shown on its own, without the bubble's background: stickers, photos and videos.
+    pub fn bare(&self) -> bool {
+        match self {
+            Content::Sticker { .. } => true,
+            Content::Media(media) => matches!(media.kind, MediaKind::Image | MediaKind::Video),
+            _ => false,
+        }
+    }
 }
 
 impl fmt::Debug for Content {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Content::Text { spans, .. } => write!(f, "Text(<redacted>, {} spans)", spans.len()),
+            Content::Text { spans, emoji, .. } => write!(
+                f,
+                "Text(<redacted>, {} spans, {} emoji)",
+                spans.len(),
+                emoji.len()
+            ),
+            Content::Sticker { .. } => f.write_str("Sticker(<redacted>)"),
+            Content::Media(media) => media.fmt(f),
             Content::Label { icon, .. } => write!(f, "Label({icon:?}, <redacted>)"),
             // The reason is one of our own strings.
             Content::Undecryptable(reason) => write!(f, "Undecryptable({reason:?})"),
@@ -304,18 +398,17 @@ fn outgoing_row(
         icon: None,
         text: text.into(),
     };
-    let file_label = |base: &str, path: &std::path::Path| match path.file_name() {
+    let file_label = |base: &str, path: &Path| match path.file_name() {
         Some(name) => format!("{base}: {}", name.to_string_lossy()),
         None => base.to_owned(),
     };
     let content = match &outbox.outgoing.content {
-        OutgoingContent::Text { text, mentions, .. } => text_content(text.expose(), mentions, me),
-        OutgoingContent::Sticker(sticker) => label(
-            sticker
-                .text
-                .clone()
-                .unwrap_or_else(|| strings::PREVIEW_STICKER.to_owned()),
-        ),
+        OutgoingContent::Text {
+            text,
+            mentions,
+            sticons,
+        } => text_content(text.expose(), mentions, sticons, me),
+        OutgoingContent::Sticker(sticker) => sticker_content(sticker),
         OutgoingContent::Image { path } => label(file_label(strings::PREVIEW_IMAGE, path)),
         OutgoingContent::Video { path } => label(file_label(strings::PREVIEW_VIDEO, path)),
         OutgoingContent::Audio { path } => label(file_label(strings::PREVIEW_AUDIO, path)),
@@ -365,8 +458,8 @@ fn quote(store: &Store, entry: &ChatListEntry, loaded: &[Message], id: MessageId
     }
 }
 
-/// A text bubble with its links and mentions.
-fn text_content(text: &str, mentions: &[Mention], me: Option<&Mid>) -> Content {
+/// A text bubble with its links, mentions and inline LINE emoji.
+fn text_content(text: &str, mentions: &[Mention], sticons: &[Sticon], me: Option<&Mid>) -> Content {
     let mut spans: Vec<(Range<usize>, Span)> = text::find_links(text)
         .into_iter()
         .map(|range| (range, Span::Link))
@@ -380,9 +473,36 @@ fn text_content(text: &str, mentions: &[Mention], me: Option<&Mid>) -> Content {
             spans.push((range, Span::Mention { of_me }));
         }
     }
+    let emoji = sticons
+        .iter()
+        .filter_map(|sticon| {
+            let source = MediaSource::Sticon {
+                product_id: sticon.product_id.clone(),
+                sticon_id: sticon.sticon_id.clone(),
+            };
+            Some((sticon.byte_range(text)?, source))
+        })
+        .collect();
     Content::Text {
         text: text.to_owned().into(),
         spans: text::disjoint(spans),
+        emoji: text::disjoint(emoji),
+    }
+}
+
+/// A sticker with its alt text.
+fn sticker_content(sticker: &Sticker) -> Content {
+    Content::Sticker {
+        source: MediaSource::Sticker {
+            sticker_id: sticker.sticker_id.clone(),
+            animated: sticker.is_animated(),
+        },
+        alt: sticker
+            .text
+            .as_deref()
+            .unwrap_or(strings::PREVIEW_STICKER)
+            .to_owned()
+            .into(),
     }
 }
 
@@ -454,40 +574,33 @@ fn content(message: &Message, me: Option<&Mid>) -> Content {
         text: text.into(),
     };
     let media = message.metadata.media().unwrap_or_default();
-    let with_duration = |base: &str| match media.duration_ms {
-        Some(ms) => format!("{base} {}", format::duration(ms)),
-        None => base.to_owned(),
+    let attachment = |kind| {
+        Content::Media(Media {
+            message: message.id,
+            kind,
+            name: media.file_name.clone().map(SharedString::from),
+            duration: media.duration_ms.map(|ms| format::duration(ms).into()),
+            size: media.file_size.map(|bytes| format::file_size(bytes).into()),
+        })
     };
     match message.content_type {
         ContentType::Text => match &message.text {
             Some(text) => text_content(
                 text.expose(),
                 &message.metadata.mentions().unwrap_or_default(),
+                &message.metadata.sticons().unwrap_or_default(),
                 me,
             ),
             None => Content::Undecryptable(strings::UNDECRYPTABLE.into()),
         },
-        ContentType::Sticker => label(
-            None,
-            message
-                .metadata
-                .sticker()
-                .ok()
-                .flatten()
-                .and_then(|sticker| sticker.text)
-                .unwrap_or_else(|| strings::PREVIEW_STICKER.to_owned()),
-        ),
-        ContentType::Image | ContentType::ExtImage => label(None, strings::PREVIEW_IMAGE.into()),
-        ContentType::Video => label(None, with_duration(strings::PREVIEW_VIDEO)),
-        ContentType::Audio => label(None, with_duration(strings::PREVIEW_AUDIO)),
-        ContentType::File | ContentType::Pdf => {
-            let name = media.file_name.as_deref().unwrap_or(strings::PREVIEW_FILE);
-            let text = match media.file_size {
-                Some(size) => format!("{name}（{}）", format::file_size(size)),
-                None => name.to_owned(),
-            };
-            label(None, text)
-        }
+        ContentType::Sticker => match message.metadata.sticker().ok().flatten() {
+            Some(sticker) => sticker_content(&sticker),
+            None => label(None, strings::PREVIEW_STICKER.into()),
+        },
+        ContentType::Image | ContentType::ExtImage => attachment(MediaKind::Image),
+        ContentType::Video => attachment(MediaKind::Video),
+        ContentType::Audio => attachment(MediaKind::Audio),
+        ContentType::File | ContentType::Pdf => attachment(MediaKind::File),
         ContentType::Call => label(
             Some(AppIcon::Phone),
             match media.duration_ms {
@@ -857,5 +970,93 @@ mod tests {
         // A row removed in the middle.
         let removed = [row(1, "a"), row(3, "c")];
         assert_eq!(diff(&old, &removed), (1..2, 0, vec![]));
+    }
+
+    /// Inline emoji keep their placeholders' byte ranges next to links; stickers, photos and
+    /// files get their own contents with what their bubbles show.
+    #[test]
+    fn media_and_emoji_contents() {
+        use line_core::{ChatId, ContentMetadata, Redacted, Timestamp, objects::content::keys};
+
+        let message = |id: i64, content_type, metadata, text: Option<&str>| Message {
+            id: MessageId::new(id).unwrap(),
+            chat: ChatId::parse(&format!("u{:032x}", 1)).unwrap(),
+            from: Mid::parse(&format!("u{:032x}", 1)).unwrap(),
+            to: Mid::parse(&format!("u{:032x}", 9)).unwrap(),
+            created_at: Timestamp::from_millis(0),
+            content_type,
+            text: text.map(|text| Redacted::new(text.to_owned())),
+            metadata,
+            related: None,
+            reactions: Vec::new(),
+            read_count: None,
+            e2ee: E2eeState::Plain,
+            unsent: false,
+            client_msg_id: None,
+        };
+        let sticon = |start, sticon_id: &str| Sticon {
+            start,
+            end: start + 1,
+            product_id: "p".into(),
+            sticon_id: sticon_id.into(),
+            version: None,
+            resource_type: None,
+        };
+
+        let text = "ありがとう$ https://example.com $";
+        let mut metadata = ContentMetadata::new();
+        metadata.set_sticons(&[sticon(27, "002"), sticon(5, "001")]);
+        let Content::Text { spans, emoji, .. } =
+            content(&message(1, ContentType::Text, metadata, Some(text)), None)
+        else {
+            panic!("not a text");
+        };
+        let emoji_source = |id: &str| MediaSource::Sticon {
+            product_id: "p".into(),
+            sticon_id: id.into(),
+        };
+        assert_eq!(
+            emoji,
+            [(15..16, emoji_source("001")), (37..38, emoji_source("002"))]
+        );
+        assert_eq!(spans, [(17..36, Span::Link)]);
+
+        let mut metadata = ContentMetadata::new();
+        metadata.set_sticker(&Sticker {
+            package_id: "1".into(),
+            sticker_id: "2".into(),
+            version: None,
+            text: None,
+            option: Some("A".into()),
+        });
+        assert_eq!(
+            content(&message(2, ContentType::Sticker, metadata, None), None),
+            Content::Sticker {
+                source: MediaSource::Sticker {
+                    sticker_id: "2".into(),
+                    animated: true,
+                },
+                alt: strings::PREVIEW_STICKER.into(),
+            }
+        );
+
+        let mut metadata = ContentMetadata::new();
+        metadata.insert(keys::FILE_NAME, "資料.pdf");
+        metadata.insert(keys::FILE_SIZE, "1536");
+        let Content::Media(file) = content(&message(3, ContentType::File, metadata, None), None)
+        else {
+            panic!("not a file");
+        };
+        assert_eq!(file.kind, MediaKind::File);
+        assert_eq!(file.size.as_deref(), Some("1.5 KB"));
+        assert_eq!(file.save_name(Path::new("/cache/x.txt")), "資料.pdf");
+        let Content::Media(photo) = content(
+            &message(4, ContentType::Image, ContentMetadata::new(), None),
+            None,
+        ) else {
+            panic!("not a photo");
+        };
+        assert!(Content::Media(photo.clone()).bare());
+        assert_eq!(photo.save_name(Path::new("/cache/x.png")), "写真_4.png");
     }
 }

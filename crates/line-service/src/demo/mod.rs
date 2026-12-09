@@ -145,6 +145,9 @@ impl Drop for DemoBackend {
     }
 }
 
+/// Side of a demo sticker image in pixels.
+const STICKER_SIDE: u32 = 240;
+
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -893,6 +896,8 @@ impl Shared {
     async fn media_path(&self, request: &MediaRequest) -> Result<MediaFile, AppError> {
         enum Kind {
             Png(u32, u32),
+            /// A sticker character of this side and number of frames.
+            Character(u32, u32),
             Wav,
             Text,
         }
@@ -910,9 +915,18 @@ impl Shared {
                         "the message could not be decrypted".into(),
                     ));
                 }
+                // The object of an expired file is gone (`line-protocol.md` §7.6: 404).
+                let expires = message
+                    .metadata
+                    .media()
+                    .ok()
+                    .and_then(|media| media.file_expire_timestamp);
+                if expires.is_some_and(|at| at < now_millis()) {
+                    return Err(AppError::NotFound);
+                }
                 let kind = match message.content_type {
                     ContentType::Image => photo,
-                    ContentType::Sticker => Kind::Png(160, 160),
+                    ContentType::Sticker => Kind::Character(STICKER_SIDE, 1),
                     ContentType::Video if !full => photo,
                     ContentType::Video => return Err(AppError::Unsupported),
                     ContentType::Audio | ContentType::File if !full => {
@@ -929,9 +943,10 @@ impl Shared {
                 animated,
             } => {
                 self.require_session()?;
+                let frames = if *animated { media::STICKER_FRAMES } else { 1 };
                 (
                     format!("sticker:{sticker_id}:{animated}"),
-                    Kind::Png(160, 160),
+                    Kind::Character(STICKER_SIDE, frames),
                 )
             }
             MediaSource::Sticon {
@@ -941,7 +956,7 @@ impl Shared {
                 self.require_session()?;
                 (
                     format!("sticon:{product_id}:{sticon_id}"),
-                    Kind::Png(72, 72),
+                    Kind::Character(72, 1),
                 )
             }
             MediaSource::Picture(mid) => {
@@ -953,7 +968,7 @@ impl Shared {
         let seed = media::fnv1a(key.as_bytes());
         let variant = if full { "full" } else { "thumb" };
         let ext = match kind {
-            Kind::Png(..) => "png",
+            Kind::Png(..) | Kind::Character(..) => "png",
             Kind::Wav => "wav",
             Kind::Text => "txt",
         };
@@ -964,6 +979,7 @@ impl Shared {
         }
         let bytes = match kind {
             Kind::Png(w, h) => media::png(w, h, seed),
+            Kind::Character(side, frames) => media::character(side, frames, seed),
             Kind::Wav => media::wav(seed),
             Kind::Text => "line4linux のデモ用ファイルです。\n実在のファイルではありません。\n"
                 .as_bytes()
@@ -2185,12 +2201,19 @@ mod tests {
     async fn media_fetch_writes_synthetic_files_once() {
         let (demo, dir) = backend(17).await;
         let fixtures = Fixtures::generate(17);
+        let expired = |m: &Message| {
+            m.metadata
+                .media()
+                .is_ok_and(|media| media.file_expire_timestamp.is_some())
+        };
         let find = |kind: ContentType| {
             fixtures
                 .messages
                 .iter()
                 .find(|m| {
-                    m.content_type == kind && !matches!(m.e2ee, E2eeState::CannotDecrypt { .. })
+                    m.content_type == kind
+                        && !matches!(m.e2ee, E2eeState::CannotDecrypt { .. })
+                        && !expired(m)
                 })
                 .unwrap()
                 .id
@@ -2264,6 +2287,29 @@ mod tests {
         };
         let sticker = fetch(sticker, MediaVariant::Full).await.unwrap();
         assert_eq!(sticker.path.parent(), Some(dir.path()));
+        let has_chunk = |path: &std::path::Path, chunk: &[u8]| {
+            std::fs::read(path).unwrap().windows(4).any(|w| w == chunk)
+        };
+        assert!(
+            has_chunk(&sticker.path, b"acTL"),
+            "animated stickers are APNG"
+        );
+        let still = MediaSource::Sticker {
+            sticker_id: "1".into(),
+            animated: false,
+        };
+        let still = fetch(still, MediaVariant::Full).await.unwrap();
+        assert!(!has_chunk(&still.path, b"acTL"));
+        // Expired photos and files answer `NotFound`, as OBS answers 404.
+        let gone = fixtures
+            .messages
+            .iter()
+            .find(|m| expired(m) && !matches!(m.e2ee, E2eeState::CannotDecrypt { .. }))
+            .unwrap();
+        assert_eq!(
+            fetch(MediaSource::Message(gone.id), MediaVariant::Full).await,
+            Err(AppError::NotFound)
+        );
         assert!(
             fetch(
                 MediaSource::Picture(fixtures.me.mid.clone()),

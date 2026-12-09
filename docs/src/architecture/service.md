@@ -335,6 +335,9 @@ history ends shortly before 2026-12-01 00:00 JST. It contains:
 
 - every MVP content kind: text, sticker (static and animated), inline emoji (`REPLACE`
   sticons), image, video, audio, file, a reply, mentions of us and of everyone, reactions;
+- older photos and files whose `FILE_EXPIRE_TIMESTAMP` has passed (their objects are gone);
+- a sticker-heavy room (60 messages, mostly animated stickers), to scroll through many
+  animations;
 - an edited message (`EDITED`, `UPDATED_TIME`), a call record (`CALL` with `DURATION`), a system
   message (`CHATEVENT` with its text) and a flex message the GUI cannot show yet (`FLEX` with
   `ALT_TEXT`);
@@ -382,5 +385,8 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   from the incoming `MessageUpserted` events.
 - `fetch_media` writes a small synthetic file into `cache_dir` once (written to a
   temporary name, then renamed) and returns its absolute path: an uncompressed PNG for
-  images, stickers, emoji, profile pictures and video thumbnails, a one-second WAV tone for
-  audio, a short text file for files. A video's full file is `Unsupported`.
+  images, profile pictures and video thumbnails, a round character as a still PNG for
+  stickers and emoji and as an animated PNG (APNG, 12 frames a second) for animated
+  stickers, a one-second WAV tone for audio, a short text file for files. A video's full
+  file is `Unsupported`; the files of an expired message are `NotFound`, as OBS answers
+  404 ([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).

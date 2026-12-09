@@ -4,16 +4,11 @@
 //! that jumps to it and marks the package in view.
 //!
 //! The catalogue comes from the daemon (`Request::GetPicker`) when the panel first opens.
-//! Images are fetched as `MediaSource::Sticker` / `MediaSource::Sticon` thumbnails for the
-//! packages in view, plus the first one of every package for the nav. A sticker is sent at
-//! once; an emoji goes into the text as an atomic `$` token.
+//! Images are fetched through `MediaFiles` as `MediaSource::Sticker` / `MediaSource::Sticon`
+//! thumbnails for the packages in view, plus the first one of every package for the nav. A
+//! sticker is sent at once; an emoji goes into the text as an atomic `$` token.
 
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{ops::Range, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ListAlignment, ListOffset,
@@ -28,11 +23,12 @@ use gpui_component::{
     v_flex,
 };
 use line_core::{MediaRequest, MediaSource, MediaVariant, PickerCatalog};
-use line_ipc::{Request, RequestError, Response};
+use line_ipc::{Request, Response};
 use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
+use crate::system::media::{self, MediaFiles};
 use crate::{strings, theme::Tokens};
 
 use super::ComposerView;
@@ -176,10 +172,6 @@ pub struct Picker {
     stickers: Pane,
     /// The catalogue.
     catalog: Catalog,
-    /// Images in the daemon's media cache; shared with the input's token renderer.
-    pub images: Rc<HashMap<MediaSource, PathBuf>>,
-    /// Images asked for on this connection.
-    requested: HashSet<MediaSource>,
 }
 
 impl Picker {
@@ -191,14 +183,11 @@ impl Picker {
             emoji: Pane::new(Tab::Emoji, view.clone()),
             stickers: Pane::new(Tab::Stickers, view),
             catalog: Catalog::default(),
-            images: Rc::default(),
-            requested: HashSet::new(),
         }
     }
 
-    /// Forgets what failed or was asked for on a previous connection.
+    /// Forgets what was looked at on a previous connection.
     pub fn reconnected(&mut self) {
-        self.requested.clear();
         self.emoji.fetched = 0..0;
         self.stickers.fetched = 0..0;
         if matches!(self.catalog, Catalog::Failed | Catalog::Loading) {
@@ -230,6 +219,19 @@ fn sticker_source(sticker_id: &str) -> MediaSource {
     }
 }
 
+/// The panel's image of `source`.
+pub fn thumbnail(source: MediaSource) -> MediaRequest {
+    MediaRequest {
+        source,
+        variant: MediaVariant::Thumbnail,
+    }
+}
+
+/// The image of `source` in the daemon's cache, once it is there.
+fn image(files: &MediaFiles, source: MediaSource) -> Option<Arc<Path>> {
+    files.path(&thumbnail(source)).cloned()
+}
+
 /// A tab with `icon` before `label` (the kit's tab shows one or the other).
 fn tab_item(icon: AppIcon, label: &'static str) -> TabItem {
     TabItem::new().aria_label(label).child(
@@ -254,14 +256,8 @@ fn clamp(range: Range<usize>, len: usize) -> Range<usize> {
     range.start.min(len)..range.end.min(len)
 }
 
-/// A cell showing `source` once its image is loaded.
-fn cell(
-    source: &MediaSource,
-    side: f32,
-    ix: usize,
-    images: &HashMap<MediaSource, PathBuf>,
-    t: &Tokens,
-) -> Stateful<gpui::Div> {
+/// A cell showing `image` once it is loaded.
+fn cell(side: f32, ix: usize, image: Option<Arc<Path>>, t: &Tokens) -> Stateful<gpui::Div> {
     div()
         .id(("picker-cell", ix))
         .size(px(side))
@@ -269,9 +265,7 @@ fn cell(
         .rounded_md()
         .cursor_pointer()
         .hover(|style| style.bg(t.surface_hover))
-        .when_some(images.get(source), |this, path| {
-            this.child(img(path.clone()).size_full())
-        })
+        .when_some(image, |this, path| this.child(img(path).size_full()))
 }
 
 /// One package in the list: its name above a wrapping grid of `cells`.
@@ -302,7 +296,7 @@ fn section(
 fn emoji_section(
     catalog: &PickerCatalog,
     ix: usize,
-    images: &HashMap<MediaSource, PathBuf>,
+    files: &MediaFiles,
     view: &WeakEntity<ComposerView>,
     t: &Tokens,
 ) -> AnyElement {
@@ -311,14 +305,8 @@ fn emoji_section(
     };
     let cells = package.emojis.iter().enumerate().map(|(cell_ix, id)| {
         let (view, sticon_id) = (view.clone(), id.clone());
-        cell(
-            &sticon_source(&package.product_id, id),
-            EMOJI,
-            cell_ix,
-            images,
-            t,
-        )
-        .on_click(move |_, window, cx| {
+        let image = image(files, sticon_source(&package.product_id, id));
+        cell(EMOJI, cell_ix, image, t).on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| this.insert_emoji(ix, &sticon_id, window, cx));
         })
     });
@@ -329,7 +317,7 @@ fn emoji_section(
 fn sticker_section(
     catalog: &PickerCatalog,
     ix: usize,
-    images: &HashMap<MediaSource, PathBuf>,
+    files: &MediaFiles,
     view: &WeakEntity<ComposerView>,
     t: &Tokens,
 ) -> AnyElement {
@@ -338,7 +326,8 @@ fn sticker_section(
     };
     let cells = package.stickers.iter().enumerate().map(|(cell_ix, id)| {
         let (view, sticker_id) = (view.clone(), id.clone());
-        cell(&sticker_source(id), STICKER, cell_ix, images, t).on_click(move |_, window, cx| {
+        let image = image(files, sticker_source(id));
+        cell(STICKER, cell_ix, image, t).on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.send_sticker(ix, &sticker_id, window, cx)
             });
@@ -467,33 +456,9 @@ impl ComposerView {
         self.fetch_packages(tab, range, cx);
     }
 
-    /// Asks the daemon for the thumbnail of `source` once per connection.
+    /// Asks the daemon for the thumbnail of `source` (once per connection).
     pub(super) fn fetch_image(&mut self, source: MediaSource, cx: &mut Context<Self>) {
-        if self.picker.images.contains_key(&source) || !self.picker.requested.insert(source.clone())
-        {
-            return;
-        }
-        let reply = cx
-            .global::<Daemon>()
-            .request(Request::FetchMedia(MediaRequest {
-                source: source.clone(),
-                variant: MediaVariant::Thumbnail,
-            }));
-        cx.spawn(async move |this, cx| {
-            let reply = reply.await;
-            this.update(cx, |this, cx| match reply {
-                Ok(Response::Media(file)) => {
-                    Rc::make_mut(&mut this.picker.images).insert(source, file.path);
-                    cx.notify();
-                }
-                Ok(_) => warn!("the daemon answered a picker image request with another kind"),
-                Err(RequestError::Disconnected) => {
-                    this.picker.requested.remove(&source);
-                }
-                Err(error) => debug!("no picker image: {error}"),
-            })
-        })
-        .detach();
+        media::files(cx).update(cx, |files, cx| files.fetch(&thumbnail(source), cx));
     }
 
     /// The open panel: the tab bar, then the shown tab's packages and nav.
@@ -565,7 +530,6 @@ impl ComposerView {
         t: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let images = self.picker.images.clone();
         let pane = self.picker.pane_mut(tab);
         let current = pane.current();
         if pane.marked != Some(current) {
@@ -573,11 +537,15 @@ impl ComposerView {
             pane.nav.scroll_to_item(current);
         }
         let packages = {
-            let (catalog, images, t) = (catalog.clone(), images.clone(), *t);
+            let (catalog, t) = (catalog.clone(), *t);
             let view = cx.entity().downgrade();
-            list(pane.list.clone(), move |ix, _, _| match tab {
-                Tab::Emoji => emoji_section(&catalog, ix, &images, &view, &t),
-                Tab::Stickers => sticker_section(&catalog, ix, &images, &view, &t),
+            list(pane.list.clone(), move |ix, _, cx| {
+                let files = media::files(cx);
+                let files = files.read(cx);
+                match tab {
+                    Tab::Emoji => emoji_section(&catalog, ix, files, &view, &t),
+                    Tab::Stickers => sticker_section(&catalog, ix, files, &view, &t),
+                }
             })
             .size_full()
         };
@@ -616,15 +584,15 @@ impl ComposerView {
             .border_t_1()
             .border_color(t.border)
             .children(covers.into_iter().enumerate().map(|(ix, (name, cover))| {
-                let image = cover.as_ref().and_then(|cover| images.get(cover));
+                let image = cover.map(|cover| image(media::files(cx).read(cx), cover));
                 Button::new(("picker-nav", ix))
                     .ghost()
                     .with_size(px(NAV_BUTTON))
                     .flex_shrink_0()
                     .tooltip(name.to_owned())
                     .selected(ix == current)
-                    .map(|button| match image {
-                        Some(path) => button.child(img(path.clone()).size(px(NAV_IMAGE))),
+                    .map(|button| match image.flatten() {
+                        Some(path) => button.child(img(path).size(px(NAV_IMAGE))),
                         None => button.child(
                             div()
                                 .text_xs()

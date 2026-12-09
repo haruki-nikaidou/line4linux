@@ -114,7 +114,10 @@ icons/window-minimize.svg	minus
 icons/window-restore.svg	copy-01
 # line4linux views
 icons/bell-off.svg	bell-off
+icons/clock.svg	clock-01
+icons/download.svg	download-01
 icons/image.svg	image-01
+icons/image-not-found.svg	image-not-found-01
 icons/key-round.svg	key-01
 icons/link.svg	link-01
 icons/lock.svg	square-lock-02
@@ -128,3 +131,5 @@ icons/send.svg	sent
 icons/smartphone.svg	smart-phone-01
 icons/smile.svg	smile
 icons/sticker.svg	sticker
+icons/video.svg	video-01
+icons/voice.svg	voice

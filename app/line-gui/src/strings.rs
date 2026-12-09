@@ -286,6 +286,39 @@ pub const PREVIEW_OTHER: &str = "このメッセージは表示できません";
 /// Preview and body of a system message (`CHATEVENT`) without text.
 pub const PREVIEW_SYSTEM: &str = "システムメッセージ";
 
+/// In place of a photo or sticker that could not be loaded; a click asks again.
+pub const MEDIA_FAILED: &str = "読み込めませんでした";
+
+/// In place of media gone from LINE's servers (its storage period ended).
+pub const MEDIA_EXPIRED: &str = "保存期間が終了しました";
+
+/// Bubble menu item and viewer button: open the file in the system application.
+pub const OPEN: &str = "開く";
+
+/// Bubble menu item and viewer button: save the file through the save dialog.
+pub const SAVE_AS: &str = "名前を付けて保存";
+
+/// Notice after a file was saved.
+pub const SAVED: &str = "保存しました";
+
+/// Notice when writing the saved file failed.
+pub const SAVE_FAILED: &str = "保存できませんでした";
+
+/// Notice when the save dialog could not be opened (no portal).
+pub const SAVE_DIALOG_FAILED: &str = "保存先を選ぶ画面を開けませんでした";
+
+/// Notice when the daemon could not get a file to open or save.
+pub const MEDIA_UNAVAILABLE: &str = "ファイルを取得できませんでした";
+
+/// Image viewer, while the original loads over the preview.
+pub const ORIGINAL_LOADING: &str = "元の画像を読み込み中…";
+
+/// Image viewer, when the original could not be loaded (the preview stays).
+pub const ORIGINAL_FAILED: &str = "元の画像を読み込めませんでした";
+
+/// Button that asks again for something that failed.
+pub const RETRY: &str = "再試行";
+
 /// Cancel button.
 pub const CANCEL: &str = "キャンセル";
 

@@ -64,6 +64,9 @@ Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
   inside a surrogate pair. The free functions `utf16_to_byte` and `byte_to_utf16` do the
   same for one offset. `parse_mentions` accepts `S`/`E` as decimal strings or numbers;
   `encode_mentions` writes strings, as linejs does.
+- `Sticon { start, end, product_id, sticon_id, version, resource_type }` (one inline LINE
+  emoji) uses UTF-16 offsets too; `Sticon::byte_range(text)` converts them like
+  `Mention::byte_range`.
 
 ## Reactions (`line_core::objects::reaction`)
 

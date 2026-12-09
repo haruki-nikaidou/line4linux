@@ -347,6 +347,8 @@ struct ChatPlan {
     others: Vec<Mid>,
     count: usize,
     e2ee: E2eeState,
+    /// Mostly (animated) stickers, to scroll through many of them.
+    stickers: bool,
 }
 
 struct Builder {
@@ -374,7 +376,13 @@ impl Builder {
         times
     }
 
-    fn filler(&mut self, group: bool, names: &BTreeMap<Mid, String>, others: &[Mid]) -> Content {
+    fn filler(&mut self, plan: &ChatPlan, names: &BTreeMap<Mid, String>) -> Content {
+        let group = plan.others.len() > 1;
+        if plan.stickers && self.rng.chance(85) {
+            return Content::Sticker {
+                animated: self.rng.chance(75),
+            };
+        }
         match self.rng.below(100) {
             0..=69 => Content::Text((*self.rng.pick(&TEXTS)).to_owned()),
             70..=79 => Content::Sticker {
@@ -386,7 +394,7 @@ impl Builder {
             91..=92 => Content::Audio,
             93..=94 => Content::File(self.rng.pick(&FILE_NAMES)),
             _ if group => {
-                let who = self.rng.pick(others).clone();
+                let who = self.rng.pick(&plan.others).clone();
                 mention(&names[&who], MentionTarget::User(who), "これ見てもらえる？")
             }
             _ => Content::Text((*self.rng.pick(&TEXTS)).to_owned()),
@@ -411,7 +419,7 @@ impl Builder {
                 } else {
                     self.rng.pick(&plan.others).clone()
                 };
-                let content = self.filler(group, names, &plan.others);
+                let content = self.filler(plan, names);
                 (from, content)
             } else {
                 tail.next().expect("one tail item per remaining time")
@@ -435,6 +443,16 @@ impl Builder {
                 e2ee,
             };
             let mut message = build_message(&mut self.rng, envelope, content);
+            // Some older photos and files have expired on LINE's servers.
+            if i < plan.count
+                && matches!(message.content_type, ContentType::Image | ContentType::File)
+                && self.rng.chance(25)
+            {
+                let expires = at.millis() + DAY;
+                message
+                    .metadata
+                    .insert(keys::FILE_EXPIRE_TIMESTAMP, expires.to_string());
+            }
             if i < plan.count && self.rng.chance(8) {
                 let mut members = plan.others.clone();
                 members.push(self.me.clone());
@@ -559,48 +577,57 @@ impl Fixtures {
                 others: vec![mid(0)],
                 count: 110,
                 e2ee: sealed,
+                stickers: false,
             },
             ChatPlan {
                 chat: peer(1),
                 others: vec![mid(1)],
                 count: 30,
                 e2ee: sealed,
+                stickers: false,
             },
             ChatPlan {
                 chat: peer(2),
                 others: vec![mid(2)],
                 count: 12,
                 e2ee: E2eeState::Plain,
+                stickers: false,
             },
             ChatPlan {
                 chat: peer(3),
                 others: vec![mid(3)],
                 count: 15,
                 e2ee: E2eeState::Plain,
+                stickers: false,
             },
             ChatPlan {
                 chat: peer(4),
                 others: vec![mid(4)],
                 count: 20,
                 e2ee: sealed,
+                stickers: false,
             },
             ChatPlan {
                 chat: chat_a.id.clone(),
                 others: a_members[..4].to_vec(),
                 count: 40,
                 e2ee: sealed,
+                stickers: false,
             },
             ChatPlan {
                 chat: chat_b.id.clone(),
                 others: b_members[..4].to_vec(),
                 count: 25,
                 e2ee: sealed,
+                stickers: false,
             },
             ChatPlan {
                 chat: chat_room.id.clone(),
                 others: room_members[..2].to_vec(),
-                count: 8,
+                // Sticker-heavy: scrolling it shows that decoded frames stay bounded.
+                count: 60,
                 e2ee: E2eeState::Plain,
+                stickers: true,
             },
         ];
 

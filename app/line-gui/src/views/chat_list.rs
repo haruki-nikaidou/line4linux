@@ -7,12 +7,7 @@
 //! selection while the list or the search entry has focus; Alt+Up/Down and Ctrl+K work
 //! anywhere in the main window (see `system::keymap`).
 
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-    path::PathBuf,
-    time::Duration,
-};
+use std::{ops::Range, time::Duration};
 
 use chrono::Local;
 use gpui::{
@@ -35,18 +30,27 @@ use line_core::{
     ChatEncryption, ChatId, ChatListEntry, MediaRequest, MediaSource, MediaVariant, Redacted,
     SearchHit, SearchQuery,
 };
-use line_ipc::{Request, RequestError, Response};
+use line_ipc::{Request, Response};
 use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
 use crate::system::keymap::{CHAT_LIST_CONTEXT, SelectNextChat, SelectPrevChat};
+use crate::system::media;
 use crate::system::store::{Connection, Store};
 use crate::{
     strings,
     theme::{ActiveTokens as _, Tokens},
     views::{avatar::avatar, format, login},
 };
+
+/// The picture of a chat (the group's, or the peer's).
+fn picture(chat: &ChatId) -> MediaRequest {
+    MediaRequest {
+        source: MediaSource::Picture(chat.mid().clone()),
+        variant: MediaVariant::Thumbnail,
+    }
+}
 
 /// Width of the sidebar.
 const WIDTH: f32 = 300.;
@@ -89,11 +93,7 @@ pub struct ChatListView {
     messages: MessageSearch,
     /// The pending search; dropping it cancels it.
     search_task: Task<()>,
-    /// Chat pictures in the daemon's media cache.
-    pictures: HashMap<ChatId, PathBuf>,
-    /// Chats whose picture was requested (or is known to be unavailable).
-    requested: HashSet<ChatId>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// The chats whose name contains `query` (case-insensitive), as indices into `chats`.
@@ -126,6 +126,7 @@ impl ChatListView {
                 this.fetch_pictures(&store, cx);
                 cx.notify();
             }),
+            cx.observe(&media::files(cx), |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &search,
                 window,
@@ -150,8 +151,6 @@ impl ChatListView {
             query: String::new(),
             messages: MessageSearch::Idle,
             search_task: Task::ready(()),
-            pictures: HashMap::new(),
-            requested: HashSet::new(),
             _subscriptions,
         }
     }
@@ -223,44 +222,21 @@ impl ChatListView {
         cx.notify();
     }
 
-    /// Asks the daemon once per chat for the picture of every chat that has one. The daemon
-    /// downloads it into its cache and answers with the path (gpui-ce.md §5.2).
+    /// Asks the daemon for the picture of every chat that has one. The daemon downloads it
+    /// into its cache and answers with the path (gpui-ce.md §5.2).
     fn fetch_pictures(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        let store = store.read(cx);
-        if store.connection() != Connection::Online || !store.logged_in() {
-            return;
-        }
-        let wanted: Vec<ChatId> = store
+        let wanted: Vec<MediaRequest> = store
+            .read(cx)
             .chats()
             .iter()
-            .filter(|entry| entry.has_picture && !self.requested.contains(&entry.chat))
-            .map(|entry| entry.chat.clone())
+            .filter(|entry| entry.has_picture)
+            .map(|entry| picture(&entry.chat))
             .collect();
-        for chat in wanted {
-            self.requested.insert(chat.clone());
-            let reply = cx
-                .global::<Daemon>()
-                .request(Request::FetchMedia(MediaRequest {
-                    source: MediaSource::Picture(chat.mid().clone()),
-                    variant: MediaVariant::Thumbnail,
-                }));
-            cx.spawn(async move |this, cx| {
-                let reply = reply.await;
-                this.update(cx, |this, cx| match reply {
-                    Ok(Response::Media(file)) => {
-                        this.pictures.insert(chat, file.path);
-                        cx.notify();
-                    }
-                    Ok(_) => warn!("the daemon answered a picture request with another kind"),
-                    // Ask again after the reconnect.
-                    Err(RequestError::Disconnected) => {
-                        this.requested.remove(&chat);
-                    }
-                    Err(error) => debug!("no chat picture: {error}"),
-                })
-            })
-            .detach();
-        }
+        media::files(cx).update(cx, |files, cx| {
+            for request in &wanted {
+                files.fetch(request, cx);
+            }
+        });
     }
 
     fn open(&mut self, chat: ChatId, window: &mut Window, cx: &mut Context<Self>) {
@@ -287,8 +263,9 @@ impl ChatListView {
             .collect()
     }
 
-    fn avatar(&self, chat: &ChatId, name: &str) -> Avatar {
-        avatar(AVATAR, name, self.pictures.get(chat))
+    fn avatar(&self, chat: &ChatId, name: &str, cx: &App) -> Avatar {
+        let path = media::files(cx).read(cx).path(&picture(chat)).cloned();
+        avatar(AVATAR, name, path)
     }
 
     fn row(
@@ -327,7 +304,7 @@ impl ChatListView {
             .when(selected, |this| this.bg(t.surface_hover))
             .hover(|style| style.bg(t.surface_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.open(chat.clone(), window, cx)))
-            .child(self.avatar(&entry.chat, &entry.name))
+            .child(self.avatar(&entry.chat, &entry.name, cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -407,7 +384,7 @@ impl ChatListView {
                     .update(cx, |store, cx| store.reveal(chat.clone(), message, at, cx));
                 window.focus(&this.focus, cx);
             }))
-            .child(self.avatar(&hit.chat, chat_name))
+            .child(self.avatar(&hit.chat, chat_name, cx))
             .child(
                 v_flex()
                     .flex_1()

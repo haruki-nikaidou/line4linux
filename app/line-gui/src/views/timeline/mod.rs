@@ -6,15 +6,16 @@
 //! ([`rows::diff`]), so a page loaded above keeps the visible rows in place and changed rows
 //! are remeasured. Scrolling to the top loads the next older page. `MarkRead` is sent only
 //! while the newest row is visible and the window is active (gpui-ce.md §8.3). Files dropped
-//! anywhere on the pane go into the composer's tray.
+//! anywhere on the pane go into the composer's tray. Stickers, photos and files (issue #22)
+//! are fetched as their rows come into view ([`media`]).
 
 mod bubble;
+mod media;
 mod rows;
 mod text;
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     rc::Rc,
 };
 
@@ -34,6 +35,7 @@ use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
+use crate::system::media as media_files;
 use crate::system::store::{Connection, NoticeKind, RevealMessage, Store};
 use crate::{
     strings,
@@ -61,16 +63,12 @@ pub struct TimelineView {
     failed: HashSet<ChatId>,
     /// Senders whose contact was requested on this connection.
     contacts_requested: HashSet<Mid>,
-    /// Sender pictures in the daemon's media cache.
-    pictures: Rc<HashMap<Mid, PathBuf>>,
-    /// Senders whose picture was requested.
-    pictures_requested: HashSet<Mid>,
     /// The newest message each chat was marked read up to by this view.
     marked: HashMap<ChatId, MessageId>,
     /// A search hit to scroll to.
     reveal: Option<RevealMessage>,
     connection: Connection,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl TimelineView {
@@ -100,6 +98,7 @@ impl TimelineView {
                 },
             ),
             cx.observe_window_activation(window, |this, window, cx| this.after_layout(window, cx)),
+            cx.observe(&media_files::files(cx), |_, _, cx| cx.notify()),
         ];
         let composer = cx.new(|cx| ComposerView::new(store.clone(), window, cx));
         Self {
@@ -112,8 +111,6 @@ impl TimelineView {
             loading_older: None,
             failed: HashSet::new(),
             contacts_requested: HashSet::new(),
-            pictures: Rc::default(),
-            pictures_requested: HashSet::new(),
             marked: HashMap::new(),
             reveal: None,
             connection: Connection::default(),
@@ -307,8 +304,8 @@ impl TimelineView {
         cx.notify();
     }
 
-    /// Asks once per connection for the contacts of people the store cannot name, and once
-    /// for the pictures of group senders.
+    /// Asks once per connection for the contacts of people the store cannot name, and for
+    /// the pictures of group senders.
     fn request_people(
         &mut self,
         store: &Entity<Store>,
@@ -339,7 +336,7 @@ impl TimelineView {
             .cloned()
             .collect();
         let group = entry.chat.kind() != ChatKind::Peer;
-        let pictures: Vec<Mid> = people
+        let pictures: Vec<MediaRequest> = people
             .into_iter()
             .filter(|mid| group && store_ref.me() != Some(mid))
             .filter(|mid| {
@@ -347,7 +344,10 @@ impl TimelineView {
                     .contact(mid)
                     .is_some_and(|contact| contact.picture_path.is_some())
             })
-            .filter(|mid| !self.pictures_requested.contains(mid))
+            .map(|mid| MediaRequest {
+                source: MediaSource::Picture(mid),
+                variant: MediaVariant::Thumbnail,
+            })
             .collect();
         if !unknown.is_empty() {
             self.contacts_requested.extend(unknown.iter().cloned());
@@ -364,30 +364,11 @@ impl TimelineView {
             })
             .detach();
         }
-        for mid in pictures {
-            self.pictures_requested.insert(mid.clone());
-            let reply = cx
-                .global::<Daemon>()
-                .request(Request::FetchMedia(MediaRequest {
-                    source: MediaSource::Picture(mid.clone()),
-                    variant: MediaVariant::Thumbnail,
-                }));
-            cx.spawn(async move |this, cx| {
-                let reply = reply.await;
-                this.update(cx, |this, cx| match reply {
-                    Ok(Response::Media(file)) => {
-                        Rc::make_mut(&mut this.pictures).insert(mid, file.path);
-                        cx.notify();
-                    }
-                    Ok(_) => warn!("the daemon answered a picture request with another kind"),
-                    Err(RequestError::Disconnected) => {
-                        this.pictures_requested.remove(&mid);
-                    }
-                    Err(error) => debug!("no sender picture: {error}"),
-                })
-            })
-            .detach();
-        }
+        media_files::files(cx).update(cx, |files, cx| {
+            for picture in &pictures {
+                files.fetch(picture, cx);
+            }
+        });
     }
 }
 
@@ -449,7 +430,6 @@ impl Render for TimelineView {
             Some(_) if self.rows.is_empty() => centered(strings::NO_MESSAGES).into_any_element(),
             Some(_) => {
                 let rows = self.rows.clone();
-                let pictures = self.pictures.clone();
                 let (store, chat) = (self.store.clone(), entry.chat.clone());
                 let on_reply: ReplyHandler = Rc::new(move |message, cx| {
                     store.update(cx, |store, cx| store.reply(chat.clone(), message, cx));
@@ -460,7 +440,7 @@ impl Render for TimelineView {
                     .min_h_0()
                     .child(
                         list(self.list.clone(), move |ix, _, cx| {
-                            bubble::render(ix, &rows[ix], &pictures, &on_reply, cx)
+                            bubble::render(ix, &rows[ix], &on_reply, cx)
                         })
                         .size_full()
                         .py_2(),

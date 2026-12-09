@@ -1,7 +1,9 @@
-//! Tiny synthetic media files for the demo: uncompressed PNG images and a WAV tone.
+//! Tiny synthetic media files for the demo: uncompressed PNG images, sticker characters
+//! (still PNG or animated PNG) and a WAV tone.
 //!
-//! Written from the PNG (ISO/IEC 15948), zlib (RFC 1950), DEFLATE stored blocks (RFC 1951
-//! §3.2.4) and RIFF/WAVE specifications; no third-party code.
+//! The images and the tone are written from the PNG (ISO/IEC 15948), zlib (RFC 1950), DEFLATE
+//! stored blocks (RFC 1951 §3.2.4) and RIFF/WAVE specifications; the stickers go through the
+//! `png` crate, which writes APNG and compresses.
 
 /// FNV-1a, used to derive stable file names and colours from a request.
 pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
@@ -87,6 +89,113 @@ pub(crate) fn png(width: u32, height: u32, seed: u64) -> Vec<u8> {
     out
 }
 
+/// Palette indices of a sticker character.
+const CLEAR: u8 = 0;
+const BODY: u8 = 1;
+const INK: u8 = 2;
+const CHEEK: u8 = 3;
+const SHINE: u8 = 4;
+const SHADOW: u8 = 5;
+
+/// Body colours of the sticker characters.
+const BODIES: [[u8; 3]; 6] = [
+    [0xf6, 0xc3, 0x4a],
+    [0x8e, 0xc9, 0xf0],
+    [0xf2, 0x9b, 0x8b],
+    [0xb5, 0xe0, 0x8f],
+    [0xc9, 0xa7, 0xeb],
+    [0xff, 0xd6, 0xa5],
+];
+
+/// Frames of an animated sticker; at 12 frames a second one hop takes a second.
+pub(crate) const STICKER_FRAMES: u32 = 12;
+
+/// A round character on a transparent background, `side` pixels square, coloured by `seed`:
+/// with `frames > 1` an APNG of it hopping, looping forever; with one frame a still PNG.
+pub(crate) fn character(side: u32, frames: u32, seed: u64) -> Vec<u8> {
+    let body = BODIES[(seed % BODIES.len() as u64) as usize];
+    let mut palette = vec![0, 0, 0];
+    palette.extend_from_slice(&body);
+    palette.extend_from_slice(&[0x2b, 0x2b, 0x33, 0xf4, 0x9a, 0xb0, 0xff, 0xff, 0xff]);
+    palette.extend_from_slice(&[0x20, 0x20, 0x28]);
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, side, side);
+    encoder.set_color(png::ColorType::Indexed);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_palette(palette);
+    // Only the background is clear; the shadow is translucent.
+    encoder.set_trns(vec![0, 255, 255, 255, 255, 72]);
+    if frames > 1 {
+        encoder
+            .set_animated(frames, 0)
+            .expect("an animation has frames");
+        encoder
+            .set_frame_delay(1, 12)
+            .expect("the encoder is animated");
+    }
+    let mut writer = encoder
+        .write_header()
+        .expect("writing to a Vec cannot fail");
+    for k in 0..frames {
+        // A still character stands mid-hop; an animated one lands at frame 0.
+        let phase = if frames > 1 {
+            k as f32 / frames as f32
+        } else {
+            0.25
+        };
+        let hop = (std::f32::consts::PI * phase).sin();
+        writer
+            .write_image_data(&character_frame(side, hop))
+            .expect("writing to a Vec cannot fail");
+    }
+    writer.finish().expect("writing to a Vec cannot fail");
+    out
+}
+
+/// Palette indices of one frame: `hop` is 0 on the ground (squashed) and 1 at the top.
+fn character_frame(side: u32, hop: f32) -> Vec<u8> {
+    let s = side as f32;
+    let r = s * 0.3;
+    let (rx, ry) = (r * (1.12 - 0.14 * hop), r * (0.88 + 0.14 * hop));
+    let ground = s * 0.88;
+    let (cx, cy) = (s / 2., ground - ry - hop * s * 0.16);
+    let mut pixels = Vec::with_capacity((side * side) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let ellipse = |ex: f32, ey: f32, ax: f32, ay: f32| {
+                ((px - ex) / ax).powi(2) + ((py - ey) / ay).powi(2)
+            };
+            let circle = |ex: f32, ey: f32, radius: f32| ellipse(ex, ey, radius, radius) <= 1.;
+            let body = ellipse(cx, cy, rx, ry);
+            let index = if body <= 1. {
+                let (eye_x, eye_y) = (r * 0.35, cy - ry * 0.15);
+                let (cheek_x, cheek_y) = (r * 0.58, cy + ry * 0.15);
+                if body > 0.86
+                    || circle(cx - eye_x, eye_y, r * 0.1)
+                    || circle(cx + eye_x, eye_y, r * 0.1)
+                {
+                    INK
+                } else if circle(cx - r * 0.42, cy - ry * 0.52, r * 0.1) {
+                    SHINE
+                } else if circle(cx - cheek_x, cheek_y, r * 0.13)
+                    || circle(cx + cheek_x, cheek_y, r * 0.13)
+                {
+                    CHEEK
+                } else {
+                    BODY
+                }
+            } else if ellipse(cx, ground, r * (1. - 0.35 * hop), s * 0.04) <= 1. {
+                SHADOW
+            } else {
+                CLEAR
+            };
+            pixels.push(index);
+        }
+    }
+    pixels
+}
+
 /// One second of a quiet sine tone (8 kHz, mono, 16-bit PCM WAV) whose pitch depends on
 /// `seed`.
 pub(crate) fn wav(seed: u64) -> Vec<u8> {
@@ -138,6 +247,23 @@ mod tests {
         assert_eq!(&image[image.len() - 8..image.len() - 4], b"IEND");
         assert_eq!(png(300, 260, 42), image);
         assert_ne!(png(300, 260, 43), image);
+    }
+
+    #[test]
+    fn animated_characters_are_apng() {
+        let info = |bytes: Vec<u8>| {
+            let reader = png::Decoder::new(std::io::Cursor::new(bytes))
+                .read_info()
+                .unwrap();
+            let info = reader.info();
+            (info.width, info.animation_control.map(|a| a.num_frames))
+        };
+        assert_eq!(
+            info(character(96, STICKER_FRAMES, 7)),
+            (96, Some(STICKER_FRAMES))
+        );
+        assert_eq!(info(character(48, 1, 7)), (48, None));
+        assert_eq!(character(48, 1, 7), character(48, 1, 7));
     }
 
     #[test]

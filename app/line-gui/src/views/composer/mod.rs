@@ -59,6 +59,7 @@ use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
+use crate::system::media::{self, Fetch};
 use crate::system::store::{Connection, ReplyRequested, Store};
 use crate::{
     strings,
@@ -139,7 +140,7 @@ pub struct ComposerView {
     /// Pasted images left by an earlier GUI process were removed.
     orphans_removed: bool,
     connection: Connection,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl ComposerView {
@@ -178,6 +179,7 @@ impl ComposerView {
                     this.input_changed(window, cx);
                 }
             }),
+            cx.observe(&media::files(cx), |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
             store,
@@ -491,7 +493,6 @@ impl ComposerView {
             return;
         };
         let token = draft::emoji_token(product, sticon_id, strings::EMOJI);
-        self.fetch_image(picker::sticon_source(&product.product_id, sticon_id), cx);
         self.input.update(cx, |input, cx| {
             if let Err(error) = input.replace_with_token(token, window, cx) {
                 debug!("emoji not inserted: {error}");
@@ -1058,20 +1059,19 @@ impl ComposerView {
 }
 
 /// An inline token: an emoji as its image once loaded, anything else as the kit's chip.
-fn token_element(
-    context: &InlineTokenContext,
-    images: &HashMap<line_core::MediaSource, PathBuf>,
-) -> AnyElement {
+fn token_element(context: &InlineTokenContext, cx: &mut App) -> AnyElement {
     if let Some(TokenRef::Emoji {
         product_id,
         sticon_id,
         ..
     }) = draft::parse_token(context.token().id())
-        && let Some(path) = images.get(&picker::sticon_source(&product_id, &sticon_id))
     {
-        return img(path.clone())
-            .size(context.line_height())
-            .into_any_element();
+        let request = picker::thumbnail(picker::sticon_source(&product_id, &sticon_id));
+        if let Fetch::Ready(path) =
+            media::files(cx).update(cx, |files, cx| files.fetch(&request, cx))
+        {
+            return img(path).size(context.line_height()).into_any_element();
+        }
     }
     InputToken::new(context).into_any_element()
 }
@@ -1084,12 +1084,11 @@ impl Render for ComposerView {
         let can_send = online
             && (!self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty());
         let enter_key = self.enter_key(cx);
-        let images = self.picker.images.clone();
         let view = cx.entity().downgrade();
         let paste_view = view.clone();
         let input = Textarea::new(&self.input)
             .disabled(!online)
-            .token(move |context, _, _| token_element(context, &images))
+            .token(|context, _, cx| token_element(context, cx))
             .on_paste(move |item, window, cx| {
                 let pasted = attach::pasted(item);
                 if pasted.is_empty() {
@@ -1218,6 +1217,7 @@ mod tests {
             cx.set_global(daemon);
         });
         let store = cx.new(|_| Store::default());
+        cx.update(|cx| media::init(&store, cx));
         let dir = tempfile::tempdir().unwrap();
         let outgoing = dir.path().join("outgoing");
         let (composer, cx) = cx.add_window_view(|window, cx| {

@@ -174,7 +174,14 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
 - **Single instance.** A second `line-gui` sends `ActivateGui{token}` to the daemon, which forwards
   it to the running GUI, and exits.
 - **Media** arrives as file paths in the daemon's cache directory (same uid, mode 0700); the GUI
-  reads and decodes them itself.
+  reads and decodes them itself. `system/media.rs` asks for each path once per connection
+  (`FetchMedia`) and remembers it for every view; an object gone from LINE's servers
+  (`AppError::NotFound`) is shown as expired and never asked for again. Photos, video
+  thumbnails and stickers are decoded by `system/images.rs`, a gpui `ImageCache` on the
+  background executor that keeps every frame of an APNG (LINE's animated stickers), GIF or
+  animated WebP and evicts the least recently drawn images beyond 64 MiB of decoded frames,
+  dropping their textures from the window ([gpui-ce.md §5.2](../prepare/gpui-ce.md#52-images-avatars-stickers)).
+  Rows outside the timeline's view are not laid out, so their animations pause.
 - **Theme.** Colours come only from the OKLCH tokens in `app/line-gui/src/theme/`: compiled-in light and dark
   palettes, overridden by `$XDG_CONFIG_HOME/line4linux/theme.toml` and hot-reloaded by mtime polling. A file that
   does not parse keeps the theme in use and shows a toast; `mode = "system"` follows the portal's colour scheme
@@ -200,6 +207,11 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   the newest row is visible in the active window. Our unsent messages (the snapshot's outbox and
   `AppEvent::Outbox`) are rows below the messages with their state; a failed one offers 「再送」
   and 「削除」, and nothing is resent automatically. A bubble's context menu starts a reply.
+  Stickers (animated when they are), photos and videos stand without a bubble; inline LINE
+  emoji sit in the text. A photo shows its thumbnail and opens a viewer with the original over
+  it; videos, voice messages and files show their duration and size and open in the system
+  application (`xdg-open`). 「名前を付けて保存」 copies the original where the portal's save
+  dialog says. Each image has a loading, failed (a click asks again) and expired state.
 - **Composer** (`views/composer/`). The kit's `Textarea` (1–6 rows) with atomic tokens for
   mentions and LINE emoji ([gpui-ce.md §5.4](../prepare/gpui-ce.md#54-text-input-composer)).
   Enter sends and Shift+Enter inserts a newline; with `Settings::enter_key = Newline` Enter

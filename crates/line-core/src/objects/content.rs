@@ -543,6 +543,16 @@ pub struct Sticon {
     pub resource_type: Option<String>,
 }
 
+impl Sticon {
+    /// The byte range of the emoji's placeholder in `text`; `None` if the offsets are out of
+    /// bounds, reversed, or split a surrogate pair.
+    pub fn byte_range(&self, text: &str) -> Option<Range<usize>> {
+        let start = utf16_to_byte(text, self.start)?;
+        let end = utf16_to_byte(text, self.end)?;
+        (start <= end).then_some(start..end)
+    }
+}
+
 /// Media and file keys of `contentMetadata`. Contains no key material.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MediaInfo {

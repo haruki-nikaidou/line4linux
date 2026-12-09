@@ -9,12 +9,18 @@ use gpui_component::IconNamed;
 pub enum AppIcon {
     /// Attach a file.
     Attachment,
+    /// A voice or audio message.
+    Audio,
     /// Notifications off (muted chat).
     BellOff,
     /// The emoji and sticker panel, and its emoji tab.
     Emoji,
+    /// Expired media (the object is gone from LINE's servers).
+    Expired,
     /// A pasted or picked image in the composer tray.
     Image,
+    /// A photo that could not be loaded.
+    ImageFailed,
     /// Key changed notice.
     Key,
     /// Copy link.
@@ -31,21 +37,28 @@ pub enum AppIcon {
     Pin,
     /// Reply to a message.
     Reply,
+    /// Save media to a file.
+    Save,
     /// Send a message.
     Send,
     /// The phone in login steps.
     Smartphone,
     /// The panel's stickers tab.
     Sticker,
+    /// A video message.
+    Video,
 }
 
 impl IconNamed for AppIcon {
     fn path(self) -> SharedString {
         match self {
             AppIcon::Attachment => "icons/paperclip.svg",
+            AppIcon::Audio => "icons/voice.svg",
             AppIcon::BellOff => "icons/bell-off.svg",
             AppIcon::Emoji => "icons/smile.svg",
+            AppIcon::Expired => "icons/clock.svg",
             AppIcon::Image => "icons/image.svg",
+            AppIcon::ImageFailed => "icons/image-not-found.svg",
             AppIcon::Key => "icons/key-round.svg",
             AppIcon::Link => "icons/link.svg",
             AppIcon::Lock => "icons/lock.svg",
@@ -54,9 +67,11 @@ impl IconNamed for AppIcon {
             AppIcon::Phone => "icons/phone.svg",
             AppIcon::Pin => "icons/pin.svg",
             AppIcon::Reply => "icons/reply.svg",
+            AppIcon::Save => "icons/download.svg",
             AppIcon::Send => "icons/send.svg",
             AppIcon::Smartphone => "icons/smartphone.svg",
             AppIcon::Sticker => "icons/sticker.svg",
+            AppIcon::Video => "icons/video.svg",
         }
         .into()
     }
@@ -72,9 +87,12 @@ mod tests {
     fn every_icon_is_shipped() {
         for icon in [
             AppIcon::Attachment,
+            AppIcon::Audio,
             AppIcon::BellOff,
             AppIcon::Emoji,
+            AppIcon::Expired,
             AppIcon::Image,
+            AppIcon::ImageFailed,
             AppIcon::Key,
             AppIcon::Link,
             AppIcon::Lock,
@@ -83,9 +101,11 @@ mod tests {
             AppIcon::Phone,
             AppIcon::Pin,
             AppIcon::Reply,
+            AppIcon::Save,
             AppIcon::Send,
             AppIcon::Smartphone,
             AppIcon::Sticker,
+            AppIcon::Video,
         ] {
             assert!(Assets::get(&icon.path()).is_some(), "{icon:?}");
         }

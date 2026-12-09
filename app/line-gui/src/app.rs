@@ -13,6 +13,7 @@ use crate::system::ipc::{self, Bridge};
 use crate::system::keymap;
 use crate::system::store::Store;
 use crate::system::terms::TermsNotice;
+use crate::system::{images, media};
 use crate::{assets::Assets, strings, theme, views::root::RootView};
 
 /// Runs the gpui event loop until the last window closes. The daemon keeps running.
@@ -49,6 +50,8 @@ fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
     cx.set_global(daemon);
     let store = cx.new(|_| Store::default());
     ipc::pump(ev_rx, store.downgrade(), cx);
+    media::init(&store, cx);
+    images::init(cx);
 
     let options = WindowOptions::default()
         .app_id(line_ipc::APP_ID.to_owned())

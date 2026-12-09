@@ -8,7 +8,7 @@
 //! zero line height puts it exactly one ascent below the box top. The font size then follows
 //! from putting the ink centre on the box centre, a quarter side below the box top.
 
-use std::path::PathBuf;
+use std::{path::Path, sync::Arc};
 
 use gpui::{Styled as _, prelude::FluentBuilder as _, px};
 use gpui_component::{Sizable as _, avatar::Avatar};
@@ -21,7 +21,7 @@ const ASCENT: f32 = 1.16;
 const INK_CENTRE: f32 = 0.38;
 
 /// An avatar `side` pixels wide showing `picture`, or the initials of `name` without one.
-pub fn avatar(side: f32, name: impl Into<String>, picture: Option<&PathBuf>) -> Avatar {
+pub fn avatar(side: f32, name: impl Into<String>, picture: Option<Arc<Path>>) -> Avatar {
     Avatar::new()
         .with_size(px(side))
         .name(name.into())
@@ -29,5 +29,5 @@ pub fn avatar(side: f32, name: impl Into<String>, picture: Option<&PathBuf>) -> 
         .whitespace_nowrap()
         .line_height(px(0.))
         .text_size(px(side / 4. / (ASCENT - INK_CENTRE)))
-        .when_some(picture, |avatar, path| avatar.src(path.clone()))
+        .when_some(picture, |avatar, path| avatar.src(path))
 }

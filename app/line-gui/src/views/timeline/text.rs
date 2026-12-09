@@ -54,11 +54,11 @@ pub fn find_links(text: &str) -> Vec<Range<usize>> {
     links
 }
 
-/// `spans` sorted by start with overlaps dropped (the earlier span wins), as gpui's text
-/// highlights must be disjoint.
-pub fn disjoint(mut spans: Vec<(Range<usize>, Span)>) -> Vec<(Range<usize>, Span)> {
+/// `spans` sorted by start with empty ones and overlaps dropped (the earlier span wins), as
+/// gpui's text highlights must be disjoint.
+pub fn disjoint<T>(mut spans: Vec<(Range<usize>, T)>) -> Vec<(Range<usize>, T)> {
     spans.sort_by_key(|(range, _)| (range.start, range.end));
-    let mut out: Vec<(Range<usize>, Span)> = Vec::with_capacity(spans.len());
+    let mut out: Vec<(Range<usize>, T)> = Vec::with_capacity(spans.len());
     for (range, span) in spans {
         if range.start < range.end && out.last().is_none_or(|(last, _)| last.end <= range.start) {
             out.push((range, span));

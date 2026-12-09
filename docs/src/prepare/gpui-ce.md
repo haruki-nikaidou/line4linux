@@ -463,9 +463,11 @@ cx.spawn(async move |cx| {
   - Animated WebP passed as `Image` bytes shows only the first frame.
   - Playback pauses while the window is inactive or `reduce_motion` is set
     ([images-and-assets.md L244-L251](https://docs.rs/crate/gpui-ce/0.3.0/source/docs/guides/images-and-assets.md#244-251)).
-  - Frame advance keeps its state in element state, so give animated `img` elements an `.id()`.
-    **[INFERENCE]** Without a global id the state is `None` and the image stays on frame 0
-    ([img.rs L421-L489](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/img.rs#421-489)).
+  - Frame advance keeps its state in element state, so give animated `img` elements an `.id()`. Without a global id
+    the state is `None`, the image stays on frame 0 and no animation frame is requested
+    ([img.rs L433-L531](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/img.rs#433-531)). Checked on
+    2026-12-09 (issue #22): an APNG sticker with an id animates in the active window and stops while the window is
+    inactive.
 - **APNG is not animated.** The decoder only builds frame lists for GIF and WebP
   ([img.rs L825-L870](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/img.rs#825-870)). LINE animated stickers are
   APNG (**[UNVERIFIED here]**, see [line-api.md](line-api.md)). Workaround: decode APNG ourselves with
@@ -473,6 +475,12 @@ cx.spawn(async move |cx| {
   `RenderImage::new(frames)` and pass `img(Arc<RenderImage>)`. The animation loop accepts any multi-frame
   `RenderImage` ([img.rs L459-L489](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/img.rs#459-489)). Cache the
   decoded `Arc` per sticker id, since frames are large.
+- **Own image caches.** An `img` can take its decoded image from any `ImageCache` (`Img::image_cache`); the cache's
+  `load` gets the resource, decodes it however it likes and notifies the view that asked
+  ([image_cache.rs L214-L231](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/image_cache.rs#214-231)).
+  Evicting an image must remove its textures from the windows with `App::drop_image`
+  ([app.rs L3803-L3818](https://docs.rs/crate/gpui-ce/0.3.0/source/src/app.rs#3803-3818)). line-gui decodes APNG this
+  way, so `img(path)` stays the API for stickers.
 
 ### 5.3 Long chat histories: `list` + `ListState`
 
@@ -951,9 +959,10 @@ xim-ctext     = { path = "vendor/xim-ctext-0.3" }    # backport of xim-rs@9ec840
    直/骨/写 render as JP glyphs.
 6. **Line-break strictness.** ICU4X default strictness for small kana is not configurable via gpui-ce
    **[UNVERIFIED]**.
-7. **APNG decode cost.** Large animated stickers × many visible rows means memory pressure. We need an LRU of decoded
-   frames and should pause offscreen animations (gpui already pauses when the window is inactive).
-8. **`img` animation needs `.id()`** **[INFERENCE]**. Verify with a test.
+7. ~~**APNG decode cost.**~~ **Resolved 2026-12-09 (issue #22):** media images go through line-gui's own
+   `ImageCache` (§5.2), which keeps about 64 MiB of decoded frames and evicts the least recently drawn images,
+   dropping their textures. A `list` lays out only the rows in view, so off-screen animations do not run.
+8. ~~**`img` animation needs `.id()`**~~ **Resolved 2026-12-09:** confirmed in the source and on screen (§5.2).
 9. **Decorations on Hyprland, Sway and niri** **[UNVERIFIED]**: whether each grants server-side decorations. Honour
    `window_decorations()` and keep a CSD path.
 10. **Activation on wlroots compositors.** Without a token from the SNI host or notification daemon, `activate()`
