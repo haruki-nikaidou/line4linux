@@ -3,11 +3,13 @@
 //! and observe it, and local UI state (the selected chat) lives next to it.
 
 use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, EventEmitter};
 use line_core::{
-    AppEvent, ChatId, ChatListEntry, Contact, DaemonState, DomainEvent, HistoryPage, Message,
-    MessageId, Mid, SessionState, Snapshot, Timestamp,
+    AppEvent, ChatId, ChatListEntry, Contact, DaemonState, DomainEvent, HistoryCursor, HistoryPage,
+    KeyFingerprint, LoginStep, MembershipChange, Message, MessageId, Mid, Reaction, ReactionKind,
+    SessionState, Settings, Snapshot, Timestamp,
 };
 
 /// The GUI's view of the daemon connection.
@@ -51,22 +53,77 @@ pub struct RaiseWindow {
     pub token: Option<String>,
 }
 
+/// Emitted by the [`Store`] when a message should be scrolled into view (a search hit); the
+/// chat is already selected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevealMessage {
+    /// The chat.
+    pub chat: ChatId,
+    /// The message.
+    pub message: MessageId,
+    /// Its time, to know how far back to page.
+    pub at: Timestamp,
+}
+
+/// Something that happened in a chat without being a message, shown as a row in its
+/// timeline. Notices are local: they come from live events and are gone after a restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// Unique per GUI process, in arrival order.
+    pub id: u64,
+    /// When it happened (arrival time when the event carries none).
+    pub at: Timestamp,
+    /// What happened.
+    pub kind: NoticeKind,
+}
+
+/// What a [`Notice`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// The peer's Letter Sealing key changed (e2ee.md §16 D5).
+    KeyChanged {
+        /// The peer.
+        mid: Mid,
+        /// Fingerprint of the new key, when known.
+        fingerprint: Option<KeyFingerprint>,
+    },
+    /// A call we did not answer.
+    MissedCall {
+        /// The caller.
+        caller: Mid,
+    },
+    /// Someone joined, left, was invited or removed.
+    Membership {
+        /// The member concerned.
+        member: Mid,
+        /// What happened.
+        change: MembershipChange,
+    },
+}
+
 /// The root store entity.
 #[derive(Debug, Default)]
 pub struct Store {
     connection: Connection,
     /// `None` until the first snapshot of the current connection arrived.
     daemon: Option<DaemonState>,
-    /// Newest activity first.
+    /// The latest login step: the running attempt's, or the error that ended the last one.
+    login: Option<LoginStep>,
+    settings: Settings,
+    /// Pinned chats first, then newest activity first.
     chats: Vec<ChatListEntry>,
     selected: Option<ChatId>,
     /// Loaded histories, per chat.
     timelines: HashMap<ChatId, Timeline>,
+    /// Local notices, per chat, oldest first.
+    notices: HashMap<ChatId, Vec<Notice>>,
+    next_notice: u64,
     /// Contacts seen in events or fetched for sender names.
     contacts: HashMap<Mid, Contact>,
 }
 
 impl EventEmitter<RaiseWindow> for Store {}
+impl EventEmitter<RevealMessage> for Store {}
 
 impl Store {
     /// The current connection state.
@@ -79,7 +136,23 @@ impl Store {
         self.daemon.as_ref()
     }
 
-    /// The chat list, newest activity first.
+    /// Whether the daemon has a LINE session.
+    pub fn logged_in(&self) -> bool {
+        self.me().is_some()
+    }
+
+    /// The latest login step. After a failed attempt this is its `LoginStep::Error` until the
+    /// next attempt starts, also across the resync that follows the session change.
+    pub fn login(&self) -> Option<&LoginStep> {
+        self.login.as_ref()
+    }
+
+    /// The daemon's settings.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The chat list: pinned chats first, then newest activity first.
     pub fn chats(&self) -> &[ChatListEntry] {
         &self.chats
     }
@@ -98,6 +171,18 @@ impl Store {
         }
     }
 
+    /// Selects `chat` and asks the timeline to scroll `message` (sent at `at`) into view.
+    pub fn reveal(
+        &mut self,
+        chat: ChatId,
+        message: MessageId,
+        at: Timestamp,
+        cx: &mut Context<Self>,
+    ) {
+        self.select(chat.clone(), cx);
+        cx.emit(RevealMessage { chat, message, at });
+    }
+
     /// Applies `events` in order and notifies observers once.
     pub fn apply_batch(
         &mut self,
@@ -114,8 +199,29 @@ impl Store {
         match event {
             StoreEvent::Connection(connection) => self.connection = connection,
             StoreEvent::Snapshot(snapshot) => {
-                let Snapshot { state, chats, .. } = *snapshot;
+                let Snapshot {
+                    state,
+                    login,
+                    settings,
+                    chats,
+                    ..
+                } = *snapshot;
+                // The snapshot carries only a login in progress. The error that ended the
+                // last attempt arrives just before the session change whose resync brings
+                // this snapshot, so it stays until the user starts a new attempt.
+                self.login = match login {
+                    Some(step) => Some(step),
+                    None if matches!(state.session, SessionState::LoggedIn { .. }) => None,
+                    None => self
+                        .login
+                        .take()
+                        .filter(|step| matches!(step, LoginStep::Error(_))),
+                };
+                if !matches!(state.session, SessionState::LoggedIn { .. }) {
+                    self.notices.clear();
+                }
                 self.daemon = Some(state);
+                self.settings = settings;
                 self.chats = chats;
                 self.sort_chats();
                 // History may have moved while disconnected; views reload what they show.
@@ -131,8 +237,7 @@ impl Store {
         }
     }
 
-    /// Events not listed here (outbox, login, reactions, read markers, settings) have no
-    /// view in M1.
+    /// Outbox events have no view yet (composer, issue #21).
     fn apply_app(&mut self, event: AppEvent) {
         match event {
             AppEvent::ChatListUpdated(entry) => {
@@ -143,7 +248,15 @@ impl Store {
                 self.sort_chats();
             }
             AppEvent::Domain(event) => self.apply_domain(event),
+            AppEvent::LoginStep(step) => self.login = Some(step),
             AppEvent::Session(session) => {
+                // A new attempt forgets the last one's error; a session ends the login.
+                if matches!(
+                    session,
+                    SessionState::LoggingIn | SessionState::LoggedIn { .. }
+                ) {
+                    self.login = None;
+                }
                 if let Some(daemon) = &mut self.daemon {
                     daemon.session = session;
                 }
@@ -158,7 +271,8 @@ impl Store {
                     daemon.keyring = keyring;
                 }
             }
-            _ => {}
+            AppEvent::Settings(settings) => self.settings = settings,
+            AppEvent::Outbox(_) | AppEvent::OutboxRemoved { .. } => {}
         }
     }
 
@@ -175,21 +289,71 @@ impl Store {
                     timeline.mark_unsent(message);
                 }
             }
+            DomainEvent::ReactionChanged {
+                chat,
+                message,
+                actor,
+                reaction,
+            } => {
+                if let Some(timeline) = self.timelines.get_mut(&chat) {
+                    timeline.set_reaction(message, actor, reaction);
+                }
+            }
             DomainEvent::ContactUpdated(contact) => {
                 self.contacts.insert(contact.mid.clone(), contact);
+            }
+            DomainEvent::ProfileUpdated(profile) => {
+                if let Some(DaemonState {
+                    session: SessionState::LoggedIn { me },
+                    ..
+                }) = &mut self.daemon
+                    && me.mid == profile.mid
+                {
+                    *me = profile;
+                }
             }
             DomainEvent::ChatRemoved { chat } => {
                 self.chats.retain(|row| row.chat != chat);
                 self.timelines.remove(&chat);
+                self.notices.remove(&chat);
             }
-            _ => {}
+            DomainEvent::KeyChanged { mid, fingerprint } => {
+                // Shown in the 1:1 chat with the peer.
+                if let Ok(chat) = ChatId::new(mid.clone()) {
+                    self.notice(chat, now(), NoticeKind::KeyChanged { mid, fingerprint });
+                }
+            }
+            DomainEvent::MissedCall { chat, caller, at } => {
+                self.notice(chat, at, NoticeKind::MissedCall { caller });
+            }
+            DomainEvent::Membership {
+                chat,
+                member,
+                change,
+            } => self.notice(chat, now(), NoticeKind::Membership { member, change }),
+            // Read counts arrive as upserts of our messages and unread counts as chat-list
+            // rows; group details have no view yet.
+            DomainEvent::Read(_) | DomainEvent::ChatUpdated(_) => {}
         }
     }
 
-    /// Newest activity first; the sort is stable, so equal times keep the daemon's order.
+    fn notice(&mut self, chat: ChatId, at: Timestamp, kind: NoticeKind) {
+        let id = self.next_notice;
+        self.next_notice += 1;
+        let notices = self.notices.entry(chat).or_default();
+        let ix = notices.partition_point(|n| n.at <= at);
+        notices.insert(ix, Notice { id, at, kind });
+    }
+
+    /// Pinned chats first, then newest activity first; the sort is stable, so equal keys
+    /// keep the daemon's order.
     fn sort_chats(&mut self) {
-        self.chats
-            .sort_by_key(|entry| std::cmp::Reverse(entry.last_activity));
+        self.chats.sort_by_key(|entry| {
+            (
+                std::cmp::Reverse(entry.favorite),
+                std::cmp::Reverse(entry.last_activity),
+            )
+        });
     }
 
     /// The loaded messages of `chat`, if its history was fetched on this connection.
@@ -197,10 +361,34 @@ impl Store {
         self.timelines.get(chat)
     }
 
-    /// Merges a history page (the answer to `Request::LoadHistory`) into its chat's timeline
-    /// and notifies observers. Paging further back is M2 (issue #20).
-    pub fn apply_history(&mut self, page: HistoryPage, cx: &mut Context<Self>) {
-        let timeline = self.timelines.entry(page.chat).or_default();
+    /// The local notices of `chat`, oldest first.
+    pub fn notices(&self, chat: &ChatId) -> &[Notice] {
+        self.notices.get(chat).map_or(&[], Vec::as_slice)
+    }
+
+    /// Merges a history page, the answer to `Request::LoadHistory` with `before`, into its
+    /// chat's timeline and notifies observers. The newest page (`before == None`) starts a
+    /// timeline; an older page continues paging only if it is the one the timeline asked for,
+    /// so a page that arrives after a resync dropped the timeline is ignored.
+    pub fn apply_history(
+        &mut self,
+        page: HistoryPage,
+        before: Option<HistoryCursor>,
+        cx: &mut Context<Self>,
+    ) {
+        let timeline = match before {
+            None => self.timelines.entry(page.chat).or_insert_with(|| Timeline {
+                messages: Vec::new(),
+                older: page.older,
+            }),
+            Some(cursor) => match self.timelines.get_mut(&page.chat) {
+                Some(timeline) if timeline.older == Some(cursor) => {
+                    timeline.older = page.older;
+                    timeline
+                }
+                _ => return,
+            },
+        };
         for message in page.messages {
             timeline.upsert(message);
         }
@@ -227,6 +415,26 @@ impl Store {
             _ => None,
         }
     }
+
+    /// The name to show for `mid` in `chat`: ours, the peer's (the chat's name), a contact's,
+    /// or `None` when it is not known yet.
+    pub fn name_of<'a>(&'a self, mid: &Mid, chat: &'a ChatListEntry) -> Option<&'a str> {
+        if chat.chat.kind() == line_core::ChatKind::Peer && chat.chat.mid() == mid {
+            return Some(&chat.name);
+        }
+        match &self.daemon.as_ref()?.session {
+            SessionState::LoggedIn { me } if me.mid == *mid => Some(&me.display_name),
+            _ => self.contacts.get(mid).map(Contact::name),
+        }
+    }
+}
+
+/// The local clock, for notices whose event carries no time.
+fn now() -> Timestamp {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    Timestamp::from_millis(millis)
 }
 
 /// Sort key of messages: ascending `(created_at, id)`, as history pages are ordered.
@@ -238,12 +446,24 @@ fn key(message: &Message) -> (Timestamp, MessageId) {
 #[derive(Debug, Default)]
 pub struct Timeline {
     messages: Vec<Message>,
+    /// Cursor of the next older page; `None` once the beginning is loaded.
+    older: Option<HistoryCursor>,
 }
 
 impl Timeline {
     /// Messages, ascending by `(created_at, id)`.
     pub fn messages(&self) -> &[Message] {
         &self.messages
+    }
+
+    /// Where the next older page starts; `None` once the beginning of the chat is loaded.
+    pub fn older(&self) -> Option<HistoryCursor> {
+        self.older
+    }
+
+    /// A loaded message.
+    pub fn message(&self, id: MessageId) -> Option<&Message> {
+        self.messages.iter().find(|m| m.id == id)
     }
 
     /// Replaces the message with the same id, or inserts it in order.
@@ -261,13 +481,36 @@ impl Timeline {
             message.unsent = true;
         }
     }
+
+    /// Sets, replaces or (with `None`) removes `actor`'s reaction.
+    fn set_reaction(&mut self, id: MessageId, actor: Mid, reaction: Option<ReactionKind>) {
+        let Some(message) = self.messages.iter_mut().find(|m| m.id == id) else {
+            return;
+        };
+        let existing = message.reactions.iter().position(|r| r.from == actor);
+        match (existing, reaction) {
+            (Some(ix), None) => {
+                message.reactions.remove(ix);
+            }
+            (Some(ix), Some(kind)) => message.reactions[ix].kind = kind,
+            (None, Some(kind)) => message.reactions.push(Reaction {
+                from: actor,
+                at: now(),
+                kind,
+            }),
+            (None, None) => {}
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use gpui::{AppContext as _, TestAppContext};
-    use line_core::{ChatEncryption, SessionState, SyncState, Timestamp};
+    use line_core::{
+        ChatEncryption, KickReason, LoginFailure, PredefinedReaction, Profile, SessionState,
+        SyncState, Timestamp,
+    };
 
     /// Synthetic group ids: `c` + 32 lowercase hex.
     fn chat_id(n: u8) -> ChatId {
@@ -318,6 +561,14 @@ mod tests {
         }
     }
 
+    fn page(messages: Vec<Message>, older: Option<HistoryCursor>) -> HistoryPage {
+        HistoryPage {
+            chat: chat_id(1),
+            messages,
+            older,
+        }
+    }
+
     fn texts(store: &Store) -> Vec<&str> {
         store
             .timeline(&chat_id(1))
@@ -336,11 +587,8 @@ mod tests {
         store.update(cx, |store, cx| {
             store.apply_batch([snapshot(vec![entry(1, "A", 1, 0)])], cx);
             store.apply_history(
-                HistoryPage {
-                    chat: chat_id(1),
-                    messages: vec![message(10, 100, "一"), message(11, 200, "二")],
-                    older: None,
-                },
+                page(vec![message(10, 100, "一"), message(11, 200, "二")], None),
+                None,
                 cx,
             );
         });
@@ -386,8 +634,129 @@ mod tests {
         });
     }
 
+    /// Older pages prepend and move the cursor; a page for a cursor the timeline no longer
+    /// waits for (stale, or after a resync) is dropped.
+    #[gpui::test]
+    fn older_pages_continue_from_the_cursor(cx: &mut TestAppContext) {
+        let store = cx.new(|_| Store::default());
+        let first = HistoryCursor::before(&message(10, 100, ""));
+        let second = HistoryCursor::before(&message(8, 50, ""));
+        store.update(cx, |store, cx| {
+            store.apply_batch([snapshot(vec![entry(1, "A", 1, 0)])], cx);
+            store.apply_history(page(vec![message(10, 100, "三")], Some(first)), None, cx);
+            store.apply_history(
+                page(
+                    vec![message(8, 50, "一"), message(9, 60, "二")],
+                    Some(second),
+                ),
+                Some(first),
+                cx,
+            );
+            // The same page again (a duplicate answer) no longer matches the cursor.
+            store.apply_history(page(vec![message(7, 10, "零")], None), Some(first), cx);
+        });
+        store.read_with(cx, |store, _| {
+            assert_eq!(texts(store), ["一", "二", "三"]);
+            assert_eq!(store.timeline(&chat_id(1)).unwrap().older(), Some(second));
+        });
+        store.update(cx, |store, cx| {
+            store.apply_history(page(vec![message(7, 10, "零")], None), Some(second), cx);
+        });
+        store.read_with(cx, |store, _| {
+            assert_eq!(texts(store), ["零", "一", "二", "三"]);
+            assert_eq!(store.timeline(&chat_id(1)).unwrap().older(), None);
+        });
+        // After a resync dropped the timeline, an older page in flight is ignored.
+        store.update(cx, |store, cx| {
+            store.apply_batch([snapshot(vec![entry(1, "A", 1, 0)])], cx);
+            store.apply_history(page(vec![message(9, 60, "二")], None), Some(second), cx);
+        });
+        store.read_with(cx, |store, _| {
+            assert!(store.timeline(&chat_id(1)).is_none())
+        });
+    }
+
+    /// Reactions change on loaded messages; missed calls and key changes become notices in
+    /// time order, and a logged-out snapshot clears them.
+    #[gpui::test]
+    fn reactions_and_notices(cx: &mut TestAppContext) {
+        let store = cx.new(|_| Store::default());
+        let peer = ChatId::new(mid(2)).unwrap();
+        let love = Some(ReactionKind::Predefined(PredefinedReaction::Love));
+        let fun = Some(ReactionKind::Predefined(PredefinedReaction::Fun));
+        let react = |actor: u8, reaction: Option<ReactionKind>| {
+            app(AppEvent::Domain(DomainEvent::ReactionChanged {
+                chat: chat_id(1),
+                message: MessageId::new(10).unwrap(),
+                actor: mid(actor),
+                reaction,
+            }))
+        };
+        store.update(cx, |store, cx| {
+            store.apply_batch([logged_in(vec![entry(1, "A", 1, 0)])], cx);
+            store.apply_history(page(vec![message(10, 100, "一")], None), None, cx);
+            store.apply_batch(
+                [
+                    react(2, love.clone()),
+                    react(3, love.clone()),
+                    react(2, fun.clone()),
+                    react(3, None),
+                    app(AppEvent::Domain(DomainEvent::MissedCall {
+                        chat: peer.clone(),
+                        caller: mid(2),
+                        at: Timestamp::from_millis(500),
+                    })),
+                    app(AppEvent::Domain(DomainEvent::MissedCall {
+                        chat: peer.clone(),
+                        caller: mid(2),
+                        at: Timestamp::from_millis(400),
+                    })),
+                    app(AppEvent::Domain(DomainEvent::KeyChanged {
+                        mid: mid(2),
+                        fingerprint: None,
+                    })),
+                ],
+                cx,
+            );
+        });
+        store.read_with(cx, |store, _| {
+            let reactions = &store.timeline(&chat_id(1)).unwrap().messages()[0].reactions;
+            assert_eq!(reactions.len(), 1);
+            assert_eq!(
+                (&reactions[0].from, &Some(reactions[0].kind.clone())),
+                (&mid(2), &fun)
+            );
+            let notices = store.notices(&peer);
+            let times: Vec<i64> = notices.iter().map(|n| n.at.millis()).collect();
+            assert_eq!(&times[..2], [400, 500]);
+            assert!(matches!(notices[2].kind, NoticeKind::KeyChanged { .. }));
+        });
+        store.update(cx, |store, cx| {
+            store.apply_batch([snapshot(Vec::new())], cx);
+        });
+        store.read_with(cx, |store, _| assert!(store.notices(&peer).is_empty()));
+    }
+
     fn app(event: AppEvent) -> StoreEvent {
         StoreEvent::App(Box::new(event))
+    }
+
+    fn profile() -> Profile {
+        Profile {
+            mid: mid(9),
+            display_name: "自分".to_owned(),
+            status_message: None,
+            picture_path: None,
+        }
+    }
+
+    fn logged_in(chats: Vec<ChatListEntry>) -> StoreEvent {
+        let mut snapshot = Snapshot {
+            chats,
+            ..Snapshot::default()
+        };
+        snapshot.state.session = SessionState::LoggedIn { me: profile() };
+        StoreEvent::Snapshot(Box::new(snapshot))
     }
 
     fn names(store: &Store) -> Vec<&str> {
@@ -432,6 +801,27 @@ mod tests {
         });
     }
 
+    /// Pinned chats come first, each part ordered by last activity.
+    #[gpui::test]
+    fn pinned_chats_first(cx: &mut TestAppContext) {
+        let store = cx.new(|_| Store::default());
+        let mut pinned = entry(1, "ピン留め", 100, 0);
+        pinned.favorite = true;
+        store.update(cx, |store, cx| {
+            store.apply_batch(
+                [snapshot(vec![
+                    entry(2, "新しい", 300, 0),
+                    pinned,
+                    entry(3, "古い", 50, 0),
+                ])],
+                cx,
+            );
+        });
+        store.read_with(cx, |store, _| {
+            assert_eq!(names(store), ["ピン留め", "新しい", "古い"])
+        });
+    }
+
     #[gpui::test]
     fn snapshot_replaces_state_and_keeps_a_surviving_selection(cx: &mut TestAppContext) {
         let store = cx.new(|_| Store::default());
@@ -459,6 +849,47 @@ mod tests {
                 store.daemon().unwrap().session,
                 SessionState::UpgradeRequired
             );
+        });
+    }
+
+    /// The error that ended a login survives the resync after the session change, and a new
+    /// attempt (or a session) clears it.
+    #[gpui::test]
+    fn login_error_survives_the_resync(cx: &mut TestAppContext) {
+        let store = cx.new(|_| Store::default());
+        let failed = LoginStep::Error(LoginFailure::Timeout);
+        store.update(cx, |store, cx| {
+            store.apply_batch(
+                [
+                    snapshot(Vec::new()),
+                    app(AppEvent::Session(SessionState::LoggingIn)),
+                    app(AppEvent::LoginStep(LoginStep::Pin {
+                        pin: "123456".to_owned().into(),
+                    })),
+                    app(AppEvent::LoginStep(failed.clone())),
+                    app(AppEvent::Session(SessionState::LoggedOut)),
+                    snapshot(Vec::new()),
+                ],
+                cx,
+            );
+        });
+        store.read_with(cx, |store, _| assert_eq!(store.login(), Some(&failed)));
+        store.update(cx, |store, cx| {
+            store.apply_batch([app(AppEvent::Session(SessionState::LoggingIn))], cx);
+        });
+        store.read_with(cx, |store, _| assert_eq!(store.login(), None));
+
+        // A kick is a session state, not a login step.
+        store.update(cx, |store, cx| {
+            let mut kicked = Snapshot::default();
+            kicked.state.session = SessionState::Kicked {
+                reason: KickReason::OtherDevice,
+            };
+            store.apply_batch([StoreEvent::Snapshot(Box::new(kicked))], cx);
+        });
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.login(), None);
+            assert!(!store.logged_in());
         });
     }
 

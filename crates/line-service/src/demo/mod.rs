@@ -18,11 +18,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use line_core::{
     AppError, AppEvent, Chat, ChatEncryption, ChatId, ChatKind, ChatListEntry, ClientMsgId,
     Contact, ContentMetadata, ContentType, DaemonState, DomainEvent, E2eeState, HistoryPage,
-    HistoryRequest, KeyFingerprint, KeyringState, LoginFailure, LoginStep, MediaFile, MediaRequest,
-    MediaSource, MediaVariant, MentionTarget, Message, MessageId, Mid, OutboxEntry, Outgoing,
-    OutgoingContent, PlaintextConsent, PredefinedReaction, Profile, ReactionKind, ReadMarker,
-    RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery, SendFailure, SendState,
-    SessionState, Settings, Snapshot, SyncState, Timestamp, objects::content::keys,
+    HistoryRequest, KeyFingerprint, KeyringState, KickReason, LoginFailure, LoginStep, MediaFile,
+    MediaRequest, MediaSource, MediaVariant, MentionTarget, Message, MessageId, Mid, OutboxEntry,
+    Outgoing, OutgoingContent, PlaintextConsent, PredefinedReaction, Profile, ReactionKind,
+    ReadMarker, RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery, SendFailure,
+    SendState, SessionState, Settings, Snapshot, SyncState, Timestamp, objects::content::keys,
 };
 use tokio::sync::broadcast;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -58,6 +58,14 @@ pub struct DemoConfig {
     pub start_logged_in: bool,
     /// Initial keyring state, to show the `NoSecretService` and `NeedsUnlock` flows.
     pub keyring: KeyringState,
+    /// How the scripted login ends: `None` logs in; a failure ends the attempt with
+    /// `LoginStep::Error` after the QR step, or after the PIN step for `Timeout` (the PIN
+    /// expired). `UpgradeRequired` also moves the session to `SessionState::UpgradeRequired`.
+    pub login_failure: Option<LoginFailure>,
+    /// Ends every session this long after it started (at start-up or after a login) with
+    /// `SessionState::Kicked { reason: OtherDevice }`, as when official LINE for PC takes the
+    /// login slot back; `None` never kicks.
+    pub kick_after: Option<Duration>,
 }
 
 impl DemoConfig {
@@ -75,6 +83,8 @@ impl DemoConfig {
             step_delay: Self::DEFAULT_STEP_DELAY,
             start_logged_in: true,
             keyring: KeyringState::Ready,
+            login_failure: None,
+            kick_after: None,
         }
     }
 }
@@ -243,7 +253,18 @@ impl DemoBackend {
             .config
             .incoming_interval
             .map(|period| tokio::spawn(run_ticker(Arc::downgrade(&shared), period)));
+        if logged_in {
+            shared.arm_kick(0);
+        }
         DemoBackend { shared, ticker }
+    }
+}
+
+/// Kicks the session of login `attempt` after `delay` unless it ended before.
+async fn kick_later(shared: Weak<Shared>, attempt: u64, delay: Duration) {
+    tokio::time::sleep(delay).await;
+    if let Some(shared) = shared.upgrade() {
+        shared.kick(attempt).await;
     }
 }
 
@@ -519,43 +540,102 @@ impl Shared {
             (url, format!("{:06}", st.rng.below(1_000_000)))
         };
         let wait = self.config.step_delay * 3;
+        let failure = self.config.login_failure;
         if !self.login_step(attempt, LoginStep::Qr { url: url.into() }) {
             return;
         }
         tokio::time::sleep(wait).await;
+        if let Some(failure) = failure.filter(|f| *f != LoginFailure::Timeout) {
+            self.fail_login(attempt, failure);
+            return;
+        }
         if !self.login_step(attempt, LoginStep::Pin { pin: pin.into() }) {
             return;
         }
         tokio::time::sleep(wait).await;
+        if let Some(failure) = failure {
+            self.fail_login(attempt, failure);
+            return;
+        }
         let stored = self
             .keyring
             .put(&self.account, SecretKind::Session, session_secret())
             .await;
+        match stored {
+            Ok(()) => self.finish_login(attempt),
+            Err(SecretError::NoProvider) => self.fail_login(attempt, LoginFailure::NoSecretService),
+            Err(_) => self.fail_login(attempt, LoginFailure::KeyringLocked),
+        }
+    }
+
+    /// Logs in if `attempt` is still the running login.
+    fn finish_login(self: &Arc<Self>, attempt: u64) {
+        {
+            let mut st = self.lock();
+            if st.login_attempt != attempt || st.session != SessionState::LoggingIn {
+                return;
+            }
+            st.login_task = None;
+            st.login = None;
+            let me = self.me.clone();
+            st.session = SessionState::LoggedIn { me: me.clone() };
+            st.sync = SyncState::Live;
+            self.emit(AppEvent::LoginStep(LoginStep::Done { me: me.clone() }));
+            self.emit(AppEvent::Session(SessionState::LoggedIn { me }));
+            self.emit(AppEvent::Sync(SyncState::Live));
+        }
+        self.arm_kick(attempt);
+    }
+
+    /// Ends `attempt` with `failure` if it is still the running login.
+    fn fail_login(&self, attempt: u64, failure: LoginFailure) {
         let mut st = self.lock();
         if st.login_attempt != attempt || st.session != SessionState::LoggingIn {
             return;
         }
         st.login_task = None;
         st.login = None;
-        match stored {
-            Ok(()) => {
-                let me = self.me.clone();
-                st.session = SessionState::LoggedIn { me: me.clone() };
-                st.sync = SyncState::Live;
-                self.emit(AppEvent::LoginStep(LoginStep::Done { me: me.clone() }));
-                self.emit(AppEvent::Session(SessionState::LoggedIn { me }));
-                self.emit(AppEvent::Sync(SyncState::Live));
-            }
-            Err(err) => {
-                let failure = match err {
-                    SecretError::NoProvider => LoginFailure::NoSecretService,
-                    _ => LoginFailure::KeyringLocked,
-                };
-                st.session = SessionState::LoggedOut;
-                self.emit(AppEvent::LoginStep(LoginStep::Error(failure)));
-                self.emit(AppEvent::Session(SessionState::LoggedOut));
+        // A must-upgrade answer stops the session for good (`line-api.md` §1.1.1).
+        st.session = if failure == LoginFailure::UpgradeRequired {
+            SessionState::UpgradeRequired
+        } else {
+            SessionState::LoggedOut
+        };
+        self.emit(AppEvent::LoginStep(LoginStep::Error(failure)));
+        self.emit(AppEvent::Session(st.session.clone()));
+    }
+
+    /// Starts the kick timer of `config.kick_after` for the session of login `attempt`.
+    fn arm_kick(self: &Arc<Self>, attempt: u64) {
+        if let Some(delay) = self.config.kick_after {
+            tokio::spawn(kick_later(Arc::downgrade(self), attempt, delay));
+        }
+    }
+
+    /// Ends the session of login `attempt` remotely, if it is still the current one: another
+    /// PC client took the login slot.
+    async fn kick(&self, attempt: u64) {
+        {
+            let st = self.lock();
+            if st.login_attempt != attempt || !matches!(st.session, SessionState::LoggedIn { .. }) {
+                return;
             }
         }
+        // The fake keyring cannot fail while it is ready, and a kicked session has no token.
+        let _ = self
+            .keyring
+            .delete(&self.account, SecretKind::Session)
+            .await;
+        let mut st = self.lock();
+        if st.login_attempt != attempt || !matches!(st.session, SessionState::LoggedIn { .. }) {
+            return;
+        }
+        st.session = SessionState::Kicked {
+            reason: KickReason::OtherDevice,
+        };
+        st.sync = SyncState::Idle;
+        self.emit(AppEvent::Session(st.session.clone()));
+        self.emit(AppEvent::Sync(SyncState::Idle));
     }
 
     /// Publishes a login step if `attempt` is still the running login.
@@ -656,7 +736,7 @@ impl Shared {
     async fn try_play_next(&self) -> Result<(), AppError> {
         let (step, peer, group, text, reaction, fingerprint) = {
             let mut st = self.lock();
-            let step = st.tick % 8;
+            let step = st.tick % 9;
             st.tick += 1;
             let peer = st.rng.pick(&self.peer_chats).clone();
             let group = st.rng.pick(&self.group_chats).clone();
@@ -762,7 +842,7 @@ impl Shared {
                 }])
                 .await
             }
-            _ => {
+            7 => {
                 let from = peer.mid().clone();
                 let Some(target) = self.latest(&peer, |m| m.from == from && !m.unsent).await?
                 else {
@@ -773,6 +853,17 @@ impl Shared {
                     event: DomainEvent::MessageUnsent {
                         chat: peer.clone(),
                         message: target.id,
+                    },
+                }])
+                .await
+            }
+            _ => {
+                self.apply(vec![SyncChange {
+                    at,
+                    event: DomainEvent::MissedCall {
+                        chat: peer.clone(),
+                        caller: peer.mid().clone(),
+                        at,
                     },
                 }])
                 .await
@@ -1107,11 +1198,13 @@ impl Backend for DemoBackend {
         }
         let attempt = {
             let mut st = s.lock();
-            if matches!(
-                st.session,
-                SessionState::LoggingIn | SessionState::LoggedIn { .. }
-            ) {
-                return Err(AppError::LoginState);
+            match st.session {
+                SessionState::LoggingIn | SessionState::LoggedIn { .. } => {
+                    return Err(AppError::LoginState);
+                }
+                // The daemon stops talking to LINE until the client is updated.
+                SessionState::UpgradeRequired => return Err(AppError::UpgradeRequired),
+                SessionState::LoggedOut | SessionState::Kicked { .. } => {}
             }
             st.session = SessionState::LoggingIn;
             st.login = None;
@@ -1322,6 +1415,10 @@ mod tests {
             ));
             assert!(has(&|m| m.e2ee == E2eeState::Sealed(SealVersion::V2)));
             assert!(has(&|m| m.e2ee == E2eeState::Plain));
+            assert!(has(&|m| m.metadata.edit().unwrap().edited));
+            for kind in [ContentType::ChatEvent, ContentType::Call, ContentType::Flex] {
+                assert!(has(&|m| m.content_type == kind), "{kind:?} for seed {seed}");
+            }
             for m in &f.messages {
                 let text = m.text.as_ref().map_or("", |t| t.expose().as_str());
                 for mention in m.metadata.mentions().unwrap() {
@@ -1919,6 +2016,80 @@ mod tests {
         locked.start_login().await.unwrap();
     }
 
+    /// Every scripted login failure ends the attempt by itself (no retry) and needs a new
+    /// `start_login`; a must-upgrade answer stops the session.
+    #[tokio::test]
+    async fn scripted_login_failures() {
+        for (failure, after_pin) in [
+            (LoginFailure::Timeout, true),
+            (LoginFailure::QrRejected { code: 3 }, false),
+            (LoginFailure::Network, false),
+            (LoginFailure::UpgradeRequired, false),
+        ] {
+            let (demo, _dir) = backend_with(20, |c| {
+                c.start_logged_in = false;
+                c.login_failure = Some(failure);
+            })
+            .await;
+            let mut rx = demo.subscribe();
+            demo.start_login().await.unwrap();
+            assert_eq!(
+                next(&mut rx).await,
+                AppEvent::Session(SessionState::LoggingIn)
+            );
+            assert!(matches!(
+                next(&mut rx).await,
+                AppEvent::LoginStep(LoginStep::Qr { .. })
+            ));
+            if after_pin {
+                assert!(matches!(
+                    next(&mut rx).await,
+                    AppEvent::LoginStep(LoginStep::Pin { .. })
+                ));
+            }
+            assert_eq!(
+                next(&mut rx).await,
+                AppEvent::LoginStep(LoginStep::Error(failure))
+            );
+            let session = if failure == LoginFailure::UpgradeRequired {
+                SessionState::UpgradeRequired
+            } else {
+                SessionState::LoggedOut
+            };
+            assert_eq!(next(&mut rx).await, AppEvent::Session(session.clone()));
+            assert_eq!(demo.snapshot().await.state.session, session);
+            let again = if failure == LoginFailure::UpgradeRequired {
+                Err(AppError::UpgradeRequired)
+            } else {
+                Ok(())
+            };
+            assert_eq!(demo.start_login().await, again, "{failure:?}");
+        }
+    }
+
+    /// `kick_after` ends the start-up session and every later one; a new login is up to the
+    /// user.
+    #[tokio::test]
+    async fn sessions_are_kicked_after_the_configured_delay() {
+        let (demo, _dir) =
+            backend_with(21, |c| c.kick_after = Some(Duration::from_millis(20))).await;
+        let mut rx = demo.subscribe();
+        let kicked = AppEvent::Session(SessionState::Kicked {
+            reason: KickReason::OtherDevice,
+        });
+        assert_eq!(wait_for(&mut rx, |e| *e == kicked).await, kicked);
+        assert_eq!(next(&mut rx).await, AppEvent::Sync(SyncState::Idle));
+        assert_eq!(demo.list_chats().await, Err(AppError::NotLoggedIn));
+        assert!(demo.snapshot().await.chats.is_empty());
+
+        demo.start_login().await.unwrap();
+        wait_for(&mut rx, |e| {
+            matches!(e, AppEvent::Session(SessionState::LoggedIn { .. }))
+        })
+        .await;
+        assert_eq!(wait_for(&mut rx, |e| *e == kicked).await, kicked);
+    }
+
     #[tokio::test]
     async fn media_fetch_writes_synthetic_files_once() {
         let (demo, dir) = backend(17).await;
@@ -2022,7 +2193,7 @@ mod tests {
         let (demo, _dir) = backend(18).await;
         let me = Fixtures::generate(18).me.mid;
         let mut rx = demo.subscribe();
-        for _ in 0..8 {
+        for _ in 0..9 {
             demo.shared.play_next().await;
         }
         let mut events = Vec::new();
@@ -2057,6 +2228,7 @@ mod tests {
             }
         )));
         assert!(any(&|d| matches!(d, DomainEvent::MessageUnsent { .. })));
+        assert!(any(&|d| matches!(d, DomainEvent::MissedCall { .. })));
         assert!(
             events
                 .iter()

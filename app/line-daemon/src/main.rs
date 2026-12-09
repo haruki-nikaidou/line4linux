@@ -34,7 +34,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    tracing::info!(build = BUILD, demo = options.demo, logs = ?log.target(), "starting");
+    tracing::info!(
+        build = BUILD,
+        demo = options.demo,
+        scenario = ?options.scenario,
+        logs = ?log.target(),
+        "starting"
+    );
 
     let result = tokio::runtime::Runtime::new()
         .context("starting the tokio runtime")

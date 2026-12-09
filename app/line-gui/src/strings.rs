@@ -28,17 +28,110 @@ pub const NO_MESSAGES: &str = "メッセージはありません";
 /// Timeline text when the daemon could not load the history.
 pub const HISTORY_FAILED: &str = "メッセージを読み込めませんでした";
 
-/// Sender label of our own messages.
-pub const ME: &str = "自分";
+/// Timeline overlay while an older page loads.
+pub const LOADING_OLDER: &str = "以前のメッセージを読み込み中…";
 
 /// Sender label when the contact is not known yet.
 pub const UNKNOWN_SENDER: &str = "不明なユーザー";
 
-/// Body of a message its sender unsent (the local copy is kept, marked like this).
+/// Mark on a message its sender unsent (the local copy is kept and stays visible).
 pub const UNSENT: &str = "送信取消";
 
-/// Body of a text message that could not be decrypted.
+/// Body of a message that could not be decrypted.
 pub const UNDECRYPTABLE: &str = "メッセージを復号できませんでした";
+
+/// Why a message could not be decrypted: unknown key id (e2ee.md §16 D3).
+pub const DECRYPT_UNKNOWN_KEY: &str = "不明な暗号鍵で暗号化されています";
+
+/// Why a message could not be decrypted: the needed key is missing.
+pub const DECRYPT_MISSING_KEY: &str = "復号に必要な暗号鍵を取得できませんでした";
+
+/// Why a message could not be decrypted: the MAC or tag did not verify.
+pub const DECRYPT_TAMPERED: &str = "改ざんされた可能性があるため表示しません";
+
+/// Why a message could not be decrypted: malformed payload.
+pub const DECRYPT_MALFORMED: &str = "メッセージの形式が正しくありません";
+
+/// Why a message could not be decrypted: unsupported Letter Sealing version.
+pub const DECRYPT_UNSUPPORTED: &str = "この暗号化方式には対応していません";
+
+/// Mark on a message edited after sending.
+pub const EDITED: &str = "編集済み";
+
+/// Under our message once the peer read it (1:1).
+pub const READ: &str = "既読";
+
+/// Under our message in a group: how many members read it.
+pub fn read_by(count: u32) -> String {
+    format!("既読 {count}")
+}
+
+/// Quote of a reply whose target is not loaded.
+pub const REPLY_NOT_LOADED: &str = "以前のメッセージへの返信";
+
+/// A call record with its duration.
+pub fn call_duration(duration: &str) -> String {
+    format!("通話時間 {duration}")
+}
+
+/// Timeline notice: a peer's Letter Sealing key changed (e2ee.md §16 D5).
+pub fn key_changed(name: &str) -> String {
+    format!("{name}さんの暗号鍵が変更されました")
+}
+
+/// Second line of [`key_changed`]: our own fingerprint format, labelled as ours (D5).
+pub fn fingerprint(fingerprint: &str) -> String {
+    format!("line4linux fingerprint: {fingerprint}")
+}
+
+/// Timeline notice: a missed call and its time.
+pub fn missed_call(name: &str, time: &str) -> String {
+    format!("{name}さんからの不在着信（{time}）")
+}
+
+/// Timeline notice: a member joined.
+pub fn member_joined(name: &str) -> String {
+    format!("{name}さんが参加しました")
+}
+
+/// Timeline notice: a member left.
+pub fn member_left(name: &str) -> String {
+    format!("{name}さんが退出しました")
+}
+
+/// Timeline notice: someone was invited.
+pub fn member_invited(name: &str) -> String {
+    format!("{name}さんが招待されました")
+}
+
+/// Timeline notice: an invitation was cancelled.
+pub fn invitation_cancelled(name: &str) -> String {
+    format!("{name}さんへの招待が取り消されました")
+}
+
+/// Timeline notice: an invitation was declined.
+pub fn invitation_rejected(name: &str) -> String {
+    format!("{name}さんが招待を辞退しました")
+}
+
+/// Timeline notice: a member was removed by someone.
+pub fn member_removed_by(name: &str, by: &str) -> String {
+    format!("{by}さんが{name}さんを削除しました")
+}
+
+/// Timeline notice: a member was removed.
+pub fn member_removed(name: &str) -> String {
+    format!("{name}さんが削除されました")
+}
+
+/// Message context menu: copy the text.
+pub const COPY: &str = "コピー";
+
+/// Message context menu: open a link in the system browser.
+pub const OPEN_LINK: &str = "リンクを開く";
+
+/// Message context menu: copy a link, for when the browser does not open (webview.md §3.1).
+pub const COPY_LINK: &str = "リンクをコピー";
 
 /// Header badge of a chat protected by Letter Sealing.
 pub const ENCRYPTED: &str = "暗号化されています";
@@ -121,6 +214,36 @@ pub const UNREAD_OVERFLOW: &str = "+";
 /// Persistent badge of a chat without Letter Sealing (owner decision 2026-12-03).
 pub const NOT_ENCRYPTED: &str = "暗号化されていません";
 
+/// Chat-list search entry placeholder.
+pub const SEARCH: &str = "検索";
+
+/// Search results heading: chats whose name matches.
+pub const SEARCH_CHATS: &str = "トーク";
+
+/// Search results heading: messages that match.
+pub const SEARCH_MESSAGES: &str = "メッセージ";
+
+/// While the message search runs.
+pub const SEARCHING: &str = "検索中…";
+
+/// The daemon could not search.
+pub const SEARCH_FAILED: &str = "メッセージを検索できませんでした";
+
+/// No chat name matches.
+pub const NO_CHAT_HITS: &str = "一致するトークはありません";
+
+/// No message matches.
+pub const NO_MESSAGE_HITS: &str = "一致するメッセージはありません";
+
+/// A search hit in a chat the list does not have.
+pub const UNKNOWN_CHAT: &str = "不明なトーク";
+
+/// Tooltip of the sidebar menu button.
+pub const MENU: &str = "メニュー";
+
+/// Date separator for today.
+pub const TODAY: &str = "今日";
+
 /// Morning half of a 12-hour time label.
 pub const AM: &str = "午前";
 
@@ -159,3 +282,204 @@ pub const PREVIEW_CALL: &str = "通話";
 
 /// Preview of a message type this client cannot show (gpui-ce.md §8.3).
 pub const PREVIEW_OTHER: &str = "このメッセージは表示できません";
+
+/// Preview and body of a system message (`CHATEVENT`) without text.
+pub const PREVIEW_SYSTEM: &str = "システムメッセージ";
+
+/// Cancel button.
+pub const CANCEL: &str = "キャンセル";
+
+/// Title of the first-run notice (prior-art.md §4.4 item 7).
+pub const TERMS_TITLE: &str = "ご利用の前に";
+
+/// The first-run notice about LINE's Terms of Use and the ban risk.
+pub const TERMS_BODY: [&str; 4] = [
+    "line4linux は、LINEヤフー株式会社が提供・承認したものではない非公式のクライアントです。",
+    "非公式のクライアントで LINE を使うことは LINE の利用規約に反するおそれがあり、アカウントの利用停止などの措置を受ける可能性があります。ご利用は自己責任でお願いします。",
+    "ログインやメッセージの送信は、必ずあなた自身の操作でだけ行われます。自動送信や自動応答などの機能はありません。",
+    "ログイン情報は OS の鍵リング（Secret Service）に、メッセージはこの PC の暗号化されたデータベースに保存されます。",
+];
+
+/// Checkbox under [`TERMS_BODY`].
+pub const TERMS_CHECK: &str = "上記の内容を理解しました";
+
+/// Button that accepts [`TERMS_BODY`].
+pub const TERMS_ACCEPT: &str = "同意して続ける";
+
+/// The accepted notice could not be saved; it shows again next time.
+pub const TERMS_NOT_SAVED: &str = "同意を保存できませんでした。次回も同じ案内が表示されます。";
+
+/// Login screen title.
+pub const LOGIN_TITLE: &str = "LINE アカウントでログイン";
+
+/// Login screen introduction (QR + PIN only, no password: owner decision).
+pub const LOGIN_INTRO: &str = "スマートフォンの LINE で QR コードを読み取ってログインします。メールアドレスとパスワードは使いません。";
+
+/// Login button.
+pub const LOGIN: &str = "QR コードでログイン";
+
+/// Login button after a failed attempt or a logout from elsewhere.
+pub const LOGIN_AGAIN: &str = "もう一度ログイン";
+
+/// Heading of the device type choice.
+pub const DEVICE_HEADING: &str = "接続する端末の種類";
+
+/// Device type `DESKTOPWIN`.
+pub const DEVICE_DESKTOPWIN: &str = "PC（Windows）";
+
+/// Device type `IOSIPAD`.
+pub const DEVICE_IOSIPAD: &str = "iPad";
+
+/// Device type `ANDROIDSECONDARY`.
+pub const DEVICE_ANDROIDSECONDARY: &str = "Android（サブ端末）";
+
+/// Explanation of `DESKTOPWIN` (line-api.md §3.9).
+pub const DEVICE_DESKTOPWIN_HINT: &str =
+    "公式の PC 版 LINE（Windows）と同じ種類の端末として接続します（推奨）。";
+
+/// Explanation of `IOSIPAD` (line-api.md §3.9).
+pub const DEVICE_IOSIPAD_HINT: &str = "iPad 版 LINE として接続します。公式の PC 版 LINE と同時に使えますが、このアカウントで iPad にログインしている場合は、そちらがログアウトされる可能性があります。";
+
+/// Explanation of `ANDROIDSECONDARY` (line-api.md §3.9).
+pub const DEVICE_ANDROIDSECONDARY_HINT: &str = "Android のサブ端末として接続します。公式の PC 版 LINE と同時に使えますが、このアカウントでサブ端末の Android にログインしている場合は、そちらがログアウトされる可能性があります。";
+
+/// Warning before a login that takes the PC login slot (owner decision, line-api.md §1.1).
+pub const PC_SLOT_WARNING: &str = "PC版LINEはログアウトされます";
+
+/// Detail of [`PC_SLOT_WARNING`].
+pub const PC_SLOT_WARNING_DETAIL: &str = "公式の PC 版 LINE（Windows/Mac）とログイン枠を共有するため、ログインすると公式の PC 版 LINE はログアウトされます。あとで公式の PC 版 LINE にログインすると、line4linux がログアウトされます。";
+
+/// Changing the device type failed.
+pub const SETTINGS_FAILED: &str = "設定を変更できませんでした";
+
+/// While the QR code is being prepared.
+pub const LOGIN_PREPARING: &str = "QR コードを準備しています…";
+
+/// QR step title.
+pub const QR_TITLE: &str = "スマートフォンの LINE で QR コードを読み取ってください";
+
+/// QR step instructions.
+pub const QR_STEPS: [&str; 3] = [
+    "スマートフォンで LINE アプリを開きます。",
+    "LINE アプリの QR コードリーダーで、この QR コードを読み取ります。",
+    "スマートフォンに表示される確認画面で、ログインを許可します。",
+];
+
+/// The QR code could not be drawn.
+pub const QR_UNAVAILABLE: &str = "QR コードを表示できませんでした";
+
+/// PIN step title.
+pub const PIN_TITLE: &str = "スマートフォンに PIN コードを入力してください";
+
+/// PIN step instructions.
+pub const PIN_HINT: &str =
+    "スマートフォンの LINE に表示された入力欄に、この PIN コードを入力してください。";
+
+/// PIN time limit (LINE help, line-api.md §3.2 step 7).
+pub const PIN_TIME_LIMIT: &str = "PIN コードは 3 分以内に入力してください。";
+
+/// Logged in; the chat list follows.
+pub const LOGIN_DONE: &str = "ログインしました";
+
+/// Login failure: the QR code or PIN expired.
+pub const LOGIN_EXPIRED: &str = "QR コードまたは PIN コードの有効期限が切れました";
+
+/// Login failure: "Allow login" is off on the phone (QR-login code 3).
+pub const LOGIN_NOT_ALLOWED: &str = "スマートフォンの LINE でログインが許可されていません";
+
+/// What to do about [`LOGIN_NOT_ALLOWED`].
+pub const LOGIN_NOT_ALLOWED_HINT: &str = "スマートフォンの LINE の設定で「ログイン許可」をオンにしてから、もう一度ログインしてください。";
+
+/// Login failure: no network.
+pub const LOGIN_NETWORK: &str = "ネットワークに接続できないため、ログインできませんでした";
+
+/// Login failure: the credentials could not be stored.
+pub const LOGIN_KEYRING: &str = "ログイン情報を鍵リングに保存できませんでした";
+
+/// Login failure without a known cause.
+pub const LOGIN_FAILED: &str = "ログインできませんでした";
+
+/// Login failure with the server's code.
+pub fn login_rejected(code: i32) -> String {
+    format!("ログインできませんでした（エラーコード {code}）")
+}
+
+/// After a login failure: logins are never retried automatically (hard rule 5).
+pub const LOGIN_RETRY_HINT: &str = "もう一度ログインするには、下のボタンを押してください。";
+
+/// The server requires a newer client (line-api.md §1.1.1).
+pub const UPGRADE_REQUIRED: &str = "LINEのバージョン設定を更新してください";
+
+/// Detail of [`UPGRADE_REQUIRED`]: the daemon stopped and does not retry.
+pub const UPGRADE_REQUIRED_HINT: &str = "LINE のサーバーが新しいバージョンのクライアントを求めています。line4linux を更新するか、LINE のバージョン設定を更新してから、line-daemon を再起動してください。";
+
+/// No Secret Service provider (owner decision, linux-platform.md §3.8).
+pub const NO_KEYRING: &str = "鍵リング（Secret Service）が見つかりません";
+
+/// Setup instructions for [`NO_KEYRING`].
+pub const NO_KEYRING_BODY: [&str; 2] = [
+    "line4linux はログイン情報を OS の鍵リングにだけ保存します。鍵リングがないとログインできません。",
+    "GNOME Keyring、oo7、KeePassXC（Secret Service 連携を有効にしたもの）など、Secret Service に対応したサービスを設定してください。NixOS では次のどちらかを設定に追加します。",
+];
+
+/// NixOS options that provide a Secret Service (linux-platform.md §3.9).
+pub const NO_KEYRING_NIXOS: &str =
+    "services.gnome.gnome-keyring.enable = true;\nservices.oo7.enable = true;";
+
+/// After setting up a provider.
+pub const NO_KEYRING_RESTART: &str = "設定したら line-daemon を再起動してください。鍵リングが動いているかは busctl --user status org.freedesktop.secrets で確認できます。";
+
+/// Command that restarts the daemon.
+pub const RESTART_DAEMON_COMMAND: &str =
+    "systemctl --user restart io.github.haruki_nikaidou.Line4Linux.Daemon.service";
+
+/// The keyring is locked (linux-platform.md §3.7).
+pub const KEYRING_LOCKED: &str = "鍵リングがロックされています";
+
+/// What to do about [`KEYRING_LOCKED`].
+pub const KEYRING_LOCKED_HINT: &str =
+    "ログイン情報を読み書きするには、鍵リングのロックを解除してください。";
+
+/// While the provider's own unlock prompt is open.
+pub const KEYRING_UNLOCKING: &str =
+    "鍵リングのロック解除ダイアログが表示されています。パスワードを入力してください。";
+
+/// Unlock button.
+pub const KEYRING_UNLOCK: &str = "ロックを解除";
+
+/// The unlock was dismissed or failed.
+pub const KEYRING_UNLOCK_FAILED: &str = "ロックを解除できませんでした";
+
+/// What to do about [`KEYRING_UNLOCK_FAILED`].
+pub const KEYRING_UNLOCK_FAILED_HINT: &str =
+    "ダイアログが閉じられた可能性があります。もう一度お試しください。";
+
+/// The session was ended remotely.
+pub const KICKED: &str = "ログアウトされました";
+
+/// Kicked: another client took the login slot.
+pub const KICKED_OTHER_DEVICE: &str = "別の端末（公式の PC 版 LINE など）で同じアカウントにログインしたため、line4linux はログアウトされました。";
+
+/// Kicked: logged out from the phone or the server.
+pub const KICKED_REVOKED: &str = "スマートフォンまたはサーバーからログアウトされました。";
+
+/// Kicked for another reason.
+pub const KICKED_OTHER: &str = "サーバーによってログアウトされました。";
+
+/// Kicked with the server's code.
+pub fn kicked_code(code: i32) -> String {
+    format!("サーバーによってログアウトされました（エラーコード {code}）。")
+}
+
+/// Logout menu item and confirmation button.
+pub const LOGOUT: &str = "ログアウト";
+
+/// Logout confirmation title.
+pub const LOGOUT_TITLE: &str = "ログアウトしますか？";
+
+/// Logout confirmation text.
+pub const LOGOUT_DESCRIPTION: &str =
+    "もう一度使うには、スマートフォンで QR コードを読み取ってログインし直す必要があります。";
+
+/// The logout request failed.
+pub const LOGOUT_FAILED: &str = "ログアウトできませんでした";

@@ -261,6 +261,28 @@ fn mirror(t: &Tokens, theme: &mut Theme) {
     c.success_hover = hovered(c.success);
     c.success_active = active(c.success);
     c.success_foreground = h(t.surface);
+    // Buttons have their own fields, which otherwise keep the kit's defaults (a white primary
+    // button in the dark theme).
+    c.button_primary = c.primary;
+    c.button_primary_hover = c.primary_hover;
+    c.button_primary_active = c.primary_active;
+    c.button_primary_foreground = c.primary_foreground;
+    c.button_secondary = c.secondary;
+    c.button_secondary_hover = c.secondary_hover;
+    c.button_secondary_active = c.secondary_active;
+    c.button_secondary_foreground = c.secondary_foreground;
+    c.button_danger = c.danger;
+    c.button_danger_hover = c.danger_hover;
+    c.button_danger_active = c.danger_active;
+    c.button_danger_foreground = c.danger_foreground;
+    c.button_warning = c.warning;
+    c.button_warning_hover = c.warning_hover;
+    c.button_warning_active = c.warning_active;
+    c.button_warning_foreground = c.warning_foreground;
+    c.button_success = c.success;
+    c.button_success_hover = c.success_hover;
+    c.button_success_active = c.success_active;
+    c.button_success_foreground = c.success_foreground;
 }
 
 #[cfg(test)]

@@ -112,3 +112,13 @@ icons/window-close.svg	x
 icons/window-maximize.svg	square
 icons/window-minimize.svg	minus
 icons/window-restore.svg	copy-01
+# line4linux views
+icons/bell-off.svg	bell-off
+icons/key-round.svg	key-01
+icons/link.svg	link-01
+icons/lock.svg	square-lock-02
+icons/log-out.svg	logout-01
+icons/phone-missed.svg	call-missed-01
+icons/phone.svg	call-02
+icons/pin.svg	pin
+icons/smartphone.svg	smart-phone-01

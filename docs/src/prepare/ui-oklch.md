@@ -278,6 +278,8 @@ Design intent:
   text on a dark background.
 - Hex values are the result of §3 gamut mapping plus 8-bit rounding. Three light tokens are out of gamut, all within
   one JND, so they are clipped: `selection`, and `accent_strong` = `unread_badge` (linear-light red −0.035).
+- The login QR code (`qr_dark` on `qr_light`) is black on white in **both** themes: phone QR scanners commonly fail on
+  inverted (light-on-dark) codes **[INFERENCE]**, and the code must scan on the first try.
 
 ### 5.1 Light theme
 
@@ -310,6 +312,8 @@ Design intent:
 | `focus_ring` | `oklch(0.56 0.18 255)` | `#0A72DA` | Keyboard focus ring (2px) |
 | `selection` | `oklch(0.87 0.07 250)` | `#B2D9FF` (gamut-mapped) | Text selection background |
 | `link` | `oklch(0.5 0.16 255)` | `#0961BB` | Hyperlinks |
+| `qr_dark` | `oklch(0 0 0)` | `#000000` | Dark modules of the login QR code |
+| `qr_light` | `oklch(1 0 0)` | `#FFFFFF` | Light modules and quiet zone of the login QR code |
 
 ### 5.2 Dark theme
 
@@ -342,6 +346,8 @@ Design intent:
 | `focus_ring` | `oklch(0.72 0.14 255)` | `#65A7FA` | Keyboard focus ring (2px) |
 | `selection` | `oklch(0.4 0.09 255)` | `#234877` | Text selection background |
 | `link` | `oklch(0.75 0.12 255)` | `#79B1F9` | Hyperlinks |
+| `qr_dark` | `oklch(0 0 0)` | `#000000` | Dark modules of the login QR code (same as light) |
+| `qr_light` | `oklch(1 0 0)` | `#FFFFFF` | Light modules and quiet zone of the login QR code (same as light) |
 
 ### 5.3 Contrast check (computed 2026-12-08)
 
@@ -370,6 +376,7 @@ Design intent:
 | `text` on `selection` | ≥4.5:1 (AA selected text) | 10.84 / +78 | 7.56 / −81 |
 | `link` on `surface` | ≥4.5:1 (AA link) | 6.03 / +79 | 7.91 / −57 |
 | `link` on `bubble_other` | ≥4.5:1 (AA link in bubble) | 6.11 / +80 | 6.74 / −55 |
+| `qr_dark` on `qr_light` | ≥7:1 (QR code) | 21.00 / +106 | 21.00 / +106 |
 
 All listed pairs meet their WCAG 2.2 target (`theme::tokens` tests). Things to watch:
 
@@ -457,8 +464,13 @@ Theme::update(cx, |theme| {
 ```
 
 Field names were verified in [theme_color.rs](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/theme/theme_color.rs#61-347).
-Many `button_*` and `*_hover` fields fall back to the base tokens when not set. Check the hover/active derivations
-visually.
+The `button_*` fields fall back to the base tokens (`button_primary` → `primary`, …) only when a theme
+*config* is applied ([schema.rs L828-L834](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/theme/schema.rs#828-834)),
+not when `colors` is edited directly as `mirror` does, while a primary button paints `tokens.button_primary`
+([button.rs L982](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/button/button.rs#982)). Checked
+2026-12-09: without setting them, primary buttons stayed the kit's default (white in the dark theme), so `mirror`
+sets every `button_{primary,secondary,danger,warning,success}*` field from its base token. Check the hover/active
+derivations visually.
 
 The 「暗号化されていません」 badge (chat list and timeline header) uses `warning` / `on_warning`, not `danger`: it is a
 persistent state, not an error (resolved 2026-12-08, §8 item 6).

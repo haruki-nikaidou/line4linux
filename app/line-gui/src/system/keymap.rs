@@ -9,15 +9,34 @@ actions!(
     line4linux,
     [
         /// Quits the GUI. The daemon keeps running.
-        Quit
+        Quit,
+        /// Selects the chat above the selected one in the chat list.
+        SelectPrevChat,
+        /// Selects the chat below the selected one in the chat list.
+        SelectNextChat,
+        /// Focuses the chat-list search entry.
+        FocusSearch,
     ]
 );
+
+/// Key context of the main window content while logged in.
+pub const MAIN_CONTEXT: &str = "Main";
+
+/// Key context of the focused chat list.
+pub const CHAT_LIST_CONTEXT: &str = "ChatList";
 
 /// Registers the app-wide actions and binds the base keymap. Call after
 /// `gpui_component::init`, which installs the kit's own bindings.
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-q", Quit, None),
+        KeyBinding::new("alt-up", SelectPrevChat, Some(MAIN_CONTEXT)),
+        KeyBinding::new("alt-down", SelectNextChat, Some(MAIN_CONTEXT)),
+        KeyBinding::new("ctrl-k", FocusSearch, Some(MAIN_CONTEXT)),
+        KeyBinding::new("up", SelectPrevChat, Some(CHAT_LIST_CONTEXT)),
+        KeyBinding::new("down", SelectNextChat, Some(CHAT_LIST_CONTEXT)),
+    ]);
     remove_ime_toggle_bindings(cx);
 }
 

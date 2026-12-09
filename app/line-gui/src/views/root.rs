@@ -1,22 +1,26 @@
-//! The window content: CSD title bar when needed, connection banner, sidebar and timeline.
+//! The window content: CSD title bar when needed, connection banner, and either the login
+//! and onboarding screens (no session) or the sidebar and timeline.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Decorations, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _,
+    AnyElement, AppContext as _, Context, Decorations, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{TitleBar, alert::Alert, h_flex, v_flex};
 
 use crate::system::fonts::UiFont;
+use crate::system::keymap::{FocusSearch, MAIN_CONTEXT, SelectNextChat, SelectPrevChat};
 use crate::system::store::{Connection, RaiseWindow, Store};
 use crate::{
     strings,
     theme::{self, ActiveTokens as _},
-    views::{chat_list::ChatListView, timeline::TimelineView},
+    views::{chat_list::ChatListView, login::LoginView, timeline::TimelineView},
 };
 
 /// The root view mounted inside `gpui_component::Root`.
 pub struct RootView {
     store: Entity<Store>,
+    login: Entity<LoginView>,
     chat_list: Entity<ChatListView>,
     timeline: Entity<TimelineView>,
     _subscriptions: [Subscription; 3],
@@ -26,8 +30,9 @@ impl RootView {
     /// Builds the layout over `store`, follows the system light/dark appearance and raises
     /// the window when the daemon asks.
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let chat_list = cx.new(|cx| ChatListView::new(store.clone(), cx));
-        let timeline = cx.new(|cx| TimelineView::new(store.clone(), cx));
+        let login = cx.new(|cx| LoginView::new(store.clone(), cx));
+        let chat_list = cx.new(|cx| ChatListView::new(store.clone(), window, cx));
+        let timeline = cx.new(|cx| TimelineView::new(store.clone(), window, cx));
         let _subscriptions = [
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.subscribe_in(&store, window, |_, _, raise: &RaiseWindow, window, _| {
@@ -46,6 +51,7 @@ impl RootView {
         ];
         Self {
             store,
+            login,
             chat_list,
             timeline,
             _subscriptions,
@@ -75,6 +81,35 @@ impl RootView {
             ),
         }
     }
+
+    /// The sidebar and the timeline, with the keys that work anywhere in them.
+    fn main(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Start with the chat list focused, so the arrow keys work at once.
+        if window.focused(cx).is_none() {
+            let handle = self.chat_list.focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        h_flex()
+            .key_context(MAIN_CONTEXT)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.chat_list
+                    .update(cx, |list, cx| list.focus_search(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrevChat, _, cx| {
+                this.chat_list
+                    .update(cx, |list, cx| list.select_step(-1, cx));
+            }))
+            .on_action(cx.listener(|this, _: &SelectNextChat, _, cx| {
+                this.chat_list
+                    .update(cx, |list, cx| list.select_step(1, cx));
+            }))
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .child(self.chat_list.clone())
+            .child(self.timeline.clone())
+            .into_any_element()
+    }
 }
 
 impl Render for RootView {
@@ -84,6 +119,19 @@ impl Render for RootView {
         // window is client-decorated and draws the kit's title bar (the kit's Root adds the
         // border and resize handles).
         let client_decorated = matches!(window.window_decorations(), Decorations::Client { .. });
+        let store = self.store.read(cx);
+        // Without a snapshot the last known layout stays (the banner explains); a snapshot
+        // without a session shows the login screens.
+        let show_login = store.daemon().is_some() && !store.logged_in();
+        let content = if show_login {
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(self.login.clone())
+                .into_any_element()
+        } else {
+            self.main(window, cx)
+        };
         v_flex()
             .size_full()
             .font(cx.global::<UiFont>().font())
@@ -93,13 +141,6 @@ impl Render for RootView {
                 this.child(TitleBar::new().child(div().text_sm().child(strings::APP_NAME)))
             })
             .children(self.banner(cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(self.chat_list.clone())
-                    .child(self.timeline.clone()),
-            )
+            .child(content)
     }
 }

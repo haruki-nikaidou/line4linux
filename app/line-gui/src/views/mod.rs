@@ -3,5 +3,7 @@
 
 pub mod chat_list;
 mod format;
+pub mod login;
+mod qr;
 pub mod root;
 pub mod timeline;

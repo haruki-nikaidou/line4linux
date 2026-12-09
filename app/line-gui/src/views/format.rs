@@ -1,8 +1,8 @@
-//! Japanese text for chat-list rows and timeline lines: message bodies and timestamps
+//! Japanese text for chat-list rows and timeline rows: message previews, times and dates
 //! (ui-oklch.md §6).
 
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeZone as _, Timelike as _};
-use line_core::{ContentType, MessagePreview, Redacted, Timestamp};
+use line_core::{ContentType, E2eeState, MessagePreview, Redacted, Timestamp};
 
 use crate::strings;
 
@@ -14,17 +14,22 @@ pub fn preview(message: &MessagePreview) -> String {
     if message.unsent {
         return strings::PREVIEW_UNSENT.to_owned();
     }
+    if matches!(message.e2ee, E2eeState::CannotDecrypt { .. }) {
+        return strings::UNDECRYPTABLE.to_owned();
+    }
     body(message.content_type, message.text.as_ref())
 }
 
 /// One line for a message: the first line of its text, or a label for other kinds.
 pub fn body(content_type: ContentType, text: Option<&Redacted<String>>) -> String {
+    let first_line =
+        |text: &Redacted<String>| text.expose().lines().next().unwrap_or_default().to_owned();
     let label = match content_type {
         ContentType::Text => {
-            return text.map_or_else(
-                || strings::UNDECRYPTABLE.to_owned(),
-                |text| text.expose().lines().next().unwrap_or_default().to_owned(),
-            );
+            return text.map_or_else(|| strings::UNDECRYPTABLE.to_owned(), first_line);
+        }
+        ContentType::ChatEvent => {
+            return text.map_or_else(|| strings::PREVIEW_SYSTEM.to_owned(), first_line);
         }
         ContentType::Image | ContentType::ExtImage => strings::PREVIEW_IMAGE,
         ContentType::Video => strings::PREVIEW_VIDEO,
@@ -39,39 +44,91 @@ pub fn body(content_type: ContentType, text: Option<&Redacted<String>>) -> Strin
     label.to_owned()
 }
 
-/// The time of a timeline line: `午前 9:05` today, else the date label and the time.
-pub fn stamp(at: Timestamp, now: DateTime<Local>) -> String {
-    let Some(local) = Local.timestamp_millis_opt(at.millis()).single() else {
-        return String::new();
-    };
-    if local.date_naive() == now.date_naive() {
-        clock(local)
-    } else {
-        format!("{} {}", time_label(at, now), clock(local))
-    }
+fn local(at: Timestamp) -> Option<DateTime<Local>> {
+    Local.timestamp_millis_opt(at.millis()).single()
 }
 
-fn clock(at: DateTime<Local>) -> String {
+/// The local calendar day of `at`.
+pub fn day(at: Timestamp) -> Option<NaiveDate> {
+    local(at).map(|at| at.date_naive())
+}
+
+/// The time of day: `午前 9:05`.
+pub fn clock(at: Timestamp) -> String {
+    local(at).map(clock_of).unwrap_or_default()
+}
+
+fn clock_of(at: DateTime<Local>) -> String {
     let (pm, hour) = at.hour12();
     let half = if pm { strings::PM } else { strings::AM };
     format!("{half} {hour}:{:02}", at.minute())
 }
 
-/// The time label of a chat row, relative to `now`: `午前 9:05` today, `昨日`, `12/8(火)` in
-/// the same year, `2025/12/08` before that.
+/// The time label of a chat row or search hit, relative to `now`: `午前 9:05` today, `昨日`,
+/// `12/8(火)` in the same year, `2025/12/08` before that.
 pub fn time_label(at: Timestamp, now: DateTime<Local>) -> String {
-    let Some(at) = Local.timestamp_millis_opt(at.millis()).single() else {
+    let Some(at) = local(at) else {
         return String::new();
     };
     let (day, today) = (at.date_naive(), now.date_naive());
     if day == today {
-        clock(at)
+        clock_of(at)
     } else if today.pred_opt() == Some(day) {
         strings::YESTERDAY.to_owned()
     } else if day.year() == today.year() {
         format!("{}/{}({})", day.month(), day.day(), weekday(day))
     } else {
         format!("{}/{:02}/{:02}", day.year(), day.month(), day.day())
+    }
+}
+
+/// The date separator of a timeline: `今日`, `昨日`, `12/8(火)` in the same year,
+/// `2025/12/08(月)` before that.
+pub fn date_separator(day: NaiveDate, today: NaiveDate) -> String {
+    if day == today {
+        strings::TODAY.to_owned()
+    } else if today.pred_opt() == Some(day) {
+        strings::YESTERDAY.to_owned()
+    } else if day.year() == today.year() {
+        format!("{}/{}({})", day.month(), day.day(), weekday(day))
+    } else {
+        format!(
+            "{}/{:02}/{:02}({})",
+            day.year(),
+            day.month(),
+            day.day(),
+            weekday(day)
+        )
+    }
+}
+
+/// A call or media duration: `2:05`, `1:02:03`.
+pub fn duration(ms: u64) -> String {
+    let secs = ms / 1000;
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// A file size: `850 B`, `12 KB`, `3.4 MB`, `1.2 GB` (powers of 1024).
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut size = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if size < 10.0 {
+        format!("{size:.1} {}", UNITS[unit])
+    } else {
+        format!("{size:.0} {}", UNITS[unit])
     }
 }
 
@@ -106,20 +163,57 @@ mod tests {
     }
 
     #[test]
-    fn timeline_stamps_add_the_time_to_older_dates() {
-        let stamp_of = |at: &str, now: &str| {
-            stamp(
-                Timestamp::from_millis(local(at).timestamp_millis()),
-                local(now),
-            )
-        };
+    fn date_separators_and_durations() {
+        let day = |s: &str| local(&format!("{s} 12:00")).date_naive();
+        let today = day("2026-12-08");
+        assert_eq!(date_separator(day("2026-12-08"), today), "今日");
+        assert_eq!(date_separator(day("2026-12-07"), today), "昨日");
+        assert_eq!(date_separator(day("2026-12-01"), today), "12/1(火)");
+        assert_eq!(date_separator(day("2025-03-04"), today), "2025/03/04(火)");
+        assert_eq!(duration(125_000), "2:05");
+        assert_eq!(duration(3_723_000), "1:02:03");
+        assert_eq!(file_size(850), "850 B");
+        assert_eq!(file_size(12 * 1024), "12 KB");
+        assert_eq!(file_size(1_468_006), "1.4 MB");
         assert_eq!(
-            stamp_of("2026-12-08 21:18", "2026-12-08 22:00"),
+            clock(Timestamp::from_millis(
+                local("2026-12-08 21:18").timestamp_millis()
+            )),
             "午後 9:18"
         );
+    }
+
+    #[test]
+    fn previews_name_what_cannot_be_shown() {
+        let preview_of = |content_type, text: Option<&str>, e2ee| {
+            preview(&MessagePreview {
+                id: line_core::MessageId::new(1).unwrap(),
+                from: line_core::Mid::parse("u0123456789abcdef0123456789abcdef").unwrap(),
+                at: Timestamp::from_millis(0),
+                content_type,
+                text: text.map(|t| Redacted::new(t.to_owned())),
+                e2ee,
+                unsent: false,
+            })
+        };
+        let undecryptable = E2eeState::CannotDecrypt {
+            reason: line_core::DecryptFailure::MissingKey,
+        };
         assert_eq!(
-            stamp_of("2026-12-07 08:00", "2026-12-08 22:00"),
-            "昨日 午前 8:00"
+            preview_of(ContentType::Text, None, undecryptable),
+            strings::UNDECRYPTABLE
+        );
+        assert_eq!(
+            preview_of(ContentType::Text, Some("一行目\n二行目"), E2eeState::Plain),
+            "一行目"
+        );
+        assert_eq!(
+            preview_of(ContentType::Sticker, None, E2eeState::Plain),
+            strings::PREVIEW_STICKER
+        );
+        assert_eq!(
+            preview_of(ContentType::Flex, None, E2eeState::Plain),
+            strings::PREVIEW_OTHER
         );
     }
 }

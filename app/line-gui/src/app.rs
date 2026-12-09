@@ -12,6 +12,7 @@ use crate::system::fonts::{self, UiFont};
 use crate::system::ipc::{self, Bridge};
 use crate::system::keymap;
 use crate::system::store::Store;
+use crate::system::terms::TermsNotice;
 use crate::{assets::Assets, strings, theme, views::root::RootView};
 
 /// Runs the gpui event loop until the last window closes. The daemon keeps running.
@@ -42,6 +43,7 @@ fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
     }
     let theme_notice = theme::init(cx.window_appearance(), ui_font.family.clone(), cx);
     cx.set_global(ui_font.clone());
+    cx.set_global(TermsNotice::load());
 
     let Bridge { daemon, ev_rx } = bridge;
     cx.set_global(daemon);

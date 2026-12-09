@@ -496,6 +496,19 @@ gives an estimate ([lists-and-scrolling.md L252-L265](https://docs.rs/crate/gpui
 jump-to-latest button, bottom fade
 ([message_scroller.rs L21-L162](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/message_scroller.rs#21-162)).
 
+Details that matter for a chat timeline (read in list.rs, 2026-12-09):
+
+- `splice` shifts the scroll anchor (`ListOffset { item_ix, offset_in_item }`) by the inserted count when the range
+  lies above the top row, so a prepended page keeps the visible rows in place; a range that *contains* the top row
+  snaps the view to the range start ([list.rs L653-L710](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/list.rs#653-710)).
+  Keep rows whose content depends on their neighbours (date headers, sender names) inside those rows, so loading
+  older history is a pure insertion and only the old first row needs `remeasure_items`.
+- The scroll handler fires for wheel and touchpad scrolls only, not for `scroll_to*` or scrollbar drags, and runs
+  while the list state is borrowed: defer any `ListState` calls
+  ([list.rs L1261-L1275](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/list.rs#1261-1275)).
+  `item_is_above_viewport(0)` / `item_is_below_viewport(count - 1)` after a frame tell whether the oldest / newest
+  row is visible ([list.rs L1126-L1160](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/list.rs#1126-1160)).
+
 ### 5.4 Text input (composer)
 
 `gpui_ce_elements::editable_text::{EditableTextState, StringStorage, text_input, text_area, TextChanged}`:

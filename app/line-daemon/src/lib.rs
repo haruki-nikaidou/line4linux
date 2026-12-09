@@ -76,7 +76,9 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         .join("demo");
     logging::create_private_dir(&cache_dir)
         .with_context(|| format!("creating the demo cache {}", cache_dir.display()))?;
-    let backend = DemoBackend::new(DemoConfig::new(DEMO_SEED, cache_dir)).await;
+    let mut config = DemoConfig::new(DEMO_SEED, cache_dir);
+    options.scenario.configure(&mut config);
+    let backend = DemoBackend::new(config).await;
     tracing::info!("serving the demo backend");
     serve(backend, listener, shutdown).await
 }

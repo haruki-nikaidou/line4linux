@@ -310,8 +310,11 @@ pub struct DemoConfig {
     pub step_delay: Duration,                  // login steps (×3) and send states
     pub start_logged_in: bool,                 // only honoured when keyring is Ready
     pub keyring: KeyringState,                 // to show NoSecretService / NeedsUnlock
+    pub login_failure: Option<LoginFailure>,   // how the scripted login ends; None = logged in
+    pub kick_after: Option<Duration>,          // every session is kicked after this long
 }
-DemoConfig::new(seed, cache_dir)               // logged in, Ready, every 30 s, 800 ms steps
+DemoConfig::new(seed, cache_dir)               // logged in, Ready, every 30 s, 800 ms steps,
+                                               // logins succeed, never kicked
 DemoBackend::new(config).await                 // inside a tokio runtime; implements Backend
 Fixtures::generate(seed) -> Fixtures           // pure; same seed → equal fixtures
 pub const FAIL_TRIGGER: &str = "送信失敗";
@@ -328,6 +331,9 @@ history ends shortly before 2026-12-01 00:00 JST. It contains:
 
 - every MVP content kind: text, sticker (static and animated), inline emoji (`REPLACE`
   sticons), image, video, audio, file, a reply, mentions of us and of everyone, reactions;
+- an edited message (`EDITED`, `UPDATED_TIME`), a call record (`CALL` with `DURATION`), a system
+  message (`CHATEVENT` with its text) and a flex message the GUI cannot show yet (`FLEX` with
+  `ALT_TEXT`);
 - unsent messages from us and from a peer;
 - E2EE states: sealed (v2 and some v1), plain chats with the 「暗号化されていません」 badge
   (one not asked yet, one granted), undecryptable messages (missing key, unknown key id);
@@ -352,15 +358,21 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   sent), and a consent answer does not start a second delivery. So a discarded message is
   never sent, and concurrent retries deliver it once.
 - The login is scripted: a fake QR URL under `https://line4linux.invalid/`, then a
-  six-digit PIN, then `Done`, `step_delay × 3` apart; it can be cancelled. Logging out
-  deletes the session secret; session-bound requests then return `NotLoggedIn` and the
+  six-digit PIN, then `Done`, `step_delay × 3` apart; it can be cancelled. With
+  `login_failure` set the attempt ends with `LoginStep::Error` instead: after the QR step,
+  or after the PIN step for `Timeout` (the PIN expired). `UpgradeRequired` also moves the
+  session to `SessionState::UpgradeRequired`, after which `start_login` fails with
+  `AppError::UpgradeRequired`. Nothing retries a login. With `kick_after` set, every session
+  (the start-up one and each later login) ends `kick_after` after it began with
+  `SessionState::Kicked { reason: OtherDevice }` and the session secret is deleted. Logging
+  out deletes the session secret; session-bound requests then return `NotLoggedIn` and the
   snapshot has no chats.
 - Every `incoming_interval` while logged in, the next step of a seeded script runs through
   `apply_sync`: an incoming 1:1 text, a group message (sometimes mentioning us), a peer
   read receipt (with republished read counts), a peer reaction to our message, an incoming
-  sticker, a peer key change (`KeyChanged` with a fingerprint), a group image, and a peer
-  unsending a message. The daemon drives notifications from the incoming `MessageUpserted`
-  events.
+  sticker, a peer key change (`KeyChanged` with a fingerprint), a group image, a peer
+  unsending a message, and a missed call (`MissedCall`). The daemon drives notifications
+  from the incoming `MessageUpserted` events.
 - `fetch_media` writes a small synthetic file into `cache_dir` once (written to a
   temporary name, then renamed) and returns its absolute path: an uncompressed PNG for
   images, stickers, profile pictures and video thumbnails, a one-second WAV tone for

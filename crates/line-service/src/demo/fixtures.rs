@@ -164,12 +164,22 @@ pub(crate) enum Content {
     Text(String),
     Mention(String, Vec<Mention>),
     Sticon(String),
-    Sticker { animated: bool },
+    Sticker {
+        animated: bool,
+    },
     Image,
     Video,
     Audio,
     File(&'static str),
     Undecryptable(DecryptFailure),
+    /// A system message (`CHATEVENT`) with its text.
+    ChatEvent(String),
+    /// A call record of `duration_ms`.
+    Call {
+        duration_ms: u64,
+    },
+    /// A flex message (receive only) with its alternative text; the GUI cannot show it yet.
+    Flex(&'static str),
 }
 
 /// Who, where and when of a generated message.
@@ -249,6 +259,16 @@ pub(crate) fn build_message(rng: &mut Rng, envelope: Envelope, content: Content)
         }
         Content::Undecryptable(reason) => {
             (ContentType::Text, None, E2eeState::CannotDecrypt { reason })
+        }
+        // System messages, call records and flex messages are not sealed.
+        Content::ChatEvent(text) => (ContentType::ChatEvent, Some(text), E2eeState::Plain),
+        Content::Call { duration_ms } => {
+            metadata.insert(keys::DURATION, duration_ms.to_string());
+            (ContentType::Call, None, E2eeState::Plain)
+        }
+        Content::Flex(alt) => {
+            metadata.insert(keys::ALT_TEXT, alt);
+            (ContentType::Flex, None, E2eeState::Plain)
         }
     };
     Message {
@@ -608,6 +628,13 @@ impl Fixtures {
             id: tail[0],
             relation: RelationType::Reply,
         });
+        // The greeting was edited after it was sent.
+        let greeting = b.message_mut(tail[0]);
+        let edited_at = greeting.created_at.millis() + 2 * MINUTE;
+        greeting.metadata.insert(keys::EDITED, "true");
+        greeting
+            .metadata
+            .insert(keys::UPDATED_TIME, edited_at.to_string());
         b.message_mut(tail[8]).unsent = true;
         b.message_mut(tail[9]).unsent = true;
         let (t10, t11) = (tail[10], tail[11]);
@@ -625,11 +652,18 @@ impl Fixtures {
         b.marker(&plans[0].chat, &m0, t11);
         b.marker(&plans[0].chat, &me_mid, t11);
 
-        // Peer 1: the peer has not read our last two messages; we have three unread.
+        // Peer 1: a call record; the peer has not read our last two messages; we have three
+        // unread.
         let ids1 = b.chat(
             &plans[1],
             &names,
             vec![
+                (
+                    mid(1),
+                    Content::Call {
+                        duration_ms: 125_000,
+                    },
+                ),
                 (mid(1), Content::Text("あとで電話してもいい？".into())),
                 (me_mid.clone(), Content::Text("いいよ".into())),
                 (me_mid.clone(), Content::Text("20時以降なら大丈夫".into())),
@@ -705,9 +739,25 @@ impl Fixtures {
             });
         }
 
-        // Group B and the room: everything read except the last message of the room.
-        for plan in &plans[6..] {
-            let ids = b.chat(plan, &names, Vec::new());
+        // Group B (a system message and a flex message) and the room: everything read except
+        // the last message.
+        for (k, plan) in plans[6..].iter().enumerate() {
+            let tail = if k == 0 {
+                vec![
+                    (
+                        mid(3),
+                        Content::ChatEvent(format!(
+                            "{}がグループ名を「{}」に変更しました",
+                            names[&mid(3)],
+                            chat_b.name
+                        )),
+                    ),
+                    (mid(6), Content::Flex("デモのお知らせ（Flex メッセージ）")),
+                ]
+            } else {
+                Vec::new()
+            };
+            let ids = b.chat(plan, &names, tail);
             let n = ids.len();
             for member in &plan.others {
                 let back = b.rng.below(4) as usize;

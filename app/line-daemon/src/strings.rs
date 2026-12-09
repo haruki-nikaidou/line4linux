@@ -8,9 +8,19 @@ line4linux のバックグラウンドサービスです。通常は systemd の
 (io.github.haruki_nikaidou.Line4Linux.Daemon.socket) から起動されます。
 
 オプション:
-  --demo         合成データのデモバックエンドで起動します（LINE には接続しません）
-  -h, --help     このヘルプを表示します
-  -V, --version  バージョンを表示します";
+  --demo                   合成データのデモバックエンドで起動します（LINE には接続しません）
+  --demo-scenario <名前>   デモの開始状態を選びます（--demo を含みます）:
+                             logged-in          ログイン済み（既定）
+                             logged-out         未ログイン、ログインは成功します
+                             login-timeout      PIN コードの有効期限が切れます
+                             login-not-allowed  スマートフォンでログインが許可されていません
+                             login-upgrade      LINE のバージョン設定の更新が必要です
+                             login-error        ネットワークエラーでログインに失敗します
+                             no-keyring         鍵リング（Secret Service）がありません
+                             locked-keyring     鍵リングがロックされています
+                             kicked             ログイン済み、20 秒後に別の PC でログインされます
+  -h, --help               このヘルプを表示します
+  -V, --version            バージョンを表示します";
 
 /// An argument the daemon does not know; followed by the argument.
 pub const UNKNOWN_ARGUMENT: &str = "不明な引数です:";

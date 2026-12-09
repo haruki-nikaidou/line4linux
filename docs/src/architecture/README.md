@@ -120,6 +120,12 @@ drive notifications. All data is synthetic (hard rule 3). This is what milestone
 end, and what M2 builds the UI against. Because it takes the same lock and socket, a demo daemon
 cannot run next to a real daemon in the same runtime directory.
 
+`--demo-scenario NAME` (implies `--demo`) picks where the demo starts, so every login and session
+screen of the GUI can be reached: `logged-in` (the default), `logged-out`, `login-timeout` (the PIN
+expires), `login-not-allowed` (QR-login code 3), `login-upgrade`, `login-error` (network),
+`no-keyring`, `locked-keyring`, and `kicked` (another PC client takes the login slot 20 s after each
+login). The scenarios only set `DemoConfig` fields ([line-service contracts](service.md)).
+
 ### As built (`app/line-daemon`)
 
 Details the steps above leave open:
@@ -177,6 +183,21 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
 - **Icons.** Hugeicons free (MIT), vendored in `app/line-gui/assets/icons/` under the paths gpui-component's
   `IconName` asks for, so built-in widgets and our views draw the same set; the kit's Lucide bundle is never
   registered ([gpui-ce.md §6.1](../prepare/gpui-ce.md#61-icons)).
+- **Login and onboarding** (`views/login.rs`). Without a session the window shows one screen chosen
+  from the snapshot's session, keyring and latest login step: the first-run notice about LINE's Terms
+  of Use and the ban risk (accepted once, remembered in `$XDG_STATE_HOME/line4linux/terms-notice`),
+  keyring setup or unlock, the device type with the 「PC版LINEはログアウトされます」 warning, the QR
+  code and PIN steps, the reason the last attempt failed, the kicked and upgrade-required states.
+  Every login starts from a button; nothing retries one. Logout is confirmed in a dialog.
+- **Chat list** (`views/chat_list.rs`). A `uniform_list`, pinned chats first, then by last
+  activity. The search entry filters chat names at once and sends `Request::Search` after a short
+  pause; a message hit selects its chat and scrolls the timeline to it. Up/Down move the selection
+  in the list or the search entry, Alt+Up/Down and Ctrl+K work anywhere in the main window.
+- **Timeline** (`views/timeline/`). Rows are built from the store and applied to a bottom-aligned
+  `ListState` with one `splice` per change, so loading an older page (when the oldest row is
+  visible) keeps the view in place ([gpui-ce.md §5.3](../prepare/gpui-ce.md#53-long-chat-histories-list--liststate)).
+  Missed calls, key changes and membership changes are local notice rows. `MarkRead` is sent when
+  the newest row is visible in the active window.
 
 ## Contract pages
 

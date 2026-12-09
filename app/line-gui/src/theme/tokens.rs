@@ -104,6 +104,10 @@ tokens! {
     selection,
     /// Hyperlinks.
     link,
+    /// Dark modules of the login QR code.
+    qr_dark,
+    /// Light modules and quiet zone of the login QR code.
+    qr_light,
 }
 
 /// The default light palette.
@@ -135,6 +139,8 @@ pub const LIGHT: Palette = Palette {
     focus_ring: oklch(0.56, 0.18, 255.0),
     selection: oklch(0.87, 0.07, 250.0),
     link: oklch(0.5, 0.16, 255.0),
+    qr_dark: oklch(0.0, 0.0, 0.0),
+    qr_light: oklch(1.0, 0.0, 0.0),
 };
 
 /// The default dark palette.
@@ -166,6 +172,9 @@ pub const DARK: Palette = Palette {
     focus_ring: oklch(0.72, 0.14, 255.0),
     selection: oklch(0.4, 0.09, 255.0),
     link: oklch(0.75, 0.12, 255.0),
+    // Dark on light in both themes: phone scanners expect it.
+    qr_dark: oklch(0.0, 0.0, 0.0),
+    qr_light: oklch(1.0, 0.0, 0.0),
 };
 
 /// A foreground/background pair and its WCAG 2.2 target (ui-oklch.md §5.3).
@@ -201,7 +210,7 @@ macro_rules! pairs {
 /// Every pair of ui-oklch.md §5.3: 7:1 for body and message text (SC 1.4.6), 4.5:1 for other
 /// text (SC 1.4.3), 3:1 for control edges, icons and focus rings (SC 1.4.11). The defaults meet
 /// all of them (tested); a theme file that breaks one gets a warning, not an error.
-pub const CONTRAST_PAIRS: [ContrastPair; 23] = pairs![
+pub const CONTRAST_PAIRS: [ContrastPair; 24] = pairs![
     (text, bg, 7.0),
     (text, surface, 7.0),
     (text, surface_hover, 7.0),
@@ -225,6 +234,7 @@ pub const CONTRAST_PAIRS: [ContrastPair; 23] = pairs![
     (text, selection, 4.5),
     (link, surface, 4.5),
     (link, bubble_other, 4.5),
+    (qr_dark, qr_light, 7.0),
 ];
 
 #[cfg(test)]
@@ -272,6 +282,8 @@ mod tests {
                 ("focus_ring", 0x0A72DA),
                 ("selection", 0xB2D9FF),
                 ("link", 0x0961BB),
+                ("qr_dark", 0x000000),
+                ("qr_light", 0xFFFFFF),
             ]
         );
     }
@@ -309,6 +321,8 @@ mod tests {
                 ("focus_ring", 0x65A7FA),
                 ("selection", 0x234877),
                 ("link", 0x79B1F9),
+                ("qr_dark", 0x000000),
+                ("qr_light", 0xFFFFFF),
             ]
         );
     }
