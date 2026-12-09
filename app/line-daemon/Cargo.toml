@@ -21,9 +21,13 @@ sd-notify.workspace = true
 dirs.workspace = true
 libc.workspace = true
 clap.workspace = true
+# Our own `org.freedesktop.Notifications` proxy (linux-platform.md §7.3).
+zbus = { workspace = true, features = ["proxy"] }
 
 [dev-dependencies]
 tempfile.workspace = true
+# The fake notification server in tests/notifications.rs.
+zbus = { workspace = true, features = ["proxy", "service"] }
 
 [lints]
 workspace = true

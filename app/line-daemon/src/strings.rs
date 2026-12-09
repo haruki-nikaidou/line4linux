@@ -64,3 +64,51 @@ pub const NO_ENGINE: &str = "LINE への接続機能はまだ実装されてい�
 
 /// Any other start-up or runtime failure; followed by the (English) error chain.
 pub const FAILED: &str = "line-daemon を実行できませんでした:";
+
+/// `app_name` of desktop notifications, and their summary when they show nothing else.
+pub const NOTIFICATION_APP_NAME: &str = "line4linux";
+
+/// Label of the `default` action (a click on the notification): open the chat.
+pub const ACTION_OPEN: &str = "開く";
+
+/// Notification action that sends a read receipt (owner decision D2).
+pub const ACTION_MARK_READ: &str = "既読にする";
+
+/// Notification action that opens the inline reply field.
+pub const ACTION_REPLY: &str = "返信";
+
+/// Placeholder of the inline reply field.
+pub const REPLY_PLACEHOLDER: &str = "返信…";
+
+/// Notification body when it shows no message text.
+pub const NEW_MESSAGE: &str = "新着メッセージがあります";
+
+/// Notification body of a message that could not be decrypted.
+pub const UNDECRYPTABLE: &str = "このメッセージは表示できません";
+
+/// Notification body of a system message without text.
+pub const SYSTEM_MESSAGE: &str = "システムメッセージ";
+
+/// Notification body of a photo.
+pub const SENT_IMAGE: &str = "写真を送信しました";
+
+/// Notification body of a video.
+pub const SENT_VIDEO: &str = "動画を送信しました";
+
+/// Notification body of a voice message.
+pub const SENT_AUDIO: &str = "ボイスメッセージを送信しました";
+
+/// Notification body of a sticker.
+pub const SENT_STICKER: &str = "スタンプを送信しました";
+
+/// Notification body of a file.
+pub const SENT_FILE: &str = "ファイルを送信しました";
+
+/// Notification body of a location.
+pub const SENT_LOCATION: &str = "位置情報を送信しました";
+
+/// Notification body of a shared contact.
+pub const SENT_CONTACT: &str = "連絡先を送信しました";
+
+/// Notification body of a call record.
+pub const CALL: &str = "通話";

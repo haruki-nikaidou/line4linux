@@ -4,26 +4,30 @@
 //!
 //! Contract: `docs/src/architecture/README.md` (process model), `ipc.md`, `service.md`.
 
+use std::sync::Arc;
+
 use line_core::{AppError, AppEvent, Snapshot};
 use line_ipc::{Event, EventPublisher, Handler, Request, Response};
 use line_service::Backend;
 use tokio::sync::broadcast;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::gui::Gui;
+
 /// A [`Handler`] that answers requests with a [`Backend`].
 ///
-/// `ActivateGui` is the daemon's own request: it is published to every client as
-/// [`Event::Activate`] and never reaches the Backend.
+/// `ActivateGui` and `SetFocus` are the daemon's own requests and never reach the Backend:
+/// [`Gui`] raises the GUI with [`Event::Activate`] and remembers the focused chat.
 #[derive(Debug)]
 pub struct BackendHandler<B> {
     backend: B,
-    publisher: EventPublisher,
+    gui: Arc<Gui>,
 }
 
 impl<B: Backend> BackendHandler<B> {
-    /// Serves `backend`; `publisher` is the one the IPC server forwards to clients.
-    pub fn new(backend: B, publisher: EventPublisher) -> Self {
-        BackendHandler { backend, publisher }
+    /// Serves `backend`; `gui` reaches the clients of the IPC server.
+    pub fn new(backend: B, gui: Arc<Gui>) -> Self {
+        BackendHandler { backend, gui }
     }
 
     /// The served backend.
@@ -68,9 +72,13 @@ impl<B: Backend> Handler for BackendHandler<B> {
             }
             Request::GetPicker => Response::Picker(backend.picker().await?),
             Request::ActivateGui { token, chat } => {
-                self.publisher
-                    .publish(Event::Activate { token, chat })
+                self.gui
+                    .activate(token, chat)
                     .map_err(|error| AppError::Internal(error.to_string()))?;
+                Response::Done
+            }
+            Request::SetFocus { chat } => {
+                self.gui.set_focus(chat);
                 Response::Done
             }
         })
@@ -121,7 +129,6 @@ pub async fn forward_events(mut events: broadcast::Receiver<AppEvent>, publisher
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Duration;
 
     use line_core::{DaemonState, SessionState, Settings};

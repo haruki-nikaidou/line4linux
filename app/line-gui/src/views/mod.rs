@@ -6,7 +6,8 @@
 //!
 //! This module is the window content: CSD title bar when needed, connection banner, and the
 //! settings screen when it is open, else the login and onboarding screens (no session) or the
-//! home view.
+//! home view. It also tells the daemon which chat the active window shows, so the daemon shows
+//! no desktop notification for it (`Request::SetFocus`).
 
 pub mod auth;
 pub mod home;
@@ -18,8 +19,12 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{TitleBar, alert::Alert, v_flex};
+use line_core::ChatId;
+use line_ipc::Request;
+use tracing::debug;
 
 use crate::system::fonts::UiFont;
+use crate::system::ipc::Daemon;
 use crate::system::keymap::{CloseSettings, OpenSettings};
 use crate::system::store::{Connection, RaiseWindow, Store};
 use crate::{
@@ -40,7 +45,9 @@ pub struct RootView {
     /// The settings screen was shown in the last frame (to move the focus when it opens or
     /// closes).
     showing_settings: bool,
-    _subscriptions: [Subscription; 3],
+    /// The focus last sent to the daemon on this connection; `None` before the first.
+    reported_focus: Option<Option<ChatId>>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl RootView {
@@ -71,6 +78,12 @@ impl RootView {
             window.observe_window_appearance(|window, cx| {
                 theme::set_appearance(window.appearance(), cx);
             }),
+            cx.observe_in(&store, window, |this, _, window, cx| {
+                this.report_focus(window, cx);
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.report_focus(window, cx);
+            }),
         ];
         Self {
             store,
@@ -78,8 +91,37 @@ impl RootView {
             home,
             settings,
             showing_settings: false,
+            reported_focus: None,
             _subscriptions,
         }
+    }
+
+    /// Sends `SetFocus` when the chat the active window shows changed, and again after every
+    /// reconnect (a restarted daemon knows no focus).
+    fn report_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        if store.connection() != Connection::Online {
+            self.reported_focus = None;
+            return;
+        }
+        let focus = (window.is_window_active() && store.logged_in() && !store.settings_open())
+            .then(|| store.selected().map(|entry| entry.chat.clone()))
+            .flatten();
+        if self.reported_focus.as_ref() == Some(&focus) {
+            return;
+        }
+        self.reported_focus = Some(focus.clone());
+        let reply = cx
+            .global::<Daemon>()
+            .request(Request::SetFocus { chat: focus });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = reply.await {
+                debug!("SetFocus failed: {error}");
+                // Report again on the next change.
+                let _ = this.update(cx, |this, _| this.reported_focus = None);
+            }
+        })
+        .detach();
     }
 
     fn show_settings(&mut self, open: bool, cx: &mut Context<Self>) {

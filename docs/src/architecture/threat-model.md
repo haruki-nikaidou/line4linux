@@ -16,7 +16,7 @@ is accepted by design and stated in the user docs
 |---|---|---|
 | Other local users | yes | runtime dir 0700, socket 0600, `SO_PEERCRED` uid check, data dir 0700 and DB file 0600, keyring per user |
 | Stolen disk, copied home directory, backups | yes | SQLCipher database with a raw 256-bit key that lives only in Secret Service; the keyring is encrypted with the login password |
-| Same-user processes monitoring the session bus | yes | daemon ↔ GUI traffic uses a private Unix socket, never the D-Bus session bus ([linux-platform.md §6.2](../prepare/linux-platform.md#62-decision-resolved-2026-12-03-uds--lengthdelimitedcodec--postcard-crate-line-ipc)) |
+| Same-user processes monitoring the session bus | yes | daemon ↔ GUI traffic uses a private Unix socket, never the D-Bus session bus ([linux-platform.md §6.2](../prepare/linux-platform.md#62-decision-resolved-2026-12-03-uds--lengthdelimitedcodec--postcard-crate-line-ipc)). Desktop notifications do cross the session bus (and show on the lock screen), so `notification_preview` can limit them to the sender or to 「新着メッセージがあります」 ([§7.3](../prepare/linux-platform.md#73-crate-choice-our-own-zbus-6-proxy-not-notify-rust)) |
 | Network attacker | yes | HTTPS to LEGY via native-tls (OpenSSL); E2EE for sealable content |
 | LINE's servers | partly | Letter Sealing hides sealed text, location and media; metadata, stickers, reactions and read receipts are visible to the server ([e2ee.md §2](../prepare/e2ee.md#2-what-is-end-to-end-encrypted-scope)) |
 | Same-uid malware, root, a compromised compositor | no | out of scope (same as every Linux messenger) |

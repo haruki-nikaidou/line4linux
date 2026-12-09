@@ -66,6 +66,8 @@ impl Env {
             .env("NOTIFY_SOCKET", root.join("notify.sock"))
             .env("RUST_LOG", "info")
             .env_remove("JOURNAL_STREAM")
+            // No session bus in the temporary runtime directory: no desktop notifications.
+            .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .env_remove("LISTEN_FDS")
             .env_remove("LISTEN_PID")
             .env_remove("LISTEN_FDNAMES")

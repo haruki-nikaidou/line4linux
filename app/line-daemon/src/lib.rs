@@ -12,9 +12,11 @@
 pub mod adapter;
 pub mod cli;
 pub mod error;
+pub mod gui;
 pub mod instance;
 pub mod listener;
 pub mod logging;
+pub mod notifications;
 pub mod strings;
 
 use std::sync::Arc;
@@ -24,6 +26,9 @@ use line_ipc::{EventPublisher, RuntimeDir, RuntimeDirSource, Server};
 use line_service::{Backend, DemoBackend, DemoConfig};
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
+
+use crate::gui::Gui;
+use crate::notifications::DaemonHost;
 
 pub use crate::adapter::{BackendHandler, forward_events};
 pub use crate::cli::Options;
@@ -84,21 +89,30 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 }
 
 /// Serves `backend` on `listener` until `shutdown` completes: publishes the Backend's
-/// events, sends `READY=1`, then on shutdown sends `STOPPING=1`, closes every client
-/// connection and removes a self-bound socket file.
+/// events, shows desktop notifications, sends `READY=1`, then on shutdown sends
+/// `STOPPING=1`, closes every client connection and removes a self-bound socket file.
 ///
-/// Fails if the Backend closes its event channel (it has stopped working).
+/// Fails if the Backend closes its event channel (it has stopped working). Without a D-Bus
+/// session bus the daemon runs without notifications.
 pub async fn serve<B: Backend>(
     backend: B,
     listener: IpcListener,
     shutdown: impl Future<Output = ()>,
 ) -> anyhow::Result<()> {
     let publisher = EventPublisher::default();
-    // Before the first connection, so no event is lost.
+    // Before the first connection and the first snapshot, so no event is lost.
     let events = backend.subscribe();
-    let handler = Arc::new(BackendHandler::new(backend, publisher.clone()));
+    let notifier_events = backend.subscribe();
+    let gui = Arc::new(Gui::new(publisher.clone()));
+    let handler = Arc::new(BackendHandler::new(backend, Arc::clone(&gui)));
     let (listener, _socket_cleanup) = listener.into_tokio()?;
     let server = Server::new(Arc::clone(&handler), publisher.clone(), BUILD);
+    let host = DaemonHost::new(Arc::clone(&handler), gui);
+    let notifications = async {
+        notify_desktop(&host, notifier_events).await;
+        // Without notifications the daemon keeps serving.
+        std::future::pending::<()>().await;
+    };
 
     notify(&[NotifyState::Ready, NotifyState::Status("serving")]);
     tracing::info!("ready");
@@ -108,12 +122,31 @@ pub async fn serve<B: Backend>(
         () = forward_events(events, &publisher) => {
             Err(anyhow::anyhow!("the backend closed its event channel"))
         }
+        () = notifications => Ok(()),
         () = shutdown => Ok(()),
     };
     notify(&[NotifyState::Stopping]);
     result?;
     tracing::info!("stopped");
     Ok(())
+}
+
+/// Shows desktop notifications on the session bus; returns when that is impossible or the
+/// Backend stopped.
+async fn notify_desktop<B: Backend>(
+    host: &DaemonHost<B>,
+    events: tokio::sync::broadcast::Receiver<line_core::AppEvent>,
+) {
+    let connection = match zbus::Connection::session().await {
+        Ok(connection) => connection,
+        Err(error) => {
+            tracing::warn!(%error, "no D-Bus session bus; desktop notifications are off");
+            return;
+        }
+    };
+    if let Err(error) = notifications::run(&connection, host, events).await {
+        tracing::warn!(%error, "desktop notifications are off");
+    }
 }
 
 /// `sd_notify`; a no-op outside systemd (`NOTIFY_SOCKET` unset).

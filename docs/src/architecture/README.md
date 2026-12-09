@@ -142,8 +142,30 @@ Details the steps above leave open:
   republishes each one as `Event::App`. After an `AppEvent::Session` (login, logout, kick), and
   whenever it falls behind the Backend's channel, it calls `EventPublisher::resync_all`, so
   every client gets `ResyncRequired` followed by a fresh `Snapshot`: a session change replaces
-  the chat list and outbox without per-row events. `ActivateGui` never reaches the Backend:
-  the daemon answers it by publishing `Event::Activate`.
+  the chat list and outbox without per-row events. `ActivateGui` and `SetFocus` never reach the
+  Backend: the daemon answers them itself (below).
+- **Notifications** (`notifications/`). On the D-Bus session bus, through our own zbus proxy
+  for `org.freedesktop.Notifications` ([linux-platform.md §7.1–§7.3](../prepare/linux-platform.md#71-orgfreedesktopnotifications-spec-13-2024-08-18)).
+  The notifier follows the chat list: a row whose unread count grew with a new last message from
+  someone else shows one notification per chat (`replaces_id`), unless notifications are off,
+  the chat is muted, or the GUI reports it as focused (`SetFocus`, ignored while no GUI is
+  connected). A row without unread messages, a muted or removed chat closes it; a snapshot (start,
+  session change, lag) notifies nothing. Summary and body follow `notification_preview`: the chat
+  name and the text (`送信者: 本文` in groups), the sender only, or 「新着メッセージがあります」 under
+  the app name. Hints: `desktop-entry` = App ID, `category` = `im.received`,
+  `sound-name` = `message-new-instant`, normal urgency. `GetCapabilities` is asked once and cached
+  until the server's name changes owner: with `actions` the notification offers `default` (open
+  the chat) and 「既読にする」 (a read receipt up to the message it shows), with `inline-reply`
+  a reply field whose `NotificationReplied` text is sent to the chat, with `body-markup` the body
+  is escaped. All signals come through one match-rule stream, so an `ActivationToken` is seen
+  before its `ActionInvoked`. Without a session bus or server the daemon runs without
+  notifications.
+- **Raising the GUI** (`gui.rs`). `ActivateGui` and a notification click publish
+  `Event::Activate { token, chat }` while a GUI is connected. Otherwise the daemon starts
+  `line-gui --open-chat <chat>` (the binary next to `line-daemon`, else from `PATH`) with
+  `XDG_ACTIVATION_TOKEN`: through `systemd-run --user --collect` as
+  `app-<APP_ID>-<random>.service` when it runs under systemd (`INVOCATION_ID` set), so the GUI does
+  not inherit the daemon's sandbox, and as a detached child otherwise or when `systemd-run` fails.
 - **Shutdown.** SIGTERM and SIGINT send `STOPPING=1`, close every client connection, drop the
   Backend and release the lock.
 - **Exit codes.** 64: usage error, or no `--demo` while M1 has no engine. 75: another instance
@@ -167,10 +189,13 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   connects. On EOF it shows 「再接続中…」, disables the composer and reconnects with backoff. On
   connect the daemon sends a snapshot, so the GUI can restart at any time.
 - **Lifetime.** The GUI uses `QuitMode::LastWindowClosed`: closing the last window exits the GUI
-  process while the daemon keeps running. The tray or a notification click relaunches it through a
-  transient systemd unit with `XDG_ACTIVATION_TOKEN`; if a GUI is already connected the daemon
-  forwards the token as an `Activate` event instead
-  ([linux-platform.md §7.6](../prepare/linux-platform.md#76-raising-the-gui-from-a-notification-click)).
+  process while the daemon keeps running. A notification click relaunches it with
+  `XDG_ACTIVATION_TOKEN` and `--open-chat <chat>`, which selects the chat as soon as the snapshot
+  lists it; if a GUI is already connected the daemon forwards the token as an `Activate` event
+  instead ([linux-platform.md §7.6](../prepare/linux-platform.md#76-raising-the-gui-from-a-notification-click)).
+- **Focus.** The root view sends `SetFocus` with the selected chat while the window is active,
+  logged in and not showing the settings, `None` otherwise, on every change and after every
+  reconnect, so the daemon shows no notification for the chat the user is reading.
 - **Single instance.** A second `line-gui` sends `ActivateGui{token}` to the daemon, which forwards
   it to the running GUI, and exits.
 - **Media** arrives as file paths in the daemon's cache directory (same uid, mode 0700); the GUI

@@ -147,6 +147,13 @@ pub enum Request {
     },
     /// The stickers and emoji the composer offers → [`Response::Picker`].
     GetPicker,
+    /// The chat the GUI shows in its active window, `None` when the window is inactive or
+    /// shows no chat → [`Response::Done`]. The daemon shows no notification for it and
+    /// forgets it when no GUI is connected; it never reaches the Backend.
+    SetFocus {
+        /// The focused chat.
+        chat: Option<ChatId>,
+    },
 }
 
 /// Successful results.

@@ -386,4 +386,9 @@ impl Client {
     ) -> Result<(), RequestError> {
         self.done(Request::ActivateGui { token, chat }).await
     }
+
+    /// [`Request::SetFocus`].
+    pub async fn set_focus(&self, chat: Option<ChatId>) -> Result<(), RequestError> {
+        self.done(Request::SetFocus { chat }).await
+    }
 }

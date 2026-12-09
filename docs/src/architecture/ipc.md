@@ -47,7 +47,7 @@ Frame::Event   { seq: u64, body: Event }                            daemon → G
 
 - **Frozen handshake.** Postcard is not self-describing, so `Hello` (variant 0) and
   `Welcome` (variant 1) must keep their position and fields forever. New variants go at
-  the end. `PROTO_VERSION` (currently `3`) is bumped on **any** change to the encoded
+  the end. `PROTO_VERSION` (currently `4`) is bumped on **any** change to the encoded
   form of `Frame` or of a type it carries, including the `line-core` types.
 - **Handshake.** The daemon waits up to `HANDSHAKE_TIMEOUT` (10 s) for `Hello`. If the
   versions differ, it replies `Welcome { error: Some(..) }` and closes. The client checks
@@ -74,6 +74,7 @@ Frame::Event   { seq: u64, body: Event }                            daemon → G
 | `SetPlaintextConsent { chat, consent }` | `Done` |
 | `GetPicker` | `Picker(PickerCatalog)`: the sticker packages and emoji products the composer offers; their images come through `FetchMedia` |
 | `ActivateGui { token, chat }` | `Done`; the daemon publishes `Event::Activate` |
+| `SetFocus { chat }` | `Done`; the chat the GUI shows in its active window (`None`: inactive window, settings or no chat). The daemon shows no notification for it, ignores it while no client is connected, and the GUI sends it again after every reconnect |
 
 Errors are `AppError` from `line-core`.
 
@@ -161,7 +162,7 @@ tokio runtime.
   - `client: Client` is cheap to clone. `request(Request)` correlates by id. Typed
     helpers (`list_chats`, `load_history`, `send_message`, `mark_read`, `react`,
     `fetch_media`, `search`, `start_login`, `settings`, `set_plaintext_consent`, `picker`,
-    `activate_gui`, …) unwrap the expected `Response`. Requests fail with
+    `activate_gui`, `set_focus`, …) unwrap the expected `Response`. Requests fail with
     `RequestError::Daemon(AppError)`, `Disconnected` or `UnexpectedResponse`.
   - `events: mpsc::Receiver<EventFrame { seq, event }>` starts with the snapshot and
     closes when the connection ends.

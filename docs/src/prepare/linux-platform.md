@@ -62,7 +62,7 @@ Related pages: [prior-art.md](prior-art.md), [line-api.md](line-api.md),
 | `postcard` | 1.2.0 (2.0.0-rc.2 exists) | — | IPC encoding candidate. |
 | `bincode` | 3.0.0 = **`compile_error!` tombstone** | — | Do not use (§6.1). |
 | `zlink` (Varlink) | 0.9.1 | — | Alternative IPC (§6.1). |
-| `gpui-ce` | 0.3.0 | `0.3.0` | Has `Window::activate_with_token` on main (§7.7). |
+| `gpui-ce` | 0.3.0 | `0.3.0` | Has `Window::activate_with_token` in the 0.3.0 release too (§7.6). |
 
 Sources: the crates.io API (`/api/v1/crates/<name>`, queried 2026-12-03), plus the
 per-section citations below. `bincode` 3.0.0's whole `lib.rs` is
@@ -1166,12 +1166,40 @@ startup ID and focus is not guaranteed.
   It also reads `XDG_ACTIVATION_TOKEN` from the environment at Wayland startup, removes it
   from the environment, and activates the first surface
   ([client.rs L204-L214, L442-L450](https://github.com/gpui-ce/gpui-ce/blob/150633ad50feab986d737c6b097c4aa2f8978fd6/crates/gpui_linux/src/linux/wayland/client.rs#L204-L450)).
-  Whether the **0.3.0 release** already has `activate_with_token` is **[UNVERIFIED]**; see
-  [gpui-ce.md](gpui-ce.md).
+  The **0.3.0 release** has both as well: `activate_with_token` in
+  [window.rs L8461-L8470](https://docs.rs/crate/gpui-ce/0.3.0/source/src/window.rs#8461-8470) and the
+  start-up token in
+  [gpui_ce_linux wayland/client.rs L208-L216](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/wayland/client.rs#208-216)
+  (checked 2026-12-09; `line-gui` builds against it and calls `activate_with_token`; see also
+  [gpui-ce.md](gpui-ce.md)).
 - Launching through a transient systemd **service** (not `--scope`) means the GUI is forked
   by systemd. It does not inherit the daemon's seccomp, MDWE or NoNewPrivileges, and it
   gets the manager's imported `WAYLAND_DISPLAY` **[INFERENCE]**. On X11 the token is a
   startup ID (`DESKTOP_STARTUP_ID`). Window focus there is best-effort.
+
+### 7.7 Checked against mako, dunst and swaync (2026-12-09)
+
+The daemon's notifications (as built: [architecture overview](../architecture/README.md#as-built-appline-daemon))
+were run against each server with its built-in default configuration, under headless Sway 1.12 on a
+private session bus, with `line-daemon --demo` and `dbus-monitor` (nixpkgs builds of mako 1.11.0,
+dunst 1.13.2 and SwayNotificationCenter 0.12.6). Observed:
+
+| | mako 1.11.0 | dunst 1.13.2 | swaync 0.12.6 |
+|---|---|---|---|
+| `GetCapabilities` | `body`, `body-markup`, `actions`, `icon-static`, `x-canonical-private-synchronous`, `x-dunst-stack-tag` | `actions`, `body`, `body-hyperlinks`, `icon-static`, `synchronous`, `private-synchronous`, `x-canonical-private-synchronous`, `x-dunst-stack-tag`: **no `body-markup`**, so the body is sent unescaped | `actions`, `body`, `body-markup`, `body-images`, `persistence`, `synchronous`, `private-synchronous`, `x-canonical-private-synchronous`, `inline-reply` |
+| Popup | summary and body; actions are listed by `makoctl list` | `(A)` before the summary marks actions | 「既読にする」 button; the reply field (placeholder 「返信…」) appears only with `"notification-inline-replies": true` in its `config.json` (the shipped default is `false`) |
+| Click on the body | left click: `ActivationToken`, `ActionInvoked(default)`, `NotificationClosed(reason 2)` | **middle** click: `ActionInvoked(default)` without a token; left click only closes | `ActivationToken`, `ActionInvoked(default)` |
+| 「既読にする」 | `makoctl invoke -n <id> mark-read` (no token, as §2.1 says) | not exercised (dunst's action menu runs `dmenu`) | the button; swaync also sends an `ActivationToken` first |
+| Inline reply | — | — | `NotificationReplied(id, text)`, then `NotificationClosed` |
+| Expiry | none | 10 s | `timeout` from its config |
+
+Results: with no GUI running, a click started `line-gui --open-chat` on the clicked chat (mako);
+with a GUI connected, a click raised it and switched to the chat (all three); 「既読にする」 sent the
+read receipt and the daemon then closed the notification (mako, swaync); the inline reply arrived
+in the chat as our message (swaync); a new message in the muted demo group showed nothing; the GUI
+reported its focus whenever its window became active or inactive. Whether the compositor focuses
+the window for the token depends on the settings in §2.1 and was not judged in the headless session;
+on the owner's niri desktop a notification click focuses the window (owner check, 2026-12-09).
 
 ---
 
@@ -1419,8 +1447,8 @@ Resolved by the owner on 2026-12-08:
 
 Still open:
 
-1. **gpui-ce 0.3.0 vs main**: `activate_with_token` is confirmed on main only (§7.6).
-   [gpui-ce.md §3.5](gpui-ce.md) cites it in the 0.3.0 crate source; verify with a build.
+1. ~~gpui-ce 0.3.0 vs main~~: `activate_with_token` and the start-up `XDG_ACTIVATION_TOKEN` are
+   in the 0.3.0 release (§7.6, checked 2026-12-09).
 2. **Two zbus majors** (ksni on zbus 5): extra compile time and binary size; watch for a
    ksni release on zbus 6.
 3. **systemd hardening on user units**: namespace options need unprivileged user
@@ -1451,7 +1479,7 @@ Risks (no decision needed):
 - sd-notify 0.5: `notify`, `listen_fds`, `listen_fds_with_names`, `watchdog_enabled`.
 - ksni 0.3: `Tray` trait, `TrayMethods::{spawn, disable_dbus_name, assume_sni_available}`,
   `Handle::update`.
-- gpui-ce main: `Window::activate_with_token(&str) -> bool`.
+- gpui-ce 0.3.0: `Window::activate_with_token(&str) -> bool`.
 
 ---
 

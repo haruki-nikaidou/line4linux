@@ -56,9 +56,15 @@ M3 issues add endpoints as they need them; the engine's end-to-end tests run the
 `line-service` → `line-api` → `line-protocol` stack against it
 ([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)).
 
-Desktop integration tests that touch D-Bus run inside `dbus-run-session`, with an unlocked
-gnome-keyring or oo7-daemon for the keyring and an in-memory or temporary SQLCipher database for
-storage. The migration test applies every migration to an empty database
+Desktop integration tests that touch D-Bus run on a private session bus, never the user's. The
+notification tests (`app/line-daemon/tests/notifications.rs`) start their own `dbus-daemon`
+(from the dev shell) with a configuration that activates no services, which is what
+`dbus-run-session` does, and register a fake `org.freedesktop.Notifications` server on it that
+records `Notify` and `CloseNotification` calls and emits `ActivationToken`, `ActionInvoked`,
+`NotificationReplied` and `NotificationClosed`. The daemon's own integration tests remove
+`DBUS_SESSION_BUS_ADDRESS`, so a demo daemon under test never notifies the desktop. Keyring tests
+will use an unlocked gnome-keyring or oo7-daemon on such a bus, and storage tests an in-memory or
+temporary SQLCipher database. The migration test applies every migration to an empty database
 ([linux-platform.md §10](../prepare/linux-platform.md#10-testing-hooks-linux-specific)).
 
 ## Layer 3: live checks (owner only)

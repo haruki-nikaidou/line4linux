@@ -1,10 +1,10 @@
 //! The engine interface `line-daemon` serves over IPC.
 //!
 //! [`Backend`] has one method per `line_ipc::Request` variant that reaches the engine (all
-//! but `ActivateGui`, which the daemon handles itself), plus [`Backend::snapshot`] and the
-//! [`AppEvent`] stream. It speaks only `line-core` types so the daemon maps it to the IPC
-//! `Handler` without translation (contract decision 1 in the M1 context; research:
-//! `docs/src/prepare/linux-platform.md` §6.2).
+//! but `ActivateGui` and `SetFocus`, which the daemon handles itself), plus
+//! [`Backend::snapshot`] and the [`AppEvent`] stream. It speaks only `line-core` types so the
+//! daemon maps it to the IPC `Handler` without translation (contract decision 1 in the M1
+//! context; research: `docs/src/prepare/linux-platform.md` §6.2).
 
 use line_core::{
     AppError, AppEvent, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, FONT_SIZES, HistoryPage,

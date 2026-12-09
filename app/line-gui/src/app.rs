@@ -6,6 +6,7 @@ use gpui::{
     WindowOptions, px, size,
 };
 use gpui_component::{Root, WindowExt as _, notification::Notification};
+use line_core::ChatId;
 use tracing::{error, warn};
 
 use crate::system::fonts::{self, UiFont};
@@ -16,20 +17,21 @@ use crate::system::terms::TermsNotice;
 use crate::system::{images, media};
 use crate::{assets::Assets, strings, theme, views::RootView};
 
-/// Runs the gpui event loop until the last window closes. The daemon keeps running.
-pub fn run(bridge: Bridge) {
+/// Runs the gpui event loop until the last window closes, selecting `open_chat` first. The
+/// daemon keeps running.
+pub fn run(bridge: Bridge, open_chat: Option<ChatId>) {
     gpui_ce_platform::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx: &mut App| {
-            if let Err(err) = init(bridge, cx) {
+            if let Err(err) = init(bridge, open_chat, cx) {
                 error!("start-up failed: {err:#}");
                 cx.quit();
             }
         });
 }
 
-fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
+fn init(bridge: Bridge, open_chat: Option<ChatId>, cx: &mut App) -> anyhow::Result<()> {
     // No `set_locale`: the kit has no `ja` locale, our views pass labels from `strings`.
     gpui_component::init(cx);
     keymap::init(cx);
@@ -49,6 +51,10 @@ fn init(bridge: Bridge, cx: &mut App) -> anyhow::Result<()> {
     let Bridge { daemon, ev_rx } = bridge;
     cx.set_global(daemon);
     let store = cx.new(|_| Store::default());
+    if let Some(chat) = open_chat {
+        // Shown as soon as the snapshot lists it.
+        store.update(cx, |store, cx| store.select(chat, cx));
+    }
     ipc::pump(ev_rx, store.downgrade(), cx);
     media::init(&store, cx);
     images::init(cx);

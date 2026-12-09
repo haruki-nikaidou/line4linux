@@ -17,8 +17,8 @@ dev-dependencies that only keep `tests/sqlcipher.rs` building.
 ## `Backend` (`line_service::backend`)
 
 What `line-daemon` serves. One method per [`line_ipc::Request`](ipc.md#frames-line_ipcprotocol)
-variant that reaches the engine, plus the snapshot and the event stream. `ActivateGui` is
-handled by the daemon itself.
+variant that reaches the engine, plus the snapshot and the event stream. `ActivateGui` and
+`SetFocus` are handled by the daemon itself.
 
 ```rust,ignore
 pub const EVENT_CHANNEL_CAPACITY: usize = 1024;
