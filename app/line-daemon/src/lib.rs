@@ -2,8 +2,8 @@
 //!
 //! Lifecycle (`docs/src/architecture/README.md`, `linux-platform.md` §5): logging →
 //! runtime directory (0700) → `flock(daemon.lock)` → listener (socket activation or
-//! self-bound, 0600) → Backend → `READY=1` → serve until SIGTERM/SIGINT → `STOPPING=1`,
-//! close clients, remove a self-bound socket, release the lock.
+//! self-bound, 0600) → Backend → `READY=1` → serve until SIGTERM/SIGINT or the tray's 終了 →
+//! `STOPPING=1`, close clients, remove a self-bound socket, release the lock.
 //!
 //! The binary is generic over [`Backend`]: [`serve`] takes any implementation. In
 //! milestone M1 only `--demo` (`DemoBackend`) exists; without it the daemon exits with
@@ -18,14 +18,17 @@ pub mod listener;
 pub mod logging;
 pub mod notifications;
 pub mod strings;
+pub mod tray;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
-use line_ipc::{EventPublisher, RuntimeDir, RuntimeDirSource, Server};
+use line_ipc::{Event, EventPublisher, RuntimeDir, RuntimeDirSource, Server};
 use line_service::{Backend, DemoBackend, DemoConfig};
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::Notify;
 
 use crate::gui::Gui;
 use crate::notifications::DaemonHost;
@@ -42,7 +45,10 @@ pub const BUILD: &str = concat!("line-daemon ", env!("CARGO_PKG_VERSION"));
 /// Seed of the demo data, so every `--demo` run shows the same synthetic chats.
 pub const DEMO_SEED: u64 = 1;
 
-/// Runs the daemon until SIGTERM or SIGINT. Must run inside a tokio runtime.
+/// How long the tray's 終了 waits for connected GUIs to quit before the daemon stops anyway.
+pub const QUIT_GRACE: Duration = Duration::from_secs(2);
+
+/// Runs the daemon until SIGTERM, SIGINT or the tray's 終了. Must run inside a tokio runtime.
 pub async fn run(options: Options) -> anyhow::Result<()> {
     // Registered first, so a signal during start-up is not lost.
     let mut sigterm = signal(SignalKind::terminate()).context("installing the SIGTERM handler")?;
@@ -88,12 +94,14 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     serve(backend, listener, shutdown).await
 }
 
-/// Serves `backend` on `listener` until `shutdown` completes: publishes the Backend's
-/// events, shows desktop notifications, sends `READY=1`, then on shutdown sends
-/// `STOPPING=1`, closes every client connection and removes a self-bound socket file.
+/// Serves `backend` on `listener` until `shutdown` completes or the user picks 終了 in the
+/// tray: publishes the Backend's events, shows desktop notifications, the tray and the
+/// launcher badge, sends `READY=1`, then on shutdown sends `STOPPING=1`, closes every client
+/// connection and removes a self-bound socket file.
 ///
 /// Fails if the Backend closes its event channel (it has stopped working). Without a D-Bus
-/// session bus the daemon runs without notifications.
+/// session bus the daemon runs without notifications, tray and badge; without a tray host it
+/// runs without a visible tray.
 pub async fn serve<B: Backend>(
     backend: B,
     listener: IpcListener,
@@ -103,15 +111,32 @@ pub async fn serve<B: Backend>(
     // Before the first connection and the first snapshot, so no event is lost.
     let events = backend.subscribe();
     let notifier_events = backend.subscribe();
+    let tray_events = backend.subscribe();
     let gui = Arc::new(Gui::new(publisher.clone()));
     let handler = Arc::new(BackendHandler::new(backend, Arc::clone(&gui)));
     let (listener, _socket_cleanup) = listener.into_tokio()?;
     let server = Server::new(Arc::clone(&handler), publisher.clone(), BUILD);
-    let host = DaemonHost::new(Arc::clone(&handler), gui);
-    let notifications = async {
-        notify_desktop(&host, notifier_events).await;
-        // Without notifications the daemon keeps serving.
+    let host = DaemonHost::new(Arc::clone(&handler), Arc::clone(&gui));
+    let quit = Notify::new();
+    let desktop = async {
+        let session = session_bus().await;
+        tokio::join!(
+            notify_desktop(session.as_ref(), &host, notifier_events),
+            tray::run(
+                handler.backend(),
+                &gui,
+                session.as_ref(),
+                tray_events,
+                &quit
+            ),
+        );
+        // Without notifications and tray the daemon keeps serving.
         std::future::pending::<()>().await;
+    };
+    // Runs next to the server, so the GUIs still get the event.
+    let quit_requested = async {
+        quit.notified().await;
+        close_guis(&publisher).await;
     };
 
     notify(&[NotifyState::Ready, NotifyState::Status("serving")]);
@@ -122,7 +147,8 @@ pub async fn serve<B: Backend>(
         () = forward_events(events, &publisher) => {
             Err(anyhow::anyhow!("the backend closed its event channel"))
         }
-        () = notifications => Ok(()),
+        () = desktop => Ok(()),
+        () = quit_requested => Ok(()),
         () = shutdown => Ok(()),
     };
     notify(&[NotifyState::Stopping]);
@@ -131,21 +157,51 @@ pub async fn serve<B: Backend>(
     Ok(())
 }
 
+/// The D-Bus session bus, if there is one.
+async fn session_bus() -> Option<zbus::Connection> {
+    match zbus::Connection::session().await {
+        Ok(connection) => Some(connection),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "no D-Bus session bus; desktop notifications, the tray and the badge are off"
+            );
+            None
+        }
+    }
+}
+
 /// Shows desktop notifications on the session bus; returns when that is impossible or the
 /// Backend stopped.
 async fn notify_desktop<B: Backend>(
+    session: Option<&zbus::Connection>,
     host: &DaemonHost<B>,
     events: tokio::sync::broadcast::Receiver<line_core::AppEvent>,
 ) {
-    let connection = match zbus::Connection::session().await {
-        Ok(connection) => connection,
-        Err(error) => {
-            tracing::warn!(%error, "no D-Bus session bus; desktop notifications are off");
-            return;
+    let Some(connection) = session else { return };
+    if let Err(error) = notifications::run(connection, host, events).await {
+        tracing::warn!(%error, "desktop notifications are off");
+    }
+}
+
+/// Asks every connected GUI to quit ([`Event::Quit`]) and waits up to [`QUIT_GRACE`] for them
+/// to disconnect: a GUI that kept running would reconnect and, under socket activation,
+/// start the daemon again.
+async fn close_guis(publisher: &EventPublisher) {
+    if let Err(error) = publisher.publish(Event::Quit) {
+        tracing::error!(%error, "asking the GUI to quit failed");
+        return;
+    }
+    let disconnected = async {
+        while publisher.client_count() > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
-    if let Err(error) = notifications::run(&connection, host, events).await {
-        tracing::warn!(%error, "desktop notifications are off");
+    if tokio::time::timeout(QUIT_GRACE, disconnected)
+        .await
+        .is_err()
+    {
+        tracing::warn!("a GUI did not quit in time; stopping anyway");
     }
 }
 

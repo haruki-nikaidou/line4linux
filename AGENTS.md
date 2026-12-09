@@ -74,7 +74,9 @@ serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) a
 Integrator defaults (from the research; changing them needs no owner approval, but update this file):
 UI widgets come from `gpui_ce_components` 0.3.0, except the message bubble and composer, which
 are our own views. Japanese text uses the system's Noto Sans CJK JP as an explicit family. The GUI
-process exits when its last window closes, and the daemon's tray or a notification relaunches it. The
+process exits when its last window closes, and the daemon's tray or a notification relaunches it. The tray
+counts the unread messages of chats that are not muted; its 「通知を一時停止」 is the inverse of
+`Settings::notifications`, and 「終了」 quits the daemon and the GUI (`Event::Quit`). The
 palette is compiled in and overridden by `$XDG_CONFIG_HOME/line4linux/theme.toml` (hot-reloaded; all XDG
 paths use the `line4linux` subdirectory, only the runtime directory is named after the App ID); the accent
 sits at hue 160, and the 「暗号化されていません」 badge uses the warning tokens ([`ui-oklch.md` §5](docs/src/prepare/ui-oklch.md));

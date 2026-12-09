@@ -23,6 +23,8 @@ libc.workspace = true
 clap.workspace = true
 # Our own `org.freedesktop.Notifications` proxy (linux-platform.md §7.3).
 zbus = { workspace = true, features = ["proxy"] }
+# The tray (StatusNotifierItem, linux-platform.md §7.4); brings its own zbus 5 connection.
+ksni.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

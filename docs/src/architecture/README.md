@@ -166,8 +166,22 @@ Details the steps above leave open:
   `XDG_ACTIVATION_TOKEN`: through `systemd-run --user --collect` as
   `app-<APP_ID>-<random>.service` when it runs under systemd (`INVOCATION_ID` set), so the GUI does
   not inherit the daemon's sandbox, and as a detached child otherwise or when `systemd-run` fails.
+- **Tray and badge** (`tray/`). A StatusNotifierItem through `ksni`
+  ([linux-platform.md §7.4](../prepare/linux-platform.md#74-tray-ksni-03-statusnotifieritem)), spawned with
+  `assume_sni_available(true)`: without a tray host it waits and appears when one starts (Waybar's `tray`
+  module, for example), and without a session bus there is none; the daemon serves either way. It follows
+  the chat list: the unread total of the chats that are not muted sets `NeedsAttention` (above 0) or
+  `Active`, and 「未読 N件」 in the title and tooltip. The icon is the logo, sent as ARGB pixmaps because no
+  icon theme has it before a package installs it. A click and 「開く」 raise or start the GUI like a
+  notification click, with the host's xdg-activation token when it sends one; 「通知を一時停止」 is a
+  checkmark that turns `Settings::notifications` off and on (the same value as the GUI's switch);
+  「終了」 quits (below). The same total goes out as the `com.canonical.Unity.LauncherEntry` `Update`
+  signal for `application://<APP_ID>.desktop`, with `count-visible = false` at 0
+  ([§7.5](../prepare/linux-platform.md#75-unread-badge-comcanonicalunitylauncherentry)).
 - **Shutdown.** SIGTERM and SIGINT send `STOPPING=1`, close every client connection, drop the
-  Backend and release the lock.
+  Backend and release the lock. The tray's 「終了」 first publishes `Event::Quit` and waits up to
+  2 s for the GUIs to disconnect, then stops the same way with exit status 0, so systemd does not
+  restart the service; the socket unit starts it again when a GUI next connects.
 - **Exit codes.** 64: usage error, or no `--demo` while M1 has no engine. 75: another instance
   holds the lock or the socket. The service unit lists both in `RestartPreventExitStatus=`.
   Messages for these cases are Japanese (`strings.rs`); the log line is English.
@@ -193,6 +207,7 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   `XDG_ACTIVATION_TOKEN` and `--open-chat <chat>`, which selects the chat as soon as the snapshot
   lists it; if a GUI is already connected the daemon forwards the token as an `Activate` event
   instead ([linux-platform.md §7.6](../prepare/linux-platform.md#76-raising-the-gui-from-a-notification-click)).
+  `Event::Quit` (the tray's 「終了」) quits the GUI, and its IPC thread does not reconnect.
 - **Focus.** The root view sends `SetFocus` with the selected chat while the window is active,
   logged in and not showing the settings, `None` otherwise, on every change and after every
   reconnect, so the daemon shows no notification for the chat the user is reading.

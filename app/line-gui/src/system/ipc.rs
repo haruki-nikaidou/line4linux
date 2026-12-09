@@ -6,8 +6,8 @@
 //! through an unbounded channel whose `send` never blocks, and await the reply on a oneshot.
 //! `tokio::sync` channels are runtime-agnostic, so the gpui side needs no tokio runtime.
 //!
-//! The thread reconnects with [`Backoff`] after the daemon goes away, and stops retrying on a
-//! protocol version mismatch.
+//! The thread reconnects with [`Backoff`] after the daemon goes away, and stops on a protocol
+//! version mismatch and when the daemon quits with [`Event::Quit`].
 
 use std::{path::PathBuf, time::Duration};
 
@@ -131,6 +131,9 @@ enum Ended {
     Disconnected,
     /// The GUI dropped its end of the bridge; stop the thread.
     GuiGone,
+    /// The daemon quits and asked the GUI to quit too; stop the thread without reconnecting,
+    /// which would start the daemon again.
+    Quit,
 }
 
 /// The IPC thread's main loop: connect, mirror events, serve requests, reconnect with
@@ -156,7 +159,7 @@ async fn session(
                     return;
                 }
                 match serve(connection, &mut cmd_rx, &ev_tx).await {
-                    Ended::GuiGone => return,
+                    Ended::GuiGone | Ended::Quit => return,
                     Ended::Disconnected => store::Connection::Reconnecting,
                 }
             }
@@ -211,9 +214,14 @@ async fn serve(
         tokio::select! {
             frame = connection.events.recv() => match frame {
                 Some(EventFrame { event, .. }) => {
+                    let quit = matches!(event, Event::Quit);
                     let Some(event) = store_event(event) else { continue };
                     if ev_tx.send(event).await.is_err() {
                         return Ended::GuiGone;
+                    }
+                    if quit {
+                        info!("the daemon quits; quitting too");
+                        return Ended::Quit;
                     }
                 }
                 None => {
@@ -245,6 +253,7 @@ fn store_event(event: Event) -> Option<StoreEvent> {
         Event::Snapshot(snapshot) => Some(StoreEvent::Snapshot(snapshot)),
         Event::App(event) => Some(StoreEvent::App(Box::new(event))),
         Event::Activate { token, chat } => Some(StoreEvent::Activate { token, chat }),
+        Event::Quit => Some(StoreEvent::Quit),
         Event::ResyncRequired => None,
     }
 }

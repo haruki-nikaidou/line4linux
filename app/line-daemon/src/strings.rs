@@ -112,3 +112,33 @@ pub const SENT_CONTACT: &str = "連絡先を送信しました";
 
 /// Notification body of a call record.
 pub const CALL: &str = "通話";
+
+/// The tray item's name, and its title while nothing is unread.
+pub const TRAY_NAME: &str = "line4linux";
+
+/// Tray menu: open the GUI.
+pub const TRAY_OPEN: &str = "開く";
+
+/// Tray menu checkmark: notifications are off (`Settings::notifications`).
+pub const TRAY_PAUSE_NOTIFICATIONS: &str = "通知を一時停止";
+
+/// Tray menu: quit the daemon and the GUI.
+pub const TRAY_QUIT: &str = "終了";
+
+/// The unread total in the tray's tooltip.
+pub fn unread(count: u64) -> String {
+    if count == 0 {
+        "未読メッセージはありません".to_owned()
+    } else {
+        format!("未読 {count}件")
+    }
+}
+
+/// The tray item's title, with the unread total when there is one.
+pub fn tray_title(unread: u64) -> String {
+    if unread == 0 {
+        TRAY_NAME.to_owned()
+    } else {
+        format!("{TRAY_NAME}（未読 {unread}件）")
+    }
+}

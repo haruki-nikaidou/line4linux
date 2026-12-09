@@ -47,7 +47,7 @@ Frame::Event   { seq: u64, body: Event }                            daemon → G
 
 - **Frozen handshake.** Postcard is not self-describing, so `Hello` (variant 0) and
   `Welcome` (variant 1) must keep their position and fields forever. New variants go at
-  the end. `PROTO_VERSION` (currently `4`) is bumped on **any** change to the encoded
+  the end. `PROTO_VERSION` (currently `5`) is bumped on **any** change to the encoded
   form of `Frame` or of a type it carries, including the `line-core` types.
 - **Handshake.** The daemon waits up to `HANDSHAKE_TIMEOUT` (10 s) for `Hello`. If the
   versions differ, it replies `Welcome { error: Some(..) }` and closes. The client checks
@@ -86,6 +86,7 @@ Errors are `AppError` from `line-core`.
 | `App(AppEvent)` | Engine events: messages, chat list rows, outbox, read markers and other domain events, login steps, session (including kicked and upgrade required), sync, keyring (`NoSecretService`, `NeedsUnlock`) and settings. |
 | `Activate { token, chat }` | Raise the window, with an xdg-activation token when there is one. |
 | `ResyncRequired` | This client may have missed events: its queue overflowed, or the daemon called `EventPublisher::resync_all`. A new `Snapshot` follows immediately. |
+| `Quit` | The user picked 「終了」 in the tray: the daemon stops once its clients have disconnected (at most `QUIT_GRACE`, 2 s). The GUI quits and does not reconnect, which would start the daemon again through socket activation. |
 
 `seq` rules:
 

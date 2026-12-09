@@ -202,4 +202,7 @@ pub enum Event {
     },
     /// This client fell behind and events were dropped; a new `Snapshot` follows.
     ResyncRequired,
+    /// The daemon is quitting at the user's request (the tray's 「終了」): the GUI quits too
+    /// and does not reconnect, which would start the daemon again through socket activation.
+    Quit,
 }

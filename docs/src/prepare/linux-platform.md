@@ -1119,6 +1119,16 @@ sender name.
   `org.kde.StatusNotifierItem-PID-ID`
   ([lib.rs L466-L474](https://github.com/iovxw/ksni/blob/334cc0571a2e705d5fc16cedb19226f583dfb0ec/src/lib.rs#L466-L474)),
   plus `--talk-name=org.kde.StatusNotifierWatcher`.
+- **Checked against Waybar (2026-12-10).** nixpkgs Waybar 0.16.0 with its shipped `style.css` and a
+  `tray` module, under headless Sway 1.12 on a private session bus, with `line-daemon --demo`
+  ([architecture overview](../architecture/README.md#as-built-appline-daemon)). Observed: the item
+  registers and shows the pixmap; `NeedsAttention` gets the red background of the shipped
+  `#tray > .needs-attention` rule; title and tooltip follow the unread total as messages arrive and
+  chats are read; a left click calls `Activate`, the right-click menu is drawn from dbusmenu and its
+  checkmark follows `toggle-state`. Waybar sent **no** `ProvideXdgActivationToken`, so a tray click
+  carries no token there (the GUI starts or is raised without one, as with dunst in §7.6). With no
+  bar running, ksni reports the missing watcher to `watcher_offline` and the daemon serves on; a
+  Waybar started later picks the item up.
 
 ### 7.5 Unread badge: `com.canonical.Unity.LauncherEntry`
 

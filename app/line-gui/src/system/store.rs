@@ -43,6 +43,8 @@ pub enum StoreEvent {
         /// Chat to select.
         chat: Option<ChatId>,
     },
+    /// The daemon quits (the tray's 「終了」); the GUI quits with it.
+    Quit,
 }
 
 /// Emitted by the [`Store`] when the window should come to the front; the root view, which
@@ -274,6 +276,7 @@ impl Store {
                 }
                 cx.emit(RaiseWindow { token });
             }
+            StoreEvent::Quit => cx.quit(),
         }
     }
 
