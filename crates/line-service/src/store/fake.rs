@@ -1024,6 +1024,7 @@ mod tests {
                 content: OutgoingContent::Text {
                     text: Redacted::new("送信".into()),
                     mentions: Vec::new(),
+                    sticons: Vec::new(),
                 },
                 reply_to: None,
             },

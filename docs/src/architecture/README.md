@@ -197,7 +197,23 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   `ListState` with one `splice` per change, so loading an older page (when the oldest row is
   visible) keeps the view in place ([gpui-ce.md §5.3](../prepare/gpui-ce.md#53-long-chat-histories-list--liststate)).
   Missed calls, key changes and membership changes are local notice rows. `MarkRead` is sent when
-  the newest row is visible in the active window.
+  the newest row is visible in the active window. Our unsent messages (the snapshot's outbox and
+  `AppEvent::Outbox`) are rows below the messages with their state; a failed one offers 「再送」
+  and 「削除」, and nothing is resent automatically. A bubble's context menu starts a reply.
+- **Composer** (`views/composer/`). The kit's `Textarea` (1–6 rows) with atomic tokens for
+  mentions and LINE emoji ([gpui-ce.md §5.4](../prepare/gpui-ce.md#54-text-input-composer)).
+  Enter sends and Shift+Enter inserts a newline; with `Settings::enter_key = Newline` Enter
+  inserts a newline and Ctrl+Enter sends. Nothing is sent while the input method composes, and a
+  `"\n"` that fcitx5 commits for Enter counts as Enter ([§4.1](../prepare/gpui-ce.md#41-ime-fcitx5--ibus)).
+  `@` in a group or room lists its members (`GetChat`); mentions and emoji are sent as UTF-16
+  ranges built through `line-core`. The sticker and emoji panel shows `Request::GetPicker`; a
+  sticker is sent at once. Files come from the portal file picker, a drop on the timeline or a
+  paste and wait in a tray; a pasted image is written to `$XDG_RUNTIME_DIR/<APP_ID>/outgoing/`
+  (0700, tmpfs) because media crosses IPC as paths, and removed once its outbox entry is gone.
+  Text and attachments are sent one request after the other to keep their order. Drafts stay
+  per chat while the GUI runs. When a send of the shown chat waits in `AwaitingConsent`, a dialog
+  asks once per chat whether to send without encryption (`SetPlaintextConsent`); the chat keeps
+  its 「暗号化されていません」 badge. The composer is disabled while the daemon is unreachable.
 
 ## Contract pages
 

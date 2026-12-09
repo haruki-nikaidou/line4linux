@@ -66,6 +66,7 @@ impl<B: Backend> Handler for BackendHandler<B> {
             Request::SetPlaintextConsent { chat, consent } => {
                 done(backend.set_plaintext_consent(chat, consent).await)?
             }
+            Request::GetPicker => Response::Picker(backend.picker().await?),
             Request::ActivateGui { token, chat } => {
                 self.publisher
                     .publish(Event::Activate { token, chat })

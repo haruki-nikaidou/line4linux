@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{Context, EventEmitter};
 use line_core::{
     AppEvent, ChatId, ChatListEntry, Contact, DaemonState, DomainEvent, HistoryCursor, HistoryPage,
-    KeyFingerprint, LoginStep, MembershipChange, Message, MessageId, Mid, Reaction, ReactionKind,
-    SessionState, Settings, Snapshot, Timestamp,
+    KeyFingerprint, LoginStep, MembershipChange, Message, MessageId, Mid, OutboxEntry, Reaction,
+    ReactionKind, SessionState, Settings, Snapshot, Timestamp,
 };
 
 /// The GUI's view of the daemon connection.
@@ -63,6 +63,14 @@ pub struct RevealMessage {
     pub message: MessageId,
     /// Its time, to know how far back to page.
     pub at: Timestamp,
+}
+
+/// Emitted by the [`Store`] when the user chose to reply to a message; the composer takes
+/// the keyboard focus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyRequested {
+    /// The chat.
+    pub chat: ChatId,
 }
 
 /// Something that happened in a chat without being a message, shown as a row in its
@@ -120,10 +128,15 @@ pub struct Store {
     next_notice: u64,
     /// Contacts seen in events or fetched for sender names.
     contacts: HashMap<Mid, Contact>,
+    /// Messages not sent yet (or failed), oldest first.
+    outbox: Vec<OutboxEntry>,
+    /// The message each chat's composer replies to (local UI state).
+    replies: HashMap<ChatId, MessageId>,
 }
 
 impl EventEmitter<RaiseWindow> for Store {}
 impl EventEmitter<RevealMessage> for Store {}
+impl EventEmitter<ReplyRequested> for Store {}
 
 impl Store {
     /// The current connection state.
@@ -204,7 +217,7 @@ impl Store {
                     login,
                     settings,
                     chats,
-                    ..
+                    outbox,
                 } = *snapshot;
                 // The snapshot carries only a login in progress. The error that ended the
                 // last attempt arrives just before the session change whose resync brings
@@ -219,11 +232,14 @@ impl Store {
                 };
                 if !matches!(state.session, SessionState::LoggedIn { .. }) {
                     self.notices.clear();
+                    self.replies.clear();
                 }
                 self.daemon = Some(state);
                 self.settings = settings;
                 self.chats = chats;
                 self.sort_chats();
+                self.outbox = outbox;
+                self.outbox.sort_by_key(|entry| entry.queued_at);
                 // History may have moved while disconnected; views reload what they show.
                 self.timelines.clear();
             }
@@ -237,7 +253,7 @@ impl Store {
         }
     }
 
-    /// Outbox events have no view yet (composer, issue #21).
+    /// Applies an engine event (no gpui effects needed).
     fn apply_app(&mut self, event: AppEvent) {
         match event {
             AppEvent::ChatListUpdated(entry) => {
@@ -272,7 +288,25 @@ impl Store {
                 }
             }
             AppEvent::Settings(settings) => self.settings = settings,
-            AppEvent::Outbox(_) | AppEvent::OutboxRemoved { .. } => {}
+            AppEvent::Outbox(entry) => {
+                let id = entry.outgoing.client_msg_id;
+                match self
+                    .outbox
+                    .iter_mut()
+                    .find(|e| e.outgoing.client_msg_id == id)
+                {
+                    Some(existing) => *existing = entry,
+                    None => {
+                        let at = self
+                            .outbox
+                            .partition_point(|e| e.queued_at <= entry.queued_at);
+                        self.outbox.insert(at, entry);
+                    }
+                }
+            }
+            AppEvent::OutboxRemoved { client_msg_id } => self
+                .outbox
+                .retain(|e| e.outgoing.client_msg_id != client_msg_id),
         }
     }
 
@@ -316,6 +350,7 @@ impl Store {
                 self.chats.retain(|row| row.chat != chat);
                 self.timelines.remove(&chat);
                 self.notices.remove(&chat);
+                self.replies.remove(&chat);
             }
             DomainEvent::KeyChanged { mid, fingerprint } => {
                 // Shown in the 1:1 chat with the peer.
@@ -406,6 +441,37 @@ impl Store {
     /// A known contact.
     pub fn contact(&self, mid: &Mid) -> Option<&Contact> {
         self.contacts.get(mid)
+    }
+
+    /// The outbox entries of `chat`, oldest first.
+    pub fn outbox(&self, chat: &ChatId) -> impl Iterator<Item = &OutboxEntry> {
+        self.outbox
+            .iter()
+            .filter(move |entry| entry.outgoing.chat == *chat)
+    }
+
+    /// Every outbox entry, oldest first.
+    pub fn outbox_entries(&self) -> &[OutboxEntry] {
+        &self.outbox
+    }
+
+    /// The message `chat`'s composer replies to.
+    pub fn reply_target(&self, chat: &ChatId) -> Option<MessageId> {
+        self.replies.get(chat).copied()
+    }
+
+    /// Starts replying to `message` in `chat` and asks the composer to take the focus.
+    pub fn reply(&mut self, chat: ChatId, message: MessageId, cx: &mut Context<Self>) {
+        self.replies.insert(chat.clone(), message);
+        cx.emit(ReplyRequested { chat });
+        cx.notify();
+    }
+
+    /// Stops replying in `chat`.
+    pub fn cancel_reply(&mut self, chat: &ChatId, cx: &mut Context<Self>) {
+        if self.replies.remove(chat).is_some() {
+            cx.notify();
+        }
     }
 
     /// Our own mid, once logged in.
@@ -890,6 +956,80 @@ mod tests {
         store.read_with(cx, |store, _| {
             assert_eq!(store.login(), None);
             assert!(!store.logged_in());
+        });
+    }
+
+    /// The outbox follows the snapshot and the `Outbox` / `OutboxRemoved` events per chat, in
+    /// queue order; a state change keeps the entry's place.
+    #[gpui::test]
+    fn outbox_mirrors_the_daemon(cx: &mut TestAppContext) {
+        use line_core::{ClientMsgId, Outgoing, OutgoingContent, Redacted, SendState};
+
+        let outbox_entry = |chat: u8, at: i64, state| OutboxEntry {
+            outgoing: Outgoing {
+                client_msg_id: ClientMsgId::new_random(),
+                chat: chat_id(chat),
+                content: OutgoingContent::Text {
+                    text: Redacted::new("送信".into()),
+                    mentions: Vec::new(),
+                    sticons: Vec::new(),
+                },
+                reply_to: None,
+            },
+            queued_at: Timestamp::from_millis(at),
+            state,
+        };
+        let failed = outbox_entry(
+            1,
+            20,
+            SendState::Failed {
+                reason: line_core::SendFailure::Network,
+            },
+        );
+        let other = outbox_entry(2, 10, SendState::AwaitingConsent);
+        let mut early = outbox_entry(1, 5, SendState::Queued);
+        let store = cx.new(|_| Store::default());
+        store.update(cx, |store, cx| {
+            let snapshot = Snapshot {
+                outbox: vec![failed.clone(), other.clone()],
+                ..Snapshot::default()
+            };
+            store.apply_batch(
+                [
+                    StoreEvent::Snapshot(Box::new(snapshot)),
+                    app(AppEvent::Outbox(early.clone())),
+                ],
+                cx,
+            );
+        });
+        let ids = |store: &Store, chat: u8| -> Vec<ClientMsgId> {
+            store
+                .outbox(&chat_id(chat))
+                .map(|e| e.outgoing.client_msg_id)
+                .collect()
+        };
+        store.read_with(cx, |store, _| {
+            assert_eq!(
+                ids(store, 1),
+                [early.outgoing.client_msg_id, failed.outgoing.client_msg_id]
+            );
+            assert_eq!(ids(store, 2), [other.outgoing.client_msg_id]);
+        });
+        early.state = SendState::Sending;
+        store.update(cx, |store, cx| {
+            store.apply_batch(
+                [
+                    app(AppEvent::Outbox(early.clone())),
+                    app(AppEvent::OutboxRemoved {
+                        client_msg_id: failed.outgoing.client_msg_id,
+                    }),
+                ],
+                cx,
+            );
+        });
+        store.read_with(cx, |store, _| {
+            let entries: Vec<_> = store.outbox(&chat_id(1)).collect();
+            assert_eq!(entries, [&early]);
         });
     }
 

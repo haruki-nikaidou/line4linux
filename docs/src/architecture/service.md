@@ -46,6 +46,7 @@ pub trait Backend: Send + Sync + 'static {
     fn settings(&self) -> … Result<Settings, AppError>;
     fn set_settings(&self, settings: Settings) -> … Result<(), AppError>;
     fn set_plaintext_consent(&self, chat: ChatId, consent: PlaintextConsent) -> … Result<(), AppError>;
+    fn picker(&self) -> … Result<PickerCatalog, AppError>;
 }
 ```
 
@@ -82,6 +83,9 @@ Every type comes from [`line_core::app`](core.md#app-facing-view-types-line_core
   `Unsupported` for what an implementation cannot do.
 - `fetch_media` returns an absolute path to a complete file that is never rewritten in
   place (media crosses IPC as paths).
+- `picker` lists the sticker packages and emoji products the user can send from (a real data
+  source is issue #48); their images come through `fetch_media` (`MediaSource::Sticker`,
+  `MediaSource::Sticon`).
 
 ## `SecretStore` (`line_service::secret`)
 
@@ -340,7 +344,9 @@ history ends shortly before 2026-12-01 00:00 JST. It contains:
 - read markers giving unread counts and read counts, including our messages a peer has not
   read;
 - an outbox with one failed send and one send waiting for plaintext consent;
-- a first chat with 122 messages (three history pages) ending with one message of each kind.
+- a first chat with 122 messages (three history pages) ending with one message of each kind;
+- a picker catalogue: three sticker packages of eight stickers (the last one animated) and two
+  emoji products of sixteen emoji, with invented names.
 
 Names and texts are invented; mids, ids and object ids are random hex (hard rule 3).
 
@@ -348,7 +354,8 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
 
 - Sends go through the outbox state machine with `step_delay` between states, honour the
   chat's badge and consent, and build the server copy (sealed, or plain where consent was
-  granted). Media sends check that the local file is readable, else `MediaUnreadable`. A
+  granted) with the mention, sticon (`REPLACE`, `STICON_OWNERSHIP`) and sticker metadata of
+  the request. Media sends check that the local file is readable, else `MediaUnreadable`. A
   text containing `FAIL_TRIGGER` fails with `Network` on its first attempt; a retry
   succeeds.
 - Outbox transitions are serialized per `client_msg_id`: a delivery claims its entry from
@@ -375,5 +382,5 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   from the incoming `MessageUpserted` events.
 - `fetch_media` writes a small synthetic file into `cache_dir` once (written to a
   temporary name, then renamed) and returns its absolute path: an uncompressed PNG for
-  images, stickers, profile pictures and video thumbnails, a one-second WAV tone for
+  images, stickers, emoji, profile pictures and video thumbnails, a one-second WAV tone for
   audio, a short text file for files. A video's full file is `Unsupported`.

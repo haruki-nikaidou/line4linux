@@ -20,9 +20,10 @@ use line_core::{
     Contact, ContentMetadata, ContentType, DaemonState, DomainEvent, E2eeState, HistoryPage,
     HistoryRequest, KeyFingerprint, KeyringState, KickReason, LoginFailure, LoginStep, MediaFile,
     MediaRequest, MediaSource, MediaVariant, MentionTarget, Message, MessageId, Mid, OutboxEntry,
-    Outgoing, OutgoingContent, PlaintextConsent, PredefinedReaction, Profile, ReactionKind,
-    ReadMarker, RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery, SendFailure,
-    SendState, SessionState, Settings, Snapshot, SyncState, Timestamp, objects::content::keys,
+    Outgoing, OutgoingContent, PickerCatalog, PlaintextConsent, PredefinedReaction, Profile,
+    ReactionKind, ReadMarker, RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery,
+    SendFailure, SendState, SessionState, Settings, Snapshot, SyncState, Timestamp,
+    objects::content::keys,
 };
 use tokio::sync::broadcast;
 use tokio::task::{AbortHandle, JoinHandle};
@@ -124,6 +125,7 @@ struct Shared {
     me: Profile,
     peer_chats: Vec<ChatId>,
     group_chats: Vec<ChatId>,
+    picker: PickerCatalog,
     events: broadcast::Sender<AppEvent>,
     state: Mutex<State>,
 }
@@ -233,6 +235,7 @@ impl DemoBackend {
             me: fixtures.me.clone(),
             peer_chats,
             group_chats,
+            picker: fixtures.picker.clone(),
             events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
             state: Mutex::new(State {
                 session,
@@ -482,11 +485,16 @@ impl Shared {
         };
         let mut metadata = ContentMetadata::new();
         let (content_type, text) = match &outgoing.content {
-            OutgoingContent::Text { text, mentions } => {
+            OutgoingContent::Text {
+                text,
+                mentions,
+                sticons,
+            } => {
                 if attempt == 1 && text.expose().contains(FAIL_TRIGGER) {
                     return Err(SendFailure::Network);
                 }
                 metadata.set_mentions(mentions);
+                metadata.set_sticons(sticons);
                 (ContentType::Text, Some(text.clone()))
             }
             OutgoingContent::Sticker(sticker) => {
@@ -926,6 +934,16 @@ impl Shared {
                     Kind::Png(160, 160),
                 )
             }
+            MediaSource::Sticon {
+                product_id,
+                sticon_id,
+            } => {
+                self.require_session()?;
+                (
+                    format!("sticon:{product_id}:{sticon_id}"),
+                    Kind::Png(72, 72),
+                )
+            }
             MediaSource::Picture(mid) => {
                 self.require_session()?;
                 let size = if full { 256 } else { 96 };
@@ -1288,6 +1306,11 @@ impl Backend for DemoBackend {
         }
         Ok(())
     }
+
+    async fn picker(&self) -> Result<PickerCatalog, AppError> {
+        self.shared.require_session()?;
+        Ok(self.shared.picker.clone())
+    }
 }
 
 #[cfg(test)]
@@ -1349,6 +1372,7 @@ mod tests {
             content: OutgoingContent::Text {
                 text: Redacted::new(body.to_owned()),
                 mentions: Vec::new(),
+                sticons: Vec::new(),
             },
             reply_to: None,
         }
@@ -1532,6 +1556,73 @@ mod tests {
         let mut bad_reply = text(&chat, "返信");
         bad_reply.reply_to = Some(MessageId::new(1).unwrap());
         assert_eq!(demo.send(bad_reply).await, Err(AppError::NotFound));
+    }
+
+    /// The picker offers the fixture packages; a text with an emoji from it and a sticker
+    /// from it arrive with their metadata, and emoji images can be fetched.
+    #[tokio::test]
+    async fn sends_stickers_and_emoji_from_the_picker() {
+        let (demo, dir) = backend(10).await;
+        let fixtures = Fixtures::generate(10);
+        let chat = chats(&fixtures)[0].clone();
+        let catalog = demo.picker().await.unwrap();
+        assert_eq!(catalog, fixtures.picker);
+        assert!(catalog.stickers.iter().any(|p| p.animated));
+        let product = &catalog.emojis[0];
+        let sticon = line_core::Sticon {
+            start: 3,
+            end: 4,
+            product_id: product.product_id.clone(),
+            sticon_id: product.emojis[0].clone(),
+            version: product.version,
+            resource_type: Some("STATIC".into()),
+        };
+        let mut rx = demo.subscribe();
+        let mut outgoing = text(&chat, "いいね$");
+        outgoing.content = OutgoingContent::Text {
+            text: Redacted::new("いいね$".into()),
+            mentions: Vec::new(),
+            sticons: vec![sticon.clone()],
+        };
+        demo.send(outgoing).await.unwrap();
+        let AppEvent::Domain(DomainEvent::MessageUpserted(message)) = wait_for(&mut rx, |e| {
+            matches!(e, AppEvent::Domain(DomainEvent::MessageUpserted(_)))
+        })
+        .await
+        else {
+            unreachable!()
+        };
+        assert_eq!(message.metadata.sticons().unwrap(), [sticon]);
+
+        let package = catalog.stickers.iter().find(|p| p.animated).unwrap();
+        let mut sticker = text(&chat, "");
+        sticker.content = OutgoingContent::Sticker(package.sticker(&package.stickers[0]));
+        demo.send(sticker).await.unwrap();
+        let AppEvent::Domain(DomainEvent::MessageUpserted(message)) = wait_for(&mut rx, |e| {
+            matches!(e, AppEvent::Domain(DomainEvent::MessageUpserted(_)))
+        })
+        .await
+        else {
+            unreachable!()
+        };
+        let sent = message.metadata.sticker().unwrap().unwrap();
+        assert!(sent.is_animated());
+        assert_eq!(sent.package_id, package.package_id);
+
+        let image = demo
+            .fetch_media(MediaRequest {
+                source: MediaSource::Sticon {
+                    product_id: product.product_id.clone(),
+                    sticon_id: product.emojis[1].clone(),
+                },
+                variant: MediaVariant::Thumbnail,
+            })
+            .await
+            .unwrap();
+        assert_eq!(image.path.parent(), Some(dir.path()));
+
+        demo.logout().await.unwrap();
+        assert_eq!(demo.picker().await, Err(AppError::NotLoggedIn));
     }
 
     #[tokio::test]

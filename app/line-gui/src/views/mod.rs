@@ -2,6 +2,7 @@
 //! [`crate::strings`].
 
 pub mod chat_list;
+pub mod composer;
 mod format;
 pub mod login;
 mod qr;

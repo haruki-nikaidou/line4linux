@@ -33,6 +33,7 @@ is accepted by design and stated in the user docs
 | Media key material (KM, `keyMaterial` / `ENC_KM`) | SQLCipher DB | **never** |
 | Decrypted message text | SQLCipher DB | yes: it is what the GUI shows |
 | Decrypted media | media cache directory (0700), handed over as a path | path only |
+| Images pasted into the composer | `$XDG_RUNTIME_DIR/<APP_ID>/outgoing/` (tmpfs, 0700 directory, 0600 files), written by the GUI and removed once the send leaves the outbox | path only |
 | Login PIN (from `createPinCode`) | daemon memory during one login | yes, so the GUI can show it; never logged or persisted |
 | Fingerprints, key-change and "not encrypted" states | derived, SQLCipher DB | yes (display only) |
 

@@ -68,6 +68,23 @@ impl Daemon {
     }
 }
 
+#[cfg(test)]
+impl Daemon {
+    /// A daemon whose requests arrive on the returned receiver, for view tests.
+    pub fn fake() -> (Daemon, UnboundedReceiver<DaemonCommand>) {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        (Daemon { cmd_tx }, cmd_rx)
+    }
+}
+
+#[cfg(test)]
+impl DaemonCommand {
+    /// The request and where its reply goes.
+    pub fn into_parts(self) -> (Request, oneshot::Sender<Result<Response, RequestError>>) {
+        (self.request, self.reply)
+    }
+}
+
 /// Spawns the `line-ipc` thread, which connects to the daemon socket at `socket` on a tokio
 /// `current_thread` runtime, and returns the GUI ends of the bridge.
 pub fn spawn(socket: PathBuf) -> std::io::Result<Bridge> {

@@ -526,6 +526,34 @@ For LINE-like behaviour, use a `text_area` with `min_h`/`max_h` + `overflow_y_sc
 Shift+Enter = newline** in our `"Composer"` context, and make it configurable. Do not send while IME composition is
 active: committed `"\n"` from fcitx5 (§4.1) and `marked_text_range().is_some()` need care **[INFERENCE]**.
 
+**What the composer (issue #21) uses instead, checked 2026-12-09 against the 0.3.0 sources.** The component kit's
+`gpui_component::input::{Textarea, TextareaState}` (an `InputBaseState<TextareaMode>`) covers more of the composer
+than `text_area`:
+- `TextareaState::new(window, cx).auto_grow(min_rows, max_rows)` grows with the content
+  ([state.rs L9979](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/input/base/state.rs#9979)).
+- Enter, Shift+Enter and Ctrl+Enter are one action, `input::Enter { secondary, shift }`, bound in the `"Input"` key
+  context ([state.rs L49-L68, L144-L170](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/input/base/state.rs#49-68)).
+  A multi-line state inserts a newline unless `submit_on_enter(true)` is set, and then emits
+  `InputEvent::PressEnter { secondary, shift }`
+  ([L1932-L2047](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/input/base/state.rs#1932-2047)).
+  A parent's `capture_action::<Enter>` listener runs before the input's (gpui dispatches actions capture-first,
+  [window.rs L8355-L8376](https://docs.rs/crate/gpui-ce/0.3.0/source/src/window.rs#8355-8376)), so the composer
+  decides send/newline itself and can check `marked_text_range` (the state implements `EntityInputHandler`).
+- **Atomic inline tokens**: `replace_with_token` / `replace_range_with_token` put an `InlineToken { id, text,
+  label }` over a byte range; `content()` returns the text with every token's current range, and
+  `set_value(InputContent)` restores both. Edits before a token shift it; an edit that touches a token is widened
+  to the whole token, so a token is never split; token edits are refused during an IME composition
+  ([inline_tokens.rs L253-L425](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/input/base/inline_tokens.rs#253-425)).
+  `Textarea::token(..)` renders each token (we draw LINE emoji as their image).
+- `Textarea::on_paste(..)` sees the `ClipboardItem` before text insertion and can consume image and file pastes
+  ([textarea.rs L144-L159](https://docs.rs/crate/gpui_ce_components/0.3.0/source/src/input/textarea.rs#144-159)).
+  On Wayland gpui reads the text MIME types first and an image only when there is no text, and it never reads
+  `text/uri-list` from other programs
+  ([wayland/clipboard.rs L98-L136, L193-L211](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/wayland/clipboard.rs#98-136)),
+  so copied files arrive as text and screenshots as images.
+- `cx.prompt_for_paths` opens the xdg-desktop-portal FileChooser through ashpd on Linux
+  ([platform.rs L826-L880](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/platform.rs#826-880)).
+
 ### 5.5 Testing and dev tools
 
 - `TestApp` / `#[gpui::test]` with simulated input and clock (`simulate_input`, `simulate_keystrokes`,

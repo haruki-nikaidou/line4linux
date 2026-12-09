@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::entities::message::Message;
 use crate::entities::profile::Profile;
 use crate::event::DomainEvent;
-use crate::objects::content::{ContentType, Mention, Sticker};
+use crate::objects::content::{ContentType, Mention, Sticker, Sticon};
 use crate::objects::e2ee::{E2eeState, PlaintextConsent};
 use crate::objects::id::{ChatId, ClientMsgId, MessageId, Mid, Timestamp};
 use crate::objects::send::SendState;
@@ -122,12 +122,14 @@ pub struct HistoryPage {
 /// What to send. Media is given as a local file path the daemon reads (same uid).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutgoingContent {
-    /// Text with mentions (UTF-16 offsets into `text`).
+    /// Text with mentions and inline LINE emoji (both with UTF-16 offsets into `text`).
     Text {
         /// Body.
         text: Redacted<String>,
         /// Mentions.
         mentions: Vec<Mention>,
+        /// Inline LINE emoji (`REPLACE` sticons); each covers its placeholder in `text`.
+        sticons: Vec<Sticon>,
     },
     /// A sticker.
     Sticker(Sticker),
@@ -191,6 +193,63 @@ pub enum MediaSource {
     },
     /// The profile or group picture of a mid.
     Picture(Mid),
+    /// An inline LINE emoji (sticon) image.
+    Sticon {
+        /// Product id.
+        product_id: String,
+        /// Emoji id inside the product.
+        sticon_id: String,
+    },
+}
+
+/// A sticker package the user can send from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StickerPackage {
+    /// `STKPKGID`.
+    pub package_id: String,
+    /// `STKVER`.
+    pub version: Option<String>,
+    /// Display name.
+    pub name: String,
+    /// Whether the stickers are animated (`STKOPT = "A"` when sent).
+    pub animated: bool,
+    /// `STKID`s, in display order.
+    pub stickers: Vec<String>,
+}
+
+impl StickerPackage {
+    /// The `Sticker` to send for `sticker_id` of this package.
+    pub fn sticker(&self, sticker_id: &str) -> Sticker {
+        Sticker {
+            package_id: self.package_id.clone(),
+            sticker_id: sticker_id.to_owned(),
+            version: self.version.clone(),
+            text: None,
+            option: self.animated.then(|| "A".to_owned()),
+        }
+    }
+}
+
+/// An inline LINE emoji (sticon) product the user can type from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct EmojiPackage {
+    /// `productId`.
+    pub product_id: String,
+    /// Product version.
+    pub version: Option<u32>,
+    /// Display name.
+    pub name: String,
+    /// `sticonId`s, in display order.
+    pub emojis: Vec<String>,
+}
+
+/// What the composer's sticker and emoji pickers offer (`Request::GetPicker`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PickerCatalog {
+    /// Sticker packages, in display order.
+    pub stickers: Vec<StickerPackage>,
+    /// Emoji products, in display order.
+    pub emojis: Vec<EmojiPackage>,
 }
 
 /// Thumbnail or original.
@@ -420,6 +479,17 @@ impl DeviceKind {
     }
 }
 
+/// What the Enter key does in the composer. Shift+Enter always inserts a newline and
+/// Ctrl+Enter always sends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum EnterKey {
+    /// Enter sends.
+    #[default]
+    Send,
+    /// Enter inserts a newline.
+    Newline,
+}
+
 /// User settings the daemon owns.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Settings {
@@ -429,6 +499,8 @@ pub struct Settings {
     pub notification_preview: NotificationPreview,
     /// Device type for the next login.
     pub device: DeviceKind,
+    /// The composer's Enter key.
+    pub enter_key: EnterKey,
 }
 
 /// The full state the daemon pushes first on every connection (and after a resync).

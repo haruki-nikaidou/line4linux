@@ -7,8 +7,14 @@ use gpui_component::IconNamed;
 /// An icon under `assets/icons/`, usable wherever the kit takes `impl Into<Icon>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppIcon {
+    /// Attach a file.
+    Attachment,
     /// Notifications off (muted chat).
     BellOff,
+    /// The emoji picker.
+    Emoji,
+    /// A pasted or picked image in the composer tray.
+    Image,
     /// Key changed notice.
     Key,
     /// Copy link.
@@ -23,14 +29,23 @@ pub enum AppIcon {
     Phone,
     /// Pinned chat.
     Pin,
+    /// Reply to a message.
+    Reply,
+    /// Send a message.
+    Send,
     /// The phone in login steps.
     Smartphone,
+    /// The sticker picker.
+    Sticker,
 }
 
 impl IconNamed for AppIcon {
     fn path(self) -> SharedString {
         match self {
+            AppIcon::Attachment => "icons/paperclip.svg",
             AppIcon::BellOff => "icons/bell-off.svg",
+            AppIcon::Emoji => "icons/smile.svg",
+            AppIcon::Image => "icons/image.svg",
             AppIcon::Key => "icons/key-round.svg",
             AppIcon::Link => "icons/link.svg",
             AppIcon::Lock => "icons/lock.svg",
@@ -38,7 +53,10 @@ impl IconNamed for AppIcon {
             AppIcon::PhoneMissed => "icons/phone-missed.svg",
             AppIcon::Phone => "icons/phone.svg",
             AppIcon::Pin => "icons/pin.svg",
+            AppIcon::Reply => "icons/reply.svg",
+            AppIcon::Send => "icons/send.svg",
             AppIcon::Smartphone => "icons/smartphone.svg",
+            AppIcon::Sticker => "icons/sticker.svg",
         }
         .into()
     }
@@ -53,7 +71,10 @@ mod tests {
     #[test]
     fn every_icon_is_shipped() {
         for icon in [
+            AppIcon::Attachment,
             AppIcon::BellOff,
+            AppIcon::Emoji,
+            AppIcon::Image,
             AppIcon::Key,
             AppIcon::Link,
             AppIcon::Lock,
@@ -61,7 +82,10 @@ mod tests {
             AppIcon::PhoneMissed,
             AppIcon::Phone,
             AppIcon::Pin,
+            AppIcon::Reply,
+            AppIcon::Send,
             AppIcon::Smartphone,
+            AppIcon::Sticker,
         ] {
             assert!(Assets::get(&icon.path()).is_some(), "{icon:?}");
         }

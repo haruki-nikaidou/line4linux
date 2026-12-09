@@ -266,6 +266,44 @@ impl ContentMetadata {
             .collect()
     }
 
+    /// Writes `REPLACE` and `STICON_OWNERSHIP` (the distinct product ids, in order of first
+    /// use), as linejs does (`line-api.md` §4.4); removes both when `sticons` is empty.
+    pub fn set_sticons(&mut self, sticons: &[Sticon]) {
+        if sticons.is_empty() {
+            self.0.remove(keys::REPLACE);
+            self.0.remove(keys::STICON_OWNERSHIP);
+            return;
+        }
+        let resources = sticons
+            .iter()
+            .map(|s| wire::SticonResourceOut {
+                s: s.start,
+                e: s.end,
+                product_id: &s.product_id,
+                sticon_id: &s.sticon_id,
+                version: s.version,
+                resource_type: s.resource_type.as_deref(),
+            })
+            .collect();
+        let mut products: Vec<&str> = Vec::new();
+        for sticon in sticons {
+            if !products.contains(&sticon.product_id.as_str()) {
+                products.push(&sticon.product_id);
+            }
+        }
+        let replace = wire::ReplaceOut {
+            sticon: wire::SticonRootOut { resources },
+        };
+        self.insert(
+            keys::REPLACE,
+            serde_json::to_string(&replace).expect("serializing strings to JSON cannot fail"),
+        );
+        self.insert(
+            keys::STICON_OWNERSHIP,
+            serde_json::to_string(&products).expect("serializing strings to JSON cannot fail"),
+        );
+    }
+
     /// Media and file keys (all optional).
     pub fn media(&self) -> Result<MediaInfo, MetadataError> {
         Ok(MediaInfo {
@@ -617,6 +655,31 @@ mod wire {
         pub(super) version: Option<Num>,
         pub(super) resource_type: Option<String>,
     }
+
+    #[derive(Serialize)]
+    pub(super) struct ReplaceOut<'a> {
+        pub(super) sticon: SticonRootOut<'a>,
+    }
+
+    #[derive(Serialize)]
+    pub(super) struct SticonRootOut<'a> {
+        pub(super) resources: Vec<SticonResourceOut<'a>>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    pub(super) struct SticonResourceOut<'a> {
+        #[serde(rename = "S")]
+        pub(super) s: u32,
+        #[serde(rename = "E")]
+        pub(super) e: u32,
+        pub(super) product_id: &'a str,
+        pub(super) sticon_id: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub(super) version: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub(super) resource_type: Option<&'a str>,
+    }
 }
 
 #[cfg(test)]
@@ -763,5 +826,30 @@ mod tests {
             metadata.edit().unwrap().updated_at,
             Some(Timestamp::from_millis(1_700_000_000_000))
         );
+    }
+
+    /// Written sticons read back unchanged; `STICON_OWNERSHIP` lists each product once; an
+    /// empty list removes both keys.
+    #[test]
+    fn sticons_round_trip_with_ownership() {
+        let sticon = |start, product: &str, id: &str| Sticon {
+            start,
+            end: start + 1,
+            product_id: product.into(),
+            sticon_id: id.into(),
+            version: Some(1),
+            resource_type: Some("STATIC".into()),
+        };
+        let sticons = [
+            sticon(0, "p1", "001"),
+            sticon(3, "p2", "002"),
+            sticon(5, "p1", "003"),
+        ];
+        let mut metadata = ContentMetadata::new();
+        metadata.set_sticons(&sticons);
+        assert_eq!(metadata.sticons().unwrap(), sticons);
+        assert_eq!(metadata.get(keys::STICON_OWNERSHIP), Some(r#"["p1","p2"]"#));
+        metadata.set_sticons(&[]);
+        assert!(metadata.is_empty());
     }
 }

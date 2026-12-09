@@ -8,8 +8,8 @@
 
 use line_core::{
     AppError, AppEvent, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, HistoryPage,
-    HistoryRequest, MediaFile, MediaRequest, MessageId, Mid, Outgoing, PlaintextConsent,
-    PredefinedReaction, SearchHit, SearchQuery, Settings, Snapshot,
+    HistoryRequest, MediaFile, MediaRequest, MessageId, Mid, Outgoing, PickerCatalog,
+    PlaintextConsent, PredefinedReaction, SearchHit, SearchQuery, Settings, Snapshot,
 };
 use tokio::sync::broadcast;
 
@@ -161,4 +161,9 @@ pub trait Backend: Send + Sync + 'static {
         chat: ChatId,
         consent: PlaintextConsent,
     ) -> impl Future<Output = Result<(), AppError>> + Send;
+
+    /// The sticker packages and emoji products the user can send from, in display order
+    /// (`Request::GetPicker`). Images come through [`fetch_media`](Backend::fetch_media)
+    /// with `MediaSource::Sticker` and `MediaSource::Sticon`.
+    fn picker(&self) -> impl Future<Output = Result<PickerCatalog, AppError>> + Send;
 }

@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 
 use line_core::{
     Chat, ChatId, ClientMsgId, Contact, ContactRelation, ContactStatus, ContentMetadata,
-    ContentType, DecryptFailure, E2eeState, GroupExtra, Mention, MentionTarget, Message, MessageId,
-    Mid, OutboxEntry, Outgoing, OutgoingContent, PlaintextConsent, PredefinedReaction, Profile,
-    Reaction, ReactionKind, ReadMarker, Redacted, RelatedMessage, RelationType, SealVersion,
-    SendFailure, SendState, Sticker, Timestamp, objects::content::keys,
+    ContentType, DecryptFailure, E2eeState, EmojiPackage, GroupExtra, Mention, MentionTarget,
+    Message, MessageId, Mid, OutboxEntry, Outgoing, OutgoingContent, PickerCatalog,
+    PlaintextConsent, PredefinedReaction, Profile, Reaction, ReactionKind, ReadMarker, Redacted,
+    RelatedMessage, RelationType, SealVersion, SendFailure, SendState, Sticker, StickerPackage,
+    Timestamp, objects::content::keys,
 };
 use uuid::Uuid;
 
@@ -92,6 +93,22 @@ const FILE_NAMES: [&str; 4] = [
     "見積もり_サンプル.xlsx",
     "メモ.txt",
 ];
+
+/// Invented sticker package names; the last one is animated.
+const STICKER_PACKAGES: [&str; 3] = [
+    "デモスタンプ ねこ",
+    "デモスタンプ いぬ",
+    "デモスタンプ 動く",
+];
+
+/// Stickers per demo package.
+const STICKERS_PER_PACKAGE: usize = 8;
+
+/// Invented emoji product names.
+const EMOJI_PACKAGES: [&str; 2] = ["デモ絵文字 かお", "デモ絵文字 しるし"];
+
+/// Emoji per demo product.
+const EMOJIS_PER_PACKAGE: usize = 16;
 
 /// SplitMix64 (Steele, Lea and Flood, "Fast splittable pseudorandom number generators",
 /// OOPSLA 2014), written from the published algorithm.
@@ -321,6 +338,8 @@ pub struct Fixtures {
     pub read_markers: Vec<ReadMarker>,
     /// Outbox entries left over (one failed, one waiting for plaintext consent).
     pub outbox: Vec<OutboxEntry>,
+    /// The sticker packages and emoji products offered to the composer.
+    pub picker: PickerCatalog,
 }
 
 struct ChatPlan {
@@ -785,6 +804,7 @@ impl Fixtures {
                     content: OutgoingContent::Text {
                         text: Redacted::new(text.to_owned()),
                         mentions: Vec::new(),
+                        sticons: Vec::new(),
                     },
                     reply_to: None,
                 },
@@ -810,6 +830,32 @@ impl Fixtures {
             ),
         ];
 
+        let last = STICKER_PACKAGES.len() - 1;
+        let stickers = STICKER_PACKAGES
+            .iter()
+            .enumerate()
+            .map(|(ix, name)| StickerPackage {
+                package_id: b.rng.between(1_000, 99_999).to_string(),
+                version: Some("1".into()),
+                name: (*name).to_owned(),
+                animated: ix == last,
+                stickers: (0..STICKERS_PER_PACKAGE)
+                    .map(|_| b.rng.between(100_000, 9_999_999).to_string())
+                    .collect(),
+            })
+            .collect();
+        let emojis = EMOJI_PACKAGES
+            .iter()
+            .map(|name| EmojiPackage {
+                product_id: b.rng.hex(24),
+                version: Some(1),
+                name: (*name).to_owned(),
+                emojis: (1..=EMOJIS_PER_PACKAGE)
+                    .map(|n| format!("{n:03}"))
+                    .collect(),
+            })
+            .collect();
+
         Fixtures {
             me,
             contacts,
@@ -819,6 +865,7 @@ impl Fixtures {
             messages: b.messages,
             read_markers: b.markers,
             outbox,
+            picker: PickerCatalog { stickers, emojis },
         }
     }
 

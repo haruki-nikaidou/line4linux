@@ -166,6 +166,7 @@ async fn check_session(socket: &Path) {
             content: OutgoingContent::Text {
                 text: Redacted::new("synthetic test message".to_owned()),
                 mentions: Vec::new(),
+                sticons: Vec::new(),
             },
             reply_to: None,
         }))

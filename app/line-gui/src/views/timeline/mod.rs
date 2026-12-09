@@ -1,11 +1,12 @@
-//! The timeline pane (issue #20): the selected chat's header and its messages in our own
-//! bubbles.
+//! The timeline pane (issue #20): the selected chat's header, its messages in our own
+//! bubbles, and the composer (issue #21) below them.
 //!
 //! The rows come from [`rows::build`]; a `list` with a bottom-aligned `ListState` follows the
 //! newest message (gpui-ce.md §5.3). Store changes are applied with one `splice` per rebuild
 //! ([`rows::diff`]), so a page loaded above keeps the visible rows in place and changed rows
 //! are remeasured. Scrolling to the top loads the next older page. `MarkRead` is sent only
-//! while the newest row is visible and the window is active (gpui-ce.md §8.3).
+//! while the newest row is visible and the window is active (gpui-ce.md §8.3). Files dropped
+//! anywhere on the pane go into the composer's tray.
 
 mod bubble;
 mod rows;
@@ -19,9 +20,9 @@ use std::{
 
 use chrono::Local;
 use gpui::{
-    Context, Entity, FollowMode, FontWeight, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div, list,
-    prelude::FluentBuilder as _, px,
+    AppContext as _, Context, Entity, ExternalPaths, FollowMode, FontWeight,
+    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    Styled as _, Subscription, Window, div, list, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, Sizable as _, h_flex, v_flex};
 use line_core::{
@@ -37,14 +38,16 @@ use crate::system::store::{Connection, NoticeKind, RevealMessage, Store};
 use crate::{
     strings,
     theme::{ActiveTokens as _, Tokens},
-    views::chat_list::not_sealed_badge,
+    views::{chat_list::not_sealed_badge, composer::ComposerView},
 };
 
+use bubble::ReplyHandler;
 use rows::Row;
 
 /// The pane right of the sidebar.
 pub struct TimelineView {
     store: Entity<Store>,
+    composer: Entity<ComposerView>,
     list: ListState,
     /// Rows of the shown chat, oldest first.
     rows: Rc<Vec<Row>>,
@@ -98,8 +101,10 @@ impl TimelineView {
             ),
             cx.observe_window_activation(window, |this, window, cx| this.after_layout(window, cx)),
         ];
+        let composer = cx.new(|cx| ComposerView::new(store.clone(), window, cx));
         Self {
             store,
+            composer,
             list,
             rows: Rc::default(),
             shown: None,
@@ -416,7 +421,9 @@ impl Render for TimelineView {
         };
         let store = self.store.read(cx);
         let Some(entry) = store.selected() else {
-            return pane.child(centered(strings::SELECT_CHAT));
+            return pane
+                .child(centered(strings::SELECT_CHAT))
+                .into_any_element();
         };
         let header = h_flex()
             .gap_3()
@@ -443,13 +450,17 @@ impl Render for TimelineView {
             Some(_) => {
                 let rows = self.rows.clone();
                 let pictures = self.pictures.clone();
+                let (store, chat) = (self.store.clone(), entry.chat.clone());
+                let on_reply: ReplyHandler = Rc::new(move |message, cx| {
+                    store.update(cx, |store, cx| store.reply(chat.clone(), message, cx));
+                });
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .child(
                         list(self.list.clone(), move |ix, _, cx| {
-                            bubble::render(ix, &rows[ix], &pictures, cx)
+                            bubble::render(ix, &rows[ix], &pictures, &on_reply, cx)
                         })
                         .size_full()
                         .py_2(),
@@ -477,6 +488,16 @@ impl Render for TimelineView {
             }
             None => centered(strings::LOADING_MESSAGES).into_any_element(),
         };
-        pane.child(header).child(body)
+        pane.id("timeline")
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(t.surface_hover))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                let paths = paths.paths().to_vec();
+                this.composer
+                    .update(cx, |composer, cx| composer.attach_paths(paths, cx));
+            }))
+            .child(header)
+            .child(body)
+            .child(self.composer.clone())
+            .into_any_element()
     }
 }

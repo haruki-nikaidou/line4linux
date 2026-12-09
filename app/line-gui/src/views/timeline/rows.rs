@@ -9,8 +9,9 @@ use std::{fmt, ops::Range};
 use chrono::NaiveDate;
 use gpui::SharedString;
 use line_core::{
-    ChatKind, ChatListEntry, ContentType, DecryptFailure, E2eeState, MembershipChange,
-    MentionTarget, Message, MessageId, Mid, PredefinedReaction, ReactionKind, RelationType,
+    ChatKind, ChatListEntry, ClientMsgId, ContentType, DecryptFailure, E2eeState, MembershipChange,
+    Mention, MentionTarget, Message, MessageId, Mid, OutboxEntry, OutgoingContent,
+    PredefinedReaction, ReactionKind, RelationType, SendFailure, SendState,
 };
 
 use crate::icons::AppIcon;
@@ -26,6 +27,8 @@ pub enum RowKey {
     Message(MessageId),
     /// A local notice.
     Notice(u64),
+    /// One of our messages that is not sent yet (or failed).
+    Outbox(ClientMsgId),
 }
 
 /// One timeline row.
@@ -40,7 +43,7 @@ pub struct Row {
     pub kind: RowKind,
 }
 
-/// The two shapes of rows.
+/// The shapes of rows.
 #[derive(Clone, PartialEq)]
 pub enum RowKind {
     /// A message bubble.
@@ -54,6 +57,36 @@ pub enum RowKind {
         /// A second, smaller line.
         detail: Option<SharedString>,
     },
+    /// Our message in the outbox, below every message.
+    Outgoing(Box<OutgoingRow>),
+}
+
+/// One of our messages the daemon has not sent yet, or that failed.
+#[derive(Clone, PartialEq)]
+pub struct OutgoingRow {
+    /// The outbox entry.
+    pub client_msg_id: ClientMsgId,
+    /// When it was queued.
+    pub time: SharedString,
+    /// The bubble's content.
+    pub content: Content,
+    /// The quoted message of a reply.
+    pub reply: Option<Quote>,
+    /// Where it is.
+    pub status: OutboxStatus,
+}
+
+/// Where an outgoing message is, as the row says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutboxStatus {
+    /// Waiting in the queue.
+    Queued,
+    /// Being sent.
+    Sending,
+    /// Waiting for the plaintext answer.
+    AwaitingConsent,
+    /// Failed, with why; resent by hand only.
+    Failed(SharedString),
 }
 
 /// A message bubble.
@@ -222,7 +255,7 @@ pub fn build(store: &Store, entry: &ChatListEntry, today: NaiveDate) -> Vec<Row>
             );
             previous_sender = match &kind {
                 RowKind::Message(_) => Some(&message.from),
-                RowKind::System { .. } => None,
+                RowKind::System { .. } | RowKind::Outgoing(_) => None,
             };
             (RowKey::Message(message.id), kind)
         } else {
@@ -232,7 +265,125 @@ pub fn build(store: &Store, entry: &ChatListEntry, today: NaiveDate) -> Vec<Row>
         };
         rows.push(Row { key, date, kind });
     }
+    let me = store.me();
+    for entry_out in store.outbox(&entry.chat) {
+        let Some((row, at)) = outgoing_row(store, entry, timeline.messages(), entry_out, me) else {
+            continue;
+        };
+        let day = format::day(at);
+        let date = (day != last_day)
+            .then(|| day.map(|day| SharedString::from(format::date_separator(day, today))))
+            .flatten();
+        last_day = day;
+        rows.push(Row {
+            key: RowKey::Outbox(row.client_msg_id),
+            date,
+            kind: RowKind::Outgoing(Box::new(row)),
+        });
+    }
     rows
+}
+
+/// The row of an outbox entry and the time it was queued; `None` once it is sent (its
+/// server copy is a message row already).
+fn outgoing_row(
+    store: &Store,
+    entry: &ChatListEntry,
+    loaded: &[Message],
+    outbox: &OutboxEntry,
+    me: Option<&Mid>,
+) -> Option<(OutgoingRow, line_core::Timestamp)> {
+    let status = match outbox.state {
+        SendState::Queued => OutboxStatus::Queued,
+        SendState::Sending => OutboxStatus::Sending,
+        SendState::AwaitingConsent => OutboxStatus::AwaitingConsent,
+        SendState::Sent { .. } => return None,
+        SendState::Failed { reason } => OutboxStatus::Failed(send_failure(reason)),
+    };
+    let label = |text: String| Content::Label {
+        icon: None,
+        text: text.into(),
+    };
+    let file_label = |base: &str, path: &std::path::Path| match path.file_name() {
+        Some(name) => format!("{base}: {}", name.to_string_lossy()),
+        None => base.to_owned(),
+    };
+    let content = match &outbox.outgoing.content {
+        OutgoingContent::Text { text, mentions, .. } => text_content(text.expose(), mentions, me),
+        OutgoingContent::Sticker(sticker) => label(
+            sticker
+                .text
+                .clone()
+                .unwrap_or_else(|| strings::PREVIEW_STICKER.to_owned()),
+        ),
+        OutgoingContent::Image { path } => label(file_label(strings::PREVIEW_IMAGE, path)),
+        OutgoingContent::Video { path } => label(file_label(strings::PREVIEW_VIDEO, path)),
+        OutgoingContent::Audio { path } => label(file_label(strings::PREVIEW_AUDIO, path)),
+        OutgoingContent::File { path } => label(file_label(strings::PREVIEW_FILE, path)),
+    };
+    let row = OutgoingRow {
+        client_msg_id: outbox.outgoing.client_msg_id,
+        time: format::clock(outbox.queued_at).into(),
+        content,
+        reply: outbox
+            .outgoing
+            .reply_to
+            .map(|id| quote(store, entry, loaded, id)),
+        status,
+    };
+    Some((row, outbox.queued_at))
+}
+
+/// Why a send failed, one text per case.
+fn send_failure(reason: SendFailure) -> SharedString {
+    match reason {
+        SendFailure::PlaintextRefused => strings::SEND_FAILURE_PLAINTEXT.into(),
+        SendFailure::RateLimited => strings::SEND_FAILURE_RATE_LIMITED.into(),
+        SendFailure::Network => strings::SEND_FAILURE_NETWORK.into(),
+        SendFailure::MediaUnreadable => strings::SEND_FAILURE_MEDIA.into(),
+        SendFailure::Rejected { code } => strings::send_rejected(code).into(),
+    }
+}
+
+/// The quote of the message `id` above a reply.
+fn quote(store: &Store, entry: &ChatListEntry, loaded: &[Message], id: MessageId) -> Quote {
+    match loaded.iter().find(|m| m.id == id) {
+        Some(quoted) => Quote {
+            sender: Some(name(store, entry, &quoted.from)),
+            body: if quoted.unsent {
+                strings::UNSENT.into()
+            } else if matches!(quoted.e2ee, E2eeState::CannotDecrypt { .. }) {
+                strings::UNDECRYPTABLE.into()
+            } else {
+                format::body(quoted.content_type, quoted.text.as_ref()).into()
+            },
+        },
+        None => Quote {
+            sender: None,
+            body: strings::REPLY_NOT_LOADED.into(),
+        },
+    }
+}
+
+/// A text bubble with its links and mentions.
+fn text_content(text: &str, mentions: &[Mention], me: Option<&Mid>) -> Content {
+    let mut spans: Vec<(Range<usize>, Span)> = text::find_links(text)
+        .into_iter()
+        .map(|range| (range, Span::Link))
+        .collect();
+    for mention in mentions {
+        if let Some(range) = mention.byte_range(text) {
+            let of_me = match &mention.target {
+                MentionTarget::All => true,
+                MentionTarget::User(mid) => Some(mid) == me,
+            };
+            spans.push((range, Span::Mention { of_me }));
+        }
+    }
+    Content::Text {
+        text: text.to_owned().into(),
+        spans: text::disjoint(spans),
+    }
 }
 
 fn name(store: &Store, entry: &ChatListEntry, mid: &Mid) -> SharedString {
@@ -278,22 +429,7 @@ fn message_row(
     let reply = message
         .related
         .filter(|related| related.relation == RelationType::Reply)
-        .map(|related| match loaded.iter().find(|m| m.id == related.id) {
-            Some(quoted) => Quote {
-                sender: Some(name(store, entry, &quoted.from)),
-                body: if quoted.unsent {
-                    strings::UNSENT.into()
-                } else if matches!(quoted.e2ee, E2eeState::CannotDecrypt { .. }) {
-                    strings::UNDECRYPTABLE.into()
-                } else {
-                    format::body(quoted.content_type, quoted.text.as_ref()).into()
-                },
-            },
-            None => Quote {
-                sender: None,
-                body: strings::REPLY_NOT_LOADED.into(),
-            },
-        });
+        .map(|related| quote(store, entry, loaded, related.id));
     RowKind::Message(Box::new(MessageRow {
         id: message.id,
         own,
@@ -324,26 +460,11 @@ fn content(message: &Message, me: Option<&Mid>) -> Content {
     };
     match message.content_type {
         ContentType::Text => match &message.text {
-            Some(text) => {
-                let text = text.expose();
-                let mut spans: Vec<(Range<usize>, Span)> = text::find_links(text)
-                    .into_iter()
-                    .map(|range| (range, Span::Link))
-                    .collect();
-                for mention in message.metadata.mentions().unwrap_or_default() {
-                    if let Some(range) = mention.byte_range(text) {
-                        let of_me = match &mention.target {
-                            MentionTarget::All => true,
-                            MentionTarget::User(mid) => Some(mid) == me,
-                        };
-                        spans.push((range, Span::Mention { of_me }));
-                    }
-                }
-                Content::Text {
-                    text: text.clone().into(),
-                    spans: text::disjoint(spans),
-                }
-            }
+            Some(text) => text_content(
+                text.expose(),
+                &message.metadata.mentions().unwrap_or_default(),
+                me,
+            ),
             None => Content::Undecryptable(strings::UNDECRYPTABLE.into()),
         },
         ContentType::Sticker => label(
@@ -516,14 +637,16 @@ mod tests {
 
     /// A group timeline: sender names only on the first bubble of a run, a notice merged by
     /// time, a read count under our message, a reply quote, the unsent and undecryptable
-    /// states, and one date header.
+    /// states, one date header, and our failed send last (the one already sent is not
+    /// shown twice).
     #[gpui::test]
     fn builds_group_rows(cx: &mut gpui::TestAppContext) {
         use chrono::{Local, TimeZone as _};
         use gpui::AppContext as _;
         use line_core::{
-            AppEvent, ChatEncryption, ChatId, ContentMetadata, DaemonState, DomainEvent,
-            HistoryPage, Profile, Redacted, RelatedMessage, SessionState, Snapshot, Timestamp,
+            AppEvent, ChatEncryption, ChatId, ClientMsgId, ContentMetadata, DaemonState,
+            DomainEvent, HistoryPage, Outgoing, Profile, Redacted, RelatedMessage, SessionState,
+            Snapshot, Timestamp,
         };
 
         use crate::system::store::StoreEvent;
@@ -576,6 +699,32 @@ mod tests {
         sealed.e2ee = E2eeState::CannotDecrypt {
             reason: DecryptFailure::UnknownKeyId,
         };
+        let outbox_entry = |minute: i64, state| OutboxEntry {
+            outgoing: Outgoing {
+                client_msg_id: ClientMsgId::new_random(),
+                chat: chat.clone(),
+                content: OutgoingContent::Text {
+                    text: Redacted::new("再送して".into()),
+                    mentions: Vec::new(),
+                    sticons: Vec::new(),
+                },
+                reply_to: Some(MessageId::new(2).unwrap()),
+            },
+            queued_at: at(minute),
+            state,
+        };
+        let failed = outbox_entry(
+            7,
+            SendState::Failed {
+                reason: SendFailure::Network,
+            },
+        );
+        let sent = outbox_entry(
+            8,
+            SendState::Sent {
+                id: MessageId::new(99).unwrap(),
+            },
+        );
 
         let store = cx.new(|_| Store::default());
         store.update(cx, |store, cx| {
@@ -592,6 +741,7 @@ mod tests {
                     ..DaemonState::default()
                 },
                 chats: vec![entry.clone()],
+                outbox: vec![failed.clone(), sent],
                 ..Snapshot::default()
             };
             store.apply_batch(
@@ -632,13 +782,22 @@ mod tests {
         let id = |n| RowKey::Message(MessageId::new(n).unwrap());
         assert_eq!(
             keys,
-            [id(1), id(2), RowKey::Notice(0), id(3), id(4), id(5), id(6)]
+            [
+                id(1),
+                id(2),
+                RowKey::Notice(0),
+                id(3),
+                id(4),
+                id(5),
+                id(6),
+                RowKey::Outbox(failed.outgoing.client_msg_id)
+            ]
         );
         assert_eq!(rows[0].date.as_deref(), Some("今日"));
         assert!(rows[1..].iter().all(|row| row.date.is_none()));
         let bubble = |ix: usize| match &rows[ix].kind {
             RowKind::Message(message) => message.as_ref().clone(),
-            RowKind::System { .. } => panic!("row {ix} is not a bubble"),
+            _ => panic!("row {ix} is not a bubble"),
         };
         // Unknown senders are named as such until their contact arrives.
         assert_eq!(
@@ -663,6 +822,17 @@ mod tests {
         assert_eq!(
             bubble(6).content,
             Content::Undecryptable(strings::DECRYPT_UNKNOWN_KEY.into())
+        );
+        let RowKind::Outgoing(outgoing) = &rows[7].kind else {
+            panic!("the last row is not the outbox entry");
+        };
+        assert_eq!(
+            outgoing.status,
+            OutboxStatus::Failed(strings::SEND_FAILURE_NETWORK.into())
+        );
+        assert_eq!(
+            outgoing.reply.as_ref().map(|quote| quote.body.clone()),
+            Some("二".into())
         );
     }
 

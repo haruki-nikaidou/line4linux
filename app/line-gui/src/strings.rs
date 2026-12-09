@@ -483,3 +483,119 @@ pub const LOGOUT_DESCRIPTION: &str =
 
 /// The logout request failed.
 pub const LOGOUT_FAILED: &str = "ログアウトできませんでした";
+
+/// Message context menu: reply to the message.
+pub const REPLY: &str = "返信";
+
+/// Placeholder of the composer's text area.
+pub const COMPOSER_PLACEHOLDER: &str = "メッセージを入力";
+
+/// Send button tooltip.
+pub const SEND: &str = "送信";
+
+/// Tooltip of the composer's attachment menu button.
+pub const ATTACH: &str = "ファイルを添付";
+
+/// Attachment menu: open the file picker.
+pub const ATTACH_FILE: &str = "ファイルを選択…";
+
+/// Title of the portal file picker.
+pub const FILE_PICKER_TITLE: &str = "送信するファイルを選択";
+
+/// The portal file picker could not be opened (no xdg-desktop-portal FileChooser).
+pub const FILE_PICKER_FAILED: &str = "ファイル選択ダイアログを開けませんでした";
+
+/// Attachment menu: Enter sends (unchecked: Enter inserts a newline, Ctrl+Enter sends).
+pub const ENTER_SENDS: &str = "Enter キーで送信";
+
+/// Sticker picker button and tooltip.
+pub const STICKERS: &str = "スタンプ";
+
+/// Emoji picker button tooltip, and the label of an emoji whose image is not loaded.
+pub const EMOJI: &str = "絵文字";
+
+/// The daemon could not list stickers and emoji.
+pub const PICKER_FAILED: &str = "スタンプと絵文字を読み込めませんでした";
+
+/// No sticker package to send from.
+pub const NO_STICKERS: &str = "使えるスタンプはありません";
+
+/// No emoji product to type from.
+pub const NO_EMOJI: &str = "使える絵文字はありません";
+
+/// Tray label of an image pasted into the composer.
+pub const PASTED_IMAGE: &str = "貼り付けた画像";
+
+/// Mention candidate for everyone in the chat.
+pub const MENTION_ALL: &str = "全員";
+
+/// Heading of the reply bar above the composer.
+pub fn reply_to(name: &str) -> String {
+    format!("{name}さんへの返信")
+}
+
+/// Tooltip of the button that closes the reply bar.
+pub const CANCEL_REPLY: &str = "返信をやめる";
+
+/// Tooltip of the button that takes a file out of the composer tray.
+pub const REMOVE_ATTACHMENT: &str = "添付をやめる";
+
+/// A send request did not reach the daemon's queue.
+pub const SEND_FAILED: &str = "メッセージを送信できませんでした";
+
+/// A pasted image could not be saved for sending.
+pub const PASTE_FAILED: &str = "貼り付けた画像を送信用に保存できませんでした";
+
+/// Title of the once-per-chat plaintext question (owner decision 2026-12-03).
+pub const CONSENT_TITLE: &str = "暗号化せずに送信しますか？";
+
+/// Body of the plaintext question.
+pub const CONSENT_BODY: &str = "このトークでは相手が Letter Sealing（エンドツーエンド暗号化）を使えないため、メッセージは暗号化されずに送信されます。この確認はトークごとに一度だけ表示され、このトークにはこの後も「暗号化されていません」と表示されます。";
+
+/// Plaintext question: send without encryption.
+pub const CONSENT_SEND: &str = "暗号化せずに送信";
+
+/// Plaintext question: do not send.
+pub const CONSENT_REFUSE: &str = "送信しない";
+
+/// The plaintext answer could not be saved; the question comes again.
+pub const CONSENT_FAILED: &str = "回答を保存できませんでした";
+
+/// Outbox row: waiting in the queue.
+pub const OUTBOX_QUEUED: &str = "送信待ち";
+
+/// Outbox row: being sent.
+pub const OUTBOX_SENDING: &str = "送信中…";
+
+/// Outbox row: waiting for the plaintext answer.
+pub const OUTBOX_AWAITING_CONSENT: &str = "暗号化せずに送るかの確認待ち";
+
+/// Outbox row: the send failed (manual resend only).
+pub const OUTBOX_FAILED: &str = "送信できませんでした";
+
+/// Why a send failed: plaintext refused for this chat.
+pub const SEND_FAILURE_PLAINTEXT: &str = "暗号化できないトークのため送信しませんでした";
+
+/// Why a send failed: rate limited.
+pub const SEND_FAILURE_RATE_LIMITED: &str =
+    "送信が制限されています。しばらく待ってから再送してください";
+
+/// Why a send failed: no network.
+pub const SEND_FAILURE_NETWORK: &str = "ネットワークに接続できませんでした";
+
+/// Why a send failed: the local file could not be read.
+pub const SEND_FAILURE_MEDIA: &str = "ファイルを読み込めませんでした";
+
+/// Why a send failed: the server refused it with a code.
+pub fn send_rejected(code: i32) -> String {
+    format!("サーバーに拒否されました（エラーコード {code}）")
+}
+
+/// Outbox row button: send a failed message again.
+pub const RESEND: &str = "再送";
+
+/// Outbox row button: drop an unsent message.
+pub const DISCARD: &str = "削除";
+
+/// A resend or discard request failed.
+pub const OUTBOX_ACTION_FAILED: &str = "操作できませんでした";

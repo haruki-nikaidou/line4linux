@@ -126,6 +126,19 @@ fn start(
     install(cx);
 }
 
+/// Installs the kit and the default light theme without touching the theme file, for view
+/// tests.
+#[cfg(test)]
+pub fn init_for_tests(cx: &mut App) {
+    gpui_component::init(cx);
+    start(
+        ThemeConfig::default(),
+        WindowAppearance::Light,
+        "Noto Sans CJK JP".into(),
+        cx,
+    );
+}
+
 /// Follows the system appearance; only `mode = "system"` changes palette.
 pub fn set_appearance(appearance: WindowAppearance, cx: &mut App) {
     let theme = cx.global_mut::<AppTheme>();

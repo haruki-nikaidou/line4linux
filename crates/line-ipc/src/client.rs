@@ -12,8 +12,8 @@ use std::path::Path;
 use futures::{SinkExt, StreamExt};
 use line_core::{
     AppError, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, HistoryPage, HistoryRequest,
-    MediaFile, MediaRequest, MessageId, Mid, Outgoing, PlaintextConsent, PredefinedReaction,
-    SearchHit, SearchQuery, Settings,
+    MediaFile, MediaRequest, MessageId, Mid, Outgoing, PickerCatalog, PlaintextConsent,
+    PredefinedReaction, SearchHit, SearchQuery, Settings,
 };
 use tokio::net::UnixStream;
 use tokio::sync::{mpsc, oneshot};
@@ -368,6 +368,14 @@ impl Client {
     ) -> Result<(), RequestError> {
         self.done(Request::SetPlaintextConsent { chat, consent })
             .await
+    }
+
+    /// [`Request::GetPicker`].
+    pub async fn picker(&self) -> Result<PickerCatalog, RequestError> {
+        expect!(
+            self.request(Request::GetPicker).await,
+            Response::Picker(catalog) => catalog
+        )
     }
 
     /// [`Request::ActivateGui`].

@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use line_core::{
     AppError, AppEvent, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, HistoryPage,
-    HistoryRequest, MediaFile, MediaRequest, MessageId, Mid, Outgoing, PlaintextConsent,
-    PredefinedReaction, SearchHit, SearchQuery, Settings, Snapshot,
+    HistoryRequest, MediaFile, MediaRequest, MessageId, Mid, Outgoing, PickerCatalog,
+    PlaintextConsent, PredefinedReaction, SearchHit, SearchQuery, Settings, Snapshot,
 };
 
 /// One postcard-encoded frame.
@@ -145,6 +145,8 @@ pub enum Request {
         /// Chat to open.
         chat: Option<ChatId>,
     },
+    /// The stickers and emoji the composer offers → [`Response::Picker`].
+    GetPicker,
 }
 
 /// Successful results.
@@ -166,6 +168,8 @@ pub enum Response {
     SearchHits(Vec<SearchHit>),
     /// Settings.
     Settings(Settings),
+    /// The sticker and emoji catalogue.
+    Picker(PickerCatalog),
 }
 
 /// Pushed state. `seq` semantics:

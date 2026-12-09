@@ -197,6 +197,7 @@ mod tests {
                             end: 4,
                             target: MentionTarget::All,
                         }],
+                        sticons: Vec::new(),
                     },
                     reply_to: Some(id),
                 }),
