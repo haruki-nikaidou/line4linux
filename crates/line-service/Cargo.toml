@@ -24,7 +24,7 @@ png = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
-# Only `tests/sqlcipher.rs` uses sqlx in M1 (no storage implementation yet).
+# Only `tests/sqlcipher.rs` uses sqlx until the SQLCipher store lands in M3.
 sqlx.workspace = true
 # Not used directly: turns on `bundled-sqlcipher` for sqlx's libsqlite3-sys through feature unification.
 libsqlite3-sys.workspace = true

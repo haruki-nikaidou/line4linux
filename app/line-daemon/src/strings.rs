@@ -26,8 +26,10 @@ pub const HELP_DEMO_SCENARIO: &str = "\
   login-not-allowed  スマートフォンでログインが許可されていません
   login-upgrade      LINE のバージョン設定の更新が必要です
   login-error        ネットワークエラーでログインに失敗します
+  login-rejected     サーバーがエラーコード付きでログインを拒否します
   no-keyring         鍵リング（Secret Service）がありません
   locked-keyring     鍵リングがロックされています
+  unlock-dismissed   鍵リングがロックされ、最初のロック解除はキャンセルされます
   kicked             ログイン済み、20 秒後に別の PC でログインされます";
 
 /// `--help` in `--help`.
@@ -42,8 +44,10 @@ pub const UNKNOWN_ARGUMENT: &str = "不明な引数です:";
 /// An option without its value; followed by the option.
 pub const MISSING_VALUE: &str = "値が指定されていません:";
 
-/// A value the option does not accept; followed by the value and the option.
-pub const INVALID_VALUE: &str = "使用できない値です:";
+/// A value the option does not accept.
+pub fn invalid_value(value: &str, argument: &str) -> String {
+    format!("使用できない値です: {value}（{argument}）")
+}
 
 /// Any other usage error.
 pub const INVALID_ARGUMENTS: &str = "引数が正しくありません。";
@@ -58,7 +62,7 @@ pub const ALREADY_RUNNING: &str = "line-daemon はすでに起動しています
 pub const SOCKET_IN_USE: &str = "デーモンのソケットは別のプロセスが使用しています。\
 systemd のソケットユニットが有効な場合は systemctl --user で起動してください。";
 
-/// Started without `--demo` before the LINE engine exists (milestone M1).
+/// Started without `--demo` before the LINE engine exists (milestone M3).
 pub const NO_ENGINE: &str = "LINE への接続機能はまだ実装されていません。\
 現在は --demo（デモバックエンド）のみ使用できます。";
 

@@ -29,7 +29,7 @@ pub enum StartError {
         /// The socket.
         socket: PathBuf,
     },
-    /// No `--demo`: milestone M1 has no LINE engine yet.
+    /// No `--demo`: there is no LINE engine until milestone M3.
     NoEngine,
 }
 

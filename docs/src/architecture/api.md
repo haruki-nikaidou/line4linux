@@ -2,7 +2,7 @@
 
 `line-api` is the typed LINE service surface the engine (`line-service`) consumes: login, token
 refresh and logout, the TalkService/SyncService calls, and the E2EE key RPCs, plus `ApiError`, the
-one error type they return. Code: `crates/line-api/src/`. In milestone M1 the crate holds the
+one error type they return. Code: `crates/line-api/src/`. Until milestone M3 the crate holds the
 contract and a scripted fake; the implementations over the byte-level
 [`RpcTransport`](transport.md) are milestone M3 (issues
 [#34](https://github.com/haruki-nikaidou/line4linux/issues/34)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)).

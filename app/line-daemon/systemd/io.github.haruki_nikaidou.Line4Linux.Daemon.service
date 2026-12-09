@@ -2,7 +2,7 @@
 # docs/src/architecture/README.md). Same base name as the .socket unit, so socket
 # activation finds it without Service=.
 #
-# Milestone M1 has no LINE engine yet: line-daemon without --demo exits with status 64.
+# There is no LINE engine until milestone M3: line-daemon without --demo exits with status 64.
 # To run the demo backend under systemd, add a drop-in (systemctl --user edit):
 #   [Service]
 #   ExecStart=

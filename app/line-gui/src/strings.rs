@@ -253,6 +253,12 @@ pub const PM: &str = "午後";
 /// Time label for yesterday.
 pub const YESTERDAY: &str = "昨日";
 
+/// Weekday names, Sunday first, for `M/d(曜)`.
+pub const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+
+/// Separator between the duration and the size of an audio or file attachment.
+pub const DETAIL_SEPARATOR: &str = " ・ ";
+
 /// Preview of a message its sender unsent (the local copy is kept).
 pub const PREVIEW_UNSENT: &str = "メッセージの送信を取り消しました";
 

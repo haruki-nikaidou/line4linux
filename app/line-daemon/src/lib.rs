@@ -5,8 +5,8 @@
 //! self-bound, 0600) → Backend → `READY=1` → serve until SIGTERM/SIGINT or the tray's 終了 →
 //! `STOPPING=1`, close clients, remove a self-bound socket, release the lock.
 //!
-//! The binary is generic over [`Backend`]: [`serve`] takes any implementation. In
-//! milestone M1 only `--demo` (`DemoBackend`) exists; without it the daemon exits with
+//! The binary is generic over [`Backend`]: [`serve`] takes any implementation. Until
+//! milestone M3 only `--demo` (`DemoBackend`) exists; without it the daemon exits with
 //! [`StartError::NoEngine`].
 
 pub mod adapter;

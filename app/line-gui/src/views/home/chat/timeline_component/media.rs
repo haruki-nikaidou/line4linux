@@ -308,7 +308,12 @@ pub fn attachment(ix: usize, media: &Media, cx: &mut App) -> AnyElement {
                         .min_w_0()
                         .child(div().truncate().child(title))
                         .when(!detail.is_empty(), |this| {
-                            this.child(div().text_xs().opacity(0.8).child(detail.join(" ・ ")))
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .opacity(0.8)
+                                    .child(detail.join(strings::DETAIL_SEPARATOR)),
+                            )
                         })
                         .when(expired, |this| {
                             this.child(div().text_xs().opacity(0.8).child(strings::MEDIA_EXPIRED))

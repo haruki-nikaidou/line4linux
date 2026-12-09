@@ -59,6 +59,9 @@ pub struct DemoConfig {
     pub start_logged_in: bool,
     /// Initial keyring state, to show the `NoSecretService` and `NeedsUnlock` flows.
     pub keyring: KeyringState,
+    /// The first `unlock_keyring` fails as if the user dismissed the prompt
+    /// (`AppError::KeyringLocked`); later ones unlock. Only matters in `NeedsUnlock`.
+    pub dismiss_first_unlock: bool,
     /// How the scripted login ends: `None` logs in; a failure ends the attempt with
     /// `LoginStep::Error` after the QR step, or after the PIN step for `Timeout` (the PIN
     /// expired). `UpgradeRequired` also moves the session to `SessionState::UpgradeRequired`.
@@ -84,6 +87,7 @@ impl DemoConfig {
             step_delay: Self::DEFAULT_STEP_DELAY,
             start_logged_in: true,
             keyring: KeyringState::Ready,
+            dismiss_first_unlock: false,
             login_failure: None,
             kick_after: None,
         }
@@ -202,6 +206,7 @@ impl DemoBackend {
         fill.await.expect("the in-memory store does not fail");
 
         let keyring = FakeSecretStore::new(config.keyring);
+        keyring.dismiss_unlock(config.dismiss_first_unlock);
         let account = AccountId::from_uuid(account_uuid(config.seed));
         let logged_in = config.start_logged_in && config.keyring == KeyringState::Ready;
         if logged_in {
@@ -1296,7 +1301,12 @@ impl Backend for DemoBackend {
     async fn unlock_keyring(&self) -> Result<(), AppError> {
         let s = &self.shared;
         let before = s.keyring.state().await;
-        s.keyring.unlock().await?;
+        let unlocked = s.keyring.unlock().await;
+        if unlocked == Err(SecretError::Dismissed) {
+            // Only the first prompt is dismissed (`DemoConfig::dismiss_first_unlock`).
+            s.keyring.dismiss_unlock(false);
+        }
+        unlocked?;
         let after = s.keyring.state().await;
         if before != after {
             s.emit(AppEvent::Keyring(after));
@@ -2153,6 +2163,25 @@ mod tests {
         assert_eq!(next(&mut rx).await, AppEvent::Keyring(KeyringState::Ready));
         assert_eq!(locked.snapshot().await.state.keyring, KeyringState::Ready);
         locked.start_login().await.unwrap();
+
+        let (dismissed, _d3) = backend_with(16, |c| {
+            c.keyring = KeyringState::NeedsUnlock;
+            c.dismiss_first_unlock = true;
+        })
+        .await;
+        assert_eq!(
+            dismissed.unlock_keyring().await,
+            Err(AppError::KeyringLocked)
+        );
+        assert_eq!(
+            dismissed.snapshot().await.state.keyring,
+            KeyringState::NeedsUnlock
+        );
+        dismissed.unlock_keyring().await.unwrap();
+        assert_eq!(
+            dismissed.snapshot().await.state.keyring,
+            KeyringState::Ready
+        );
     }
 
     /// Every scripted login failure ends the attempt by itself (no retry) and needs a new
@@ -2163,6 +2192,7 @@ mod tests {
             (LoginFailure::Timeout, true),
             (LoginFailure::QrRejected { code: 3 }, false),
             (LoginFailure::Network, false),
+            (LoginFailure::Rejected { code: 20 }, false),
             (LoginFailure::UpgradeRequired, false),
         ] {
             let (demo, _dir) = backend_with(20, |c| {

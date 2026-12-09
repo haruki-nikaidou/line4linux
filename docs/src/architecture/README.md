@@ -123,8 +123,10 @@ cannot run next to a real daemon in the same runtime directory.
 `--demo-scenario NAME` (implies `--demo`) picks where the demo starts, so every login and session
 screen of the GUI can be reached: `logged-in` (the default), `logged-out`, `login-timeout` (the PIN
 expires), `login-not-allowed` (QR-login code 3), `login-upgrade`, `login-error` (network),
-`no-keyring`, `locked-keyring`, and `kicked` (another PC client takes the login slot 20 s after each
-login). The scenarios only set `DemoConfig` fields ([line-service contracts](service.md)).
+`login-rejected` (`TalkException` code 20), `no-keyring`, `locked-keyring`, `unlock-dismissed`
+(the first unlock prompt is dismissed, the next one unlocks), and `kicked` (another PC client
+takes the login slot 20 s after each login). The scenarios only set `DemoConfig` fields
+([line-service contracts](service.md)).
 
 ### As built (`app/line-daemon`)
 
@@ -188,8 +190,9 @@ Details the steps above leave open:
   Backend and release the lock. The tray's 「終了」 first publishes `Event::Quit` and waits up to
   2 s for the GUIs to disconnect, then stops the same way with exit status 0, so systemd does not
   restart the service; the socket unit starts it again when a GUI next connects.
-- **Exit codes.** 64: usage error, or no `--demo` while M1 has no engine. 75: another instance
-  holds the lock or the socket. The service unit lists both in `RestartPreventExitStatus=`.
+- **Exit codes.** 64: usage error, or no `--demo` while there is no engine (until M3). 75:
+  another instance holds the lock or the socket. The service unit lists both in
+  `RestartPreventExitStatus=`.
   Messages for these cases are Japanese (`strings.rs`); the log line is English.
 - **Units.** `app/line-daemon/systemd/` contains the units from
   [linux-platform.md §5.1](../prepare/linux-platform.md#51-units-proposal). They keep only the

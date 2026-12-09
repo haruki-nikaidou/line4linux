@@ -15,8 +15,9 @@ An unofficial [LINE](https://line.me/) messenger client for Linux, written in Ru
 **Status:** pre-alpha. The research phase is complete
 ([`docs/src/prepare/`](docs/src/prepare/README.md)). Milestone M1 is done: every crate
 boundary has a documented contract ([`docs/src/architecture/`](docs/src/architecture/README.md))
-and an in-memory fake, and `line-daemon --demo` serves synthetic chats to `line-gui`. There is
-no LINE engine yet, so the daemon only runs with `--demo`.
+and an in-memory fake, and `line-daemon --demo` serves synthetic chats to `line-gui`.
+Milestone M2 is done: the whole UI works against that demo backend. There is no LINE engine
+yet (milestone M3), so the daemon only runs with `--demo`.
 
 ## Key ideas
 

@@ -8,9 +8,6 @@ use line_core::{
 
 use crate::strings;
 
-/// Weekday names, Sunday first, for `M/d(曜)`.
-const WEEKDAYS: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
-
 /// The one-line preview of the last message in a chat.
 pub fn preview(message: &MessagePreview) -> String {
     if message.unsent {
@@ -160,7 +157,7 @@ pub fn file_size(bytes: u64) -> String {
 }
 
 fn weekday(day: NaiveDate) -> &'static str {
-    WEEKDAYS[day.weekday().num_days_from_sunday() as usize]
+    strings::WEEKDAYS[day.weekday().num_days_from_sunday() as usize]
 }
 
 #[cfg(test)]

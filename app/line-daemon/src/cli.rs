@@ -39,10 +39,15 @@ pub enum DemoScenario {
     LoginUpgrade,
     /// Logged out; the login fails with a network error (`login-error`).
     LoginError,
+    /// Logged out; the server refuses the login with a `TalkException` code
+    /// (`login-rejected`, [`DemoScenario::REJECTED_CODE`]).
+    LoginRejected,
     /// No Secret Service provider (`no-keyring`).
     NoKeyring,
     /// The keyring is locked (`locked-keyring`).
     LockedKeyring,
+    /// The keyring is locked and the first unlock prompt is dismissed (`unlock-dismissed`).
+    UnlockDismissed,
     /// Logged in, then signed out by another PC client after [`DemoScenario::KICK_AFTER`]
     /// (`kicked`).
     Kicked,
@@ -51,6 +56,9 @@ pub enum DemoScenario {
 impl DemoScenario {
     /// How long the `kicked` scenario's sessions last.
     pub const KICK_AFTER: Duration = Duration::from_secs(20);
+    /// `TalkException` code of the `login-rejected` scenario: `INTERNAL_ERROR` (line-api.md
+    /// §6.2).
+    pub const REJECTED_CODE: i32 = 20;
 
     /// Adjusts the default demo configuration to this scenario.
     pub fn configure(self, config: &mut DemoConfig) {
@@ -61,13 +69,19 @@ impl DemoScenario {
             DemoScenario::LoginNotAllowed => Some(LoginFailure::QrRejected { code: 3 }),
             DemoScenario::LoginUpgrade => Some(LoginFailure::UpgradeRequired),
             DemoScenario::LoginError => Some(LoginFailure::Network),
+            DemoScenario::LoginRejected => Some(LoginFailure::Rejected {
+                code: Self::REJECTED_CODE,
+            }),
             _ => None,
         };
         config.keyring = match self {
             DemoScenario::NoKeyring => KeyringState::NoSecretService,
-            DemoScenario::LockedKeyring => KeyringState::NeedsUnlock,
+            DemoScenario::LockedKeyring | DemoScenario::UnlockDismissed => {
+                KeyringState::NeedsUnlock
+            }
             _ => KeyringState::Ready,
         };
+        config.dismiss_first_unlock = self == DemoScenario::UnlockDismissed;
         config.kick_after = (self == DemoScenario::Kicked).then_some(Self::KICK_AFTER);
     }
 }
@@ -147,9 +161,7 @@ fn usage_error(error: &clap::Error) -> String {
             format!("{} {argument}", strings::UNKNOWN_ARGUMENT)
         }
         (_, Some(argument), Some("")) => format!("{} {argument}", strings::MISSING_VALUE),
-        (_, Some(argument), Some(value)) => {
-            format!("{} {value}（{argument}）", strings::INVALID_VALUE)
-        }
+        (_, Some(argument), Some(value)) => strings::invalid_value(value, argument),
         _ => strings::INVALID_ARGUMENTS.to_owned(),
     }
 }
@@ -196,7 +208,7 @@ mod tests {
         );
         assert_eq!(
             error(&["--demo=yes"]).1,
-            format!("{} yes（--demo）", strings::INVALID_VALUE)
+            strings::invalid_value("yes", "--demo")
         );
     }
 
@@ -217,11 +229,20 @@ mod tests {
         let argument = format!("--demo-scenario <{}>", strings::SCENARIO_VALUE);
         assert_eq!(
             error(&["--demo-scenario=nope"]).1,
-            format!("{} nope（{argument}）", strings::INVALID_VALUE)
+            strings::invalid_value("nope", &argument)
         );
         assert_eq!(
             error(&["--demo-scenario"]).1,
             format!("{} {argument}", strings::MISSING_VALUE)
         );
+    }
+
+    #[test]
+    fn help_lists_every_scenario() {
+        for scenario in DemoScenario::value_variants() {
+            let name = scenario.to_possible_value().unwrap();
+            let line = format!("\n  {} ", name.get_name());
+            assert!(strings::HELP_DEMO_SCENARIO.contains(&line), "{line:?}");
+        }
     }
 }

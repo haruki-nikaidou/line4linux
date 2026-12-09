@@ -67,6 +67,16 @@ will use an unlocked gnome-keyring or oo7-daemon on such a bus, and storage test
 temporary SQLCipher database. The migration test applies every migration to an empty database
 ([linux-platform.md §10](../prepare/linux-platform.md#10-testing-hooks-linux-specific)).
 
+## Manual desktop checks
+
+What depends on the user's notification server, tray host and compositor is checked by hand
+against `line-daemon --demo`:
+
+| Check | Result |
+|---|---|
+| Desktop notifications ([#25](https://github.com/haruki-nikaidou/line4linux/issues/25)) with mako, dunst and swaync | Work (owner, 2026-12-10). The servers differ as described in [linux-platform.md §2.1](../prepare/linux-platform.md#21-wlroots-style-compositors-owners-target-hyprland--sway--niri-on-nixos): dunst invokes `default` with the middle button and sends no activation token, and of the three only swaync offers inline replies. |
+| Tray icon and unread state ([#26](https://github.com/haruki-nikaidou/line4linux/issues/26)) with the Waybar 0.16 tray in headless Sway | `NeedsAttention` and 「未読 N件」 follow the demo's unread count; without a tray host the daemon keeps serving, and the icon appears once a host starts (2026-12-09). |
+
 ## Layer 3: live checks (owner only)
 
 The owner settles the open protocol questions on a throwaway account

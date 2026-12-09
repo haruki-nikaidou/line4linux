@@ -1,6 +1,6 @@
 # line-service engine contracts
 
-`line-service` is the daemon engine. In M1 it holds the engine's contracts, an in-memory
+`line-service` is the daemon engine. Until M3 it holds the engine's contracts, an in-memory
 fake for each of them, and `DemoBackend`, a synthetic engine that lets `line-daemon --demo`
 and `line-gui` run end to end before the real engine exists. The real implementations
 (sqlx/SQLCipher storage, the oo7 keyring, the `/SYNC4` long-poll) come in later
@@ -11,7 +11,7 @@ Dependencies: `line-core` (all view and domain types), [`line-api`](api.md) (`Ap
 `line_protocol::idl`), tokio. `line-service` does **not** depend on `line-ipc`: the daemon
 adapts `Backend` to the IPC `Handler`. All async traits use return-position
 `impl Future<Output = …> + Send` and take `&self` (or `&mut self` for the single-owner
-`EventSource`). In M1 no non-test code uses sqlx, so `sqlx` and `libsqlite3-sys` are
+`EventSource`). Until M3 no non-test code uses sqlx, so `sqlx` and `libsqlite3-sys` are
 dev-dependencies that only keep `tests/sqlcipher.rs` building.
 
 ## `Backend` (`line_service::backend`)
@@ -373,6 +373,7 @@ pub struct DemoConfig {
     pub step_delay: Duration,                  // login steps (×3) and send states
     pub start_logged_in: bool,                 // only honoured when keyring is Ready
     pub keyring: KeyringState,                 // to show NoSecretService / NeedsUnlock
+    pub dismiss_first_unlock: bool,            // the first unlock_keyring is dismissed
     pub login_failure: Option<LoginFailure>,   // how the scripted login ends; None = logged in
     pub kick_after: Option<Duration>,          // every session is kicked after this long
 }
@@ -438,8 +439,10 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   `login_failure` set the attempt ends with `LoginStep::Error` instead: after the QR step,
   or after the PIN step for `Timeout` (the PIN expired). `UpgradeRequired` also moves the
   session to `SessionState::UpgradeRequired`, after which `start_login` fails with
-  `AppError::UpgradeRequired`. Nothing retries a login. With `kick_after` set, every session
-  (the start-up one and each later login) ends `kick_after` after it began with
+  `AppError::UpgradeRequired`. Nothing retries a login. With `dismiss_first_unlock` set, the
+  first `unlock_keyring` fails with `AppError::KeyringLocked` (the prompt was dismissed) and
+  the next one unlocks. With `kick_after` set, every session (the start-up one and each later
+  login) ends `kick_after` after it began with
   `SessionState::Kicked { reason: OtherDevice }` and the session secret is deleted. Logging
   out deletes the session secret; session-bound requests then return `NotLoggedIn` and the
   snapshot has no chats.

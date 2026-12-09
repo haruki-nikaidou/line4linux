@@ -12,9 +12,10 @@ Service), and the message database (SQLite via sqlx, encrypted with SQLCipher).
 talks to the daemon over a Unix socket. Messages, notifications and the tray keep
 working while the window is closed. The client targets Linux only (Wayland and
 X11), and the UI is Japanese only. Status: the research is done
-(`docs/src/prepare/`), and milestone M1 (issue #1) is done: every crate boundary has a
+(`docs/src/prepare/`). Milestone M1 (issue #1) is done: every crate boundary has a
 contract page in `docs/src/architecture/` and an in-memory fake, and `line-daemon --demo`
-serves synthetic data to `line-gui`. The real engine (M3) and the full UI (M2) are next.
+serves synthetic data to `line-gui`. Milestone M2 (issue #2) is done: every MVP user journey
+of the UI works against `line-daemon --demo`. The real engine (M3) is next.
 
 ## Read before you write code
 
