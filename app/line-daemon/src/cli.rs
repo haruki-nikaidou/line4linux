@@ -1,22 +1,17 @@
-//! Command line: `line-daemon [--demo] [--demo-scenario NAME]`.
+//! Command line: `line-daemon [--demo] [--demo-scenario NAME]`, parsed by clap. Help and usage
+//! errors are Japanese (`strings`), so clap's English built-in flags and messages are replaced.
 
 use std::ffi::OsString;
-use std::fmt;
+use std::process::ExitCode;
 use std::time::Duration;
 
+use clap::error::{ContextKind, ContextValue, ErrorKind};
+use clap::{ArgAction, Parser, ValueEnum};
 use line_core::{KeyringState, LoginFailure};
 use line_service::DemoConfig;
 
-/// What the command line asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-    /// Run the daemon.
-    Run(Options),
-    /// Print the usage and exit.
-    Help,
-    /// Print the version and exit.
-    Version,
-}
+use crate::error::EXIT_USAGE;
+use crate::strings;
 
 /// Options of a daemon run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -28,8 +23,8 @@ pub struct Options {
 }
 
 /// Starting points of the demo, so every login and session screen of the GUI can be reached
-/// (`--demo-scenario NAME`; the names are listed in `strings::USAGE`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// (`--demo-scenario NAME`; clap derives the kebab-case names).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum DemoScenario {
     /// Logged in, keyring ready (`logged-in`).
     #[default]
@@ -57,27 +52,6 @@ impl DemoScenario {
     /// How long the `kicked` scenario's sessions last.
     pub const KICK_AFTER: Duration = Duration::from_secs(20);
 
-    /// Every scenario with its command-line name.
-    pub const ALL: [(&'static str, DemoScenario); 9] = [
-        ("logged-in", DemoScenario::LoggedIn),
-        ("logged-out", DemoScenario::LoggedOut),
-        ("login-timeout", DemoScenario::LoginTimeout),
-        ("login-not-allowed", DemoScenario::LoginNotAllowed),
-        ("login-upgrade", DemoScenario::LoginUpgrade),
-        ("login-error", DemoScenario::LoginError),
-        ("no-keyring", DemoScenario::NoKeyring),
-        ("locked-keyring", DemoScenario::LockedKeyring),
-        ("kicked", DemoScenario::Kicked),
-    ];
-
-    /// The scenario called `name` on the command line.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .find(|(known, _)| *known == name)
-            .map(|(_, scenario)| *scenario)
-    }
-
     /// Adjusts the default demo configuration to this scenario.
     pub fn configure(self, config: &mut DemoConfig) {
         let logged_out = !matches!(self, DemoScenario::LoggedIn | DemoScenario::Kicked);
@@ -98,109 +72,169 @@ impl DemoScenario {
     }
 }
 
-/// An argument the daemon does not know.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsageError {
-    /// The argument.
-    pub argument: OsString,
+/// The clap definition. The help and version flags are declared here because clap's built-in
+/// ones have English help text.
+#[derive(Debug, Parser)]
+#[command(
+    name = "line-daemon",
+    version,
+    about = strings::ABOUT,
+    override_usage = strings::USAGE,
+    help_template = strings::HELP_TEMPLATE,
+    disable_help_flag = true,
+    disable_version_flag = true,
+    args_override_self = true
+)]
+struct Args {
+    #[arg(long, help = strings::HELP_DEMO)]
+    demo: bool,
+    #[arg(
+        long,
+        value_enum,
+        value_name = strings::SCENARIO_VALUE,
+        hide_possible_values = true,
+        help = strings::HELP_DEMO_SCENARIO
+    )]
+    demo_scenario: Option<DemoScenario>,
+    #[arg(short, long, action = ArgAction::Help, help = strings::HELP_HELP)]
+    help: Option<bool>,
+    #[arg(short = 'V', long, action = ArgAction::Version, help = strings::HELP_VERSION)]
+    version: Option<bool>,
 }
 
-impl fmt::Display for UsageError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unknown argument {:?}", self.argument)
+impl From<Args> for Options {
+    /// `--demo-scenario` implies `--demo`.
+    fn from(args: Args) -> Self {
+        Options {
+            demo: args.demo || args.demo_scenario.is_some(),
+            scenario: args.demo_scenario.unwrap_or_default(),
+        }
     }
 }
 
-impl std::error::Error for UsageError {}
+/// Parses the command line, program name first. `--help` and `--version` come back as errors
+/// of kind `DisplayHelp` and `DisplayVersion`; pass every error to [`report`].
+pub fn parse(
+    args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+) -> Result<Options, clap::Error> {
+    Args::try_parse_from(args).map(Options::from)
+}
 
-/// The `--demo-scenario` option.
-const SCENARIO: &str = "--demo-scenario";
-
-/// Parses the arguments after the program name. `--demo-scenario NAME` (or
-/// `--demo-scenario=NAME`) implies `--demo`.
-pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, UsageError> {
-    let mut options = Options::default();
-    let mut args = args.into_iter();
-    while let Some(argument) = args.next() {
-        let name = match argument.to_str() {
-            Some("--demo") => {
-                options.demo = true;
-                continue;
-            }
-            Some("-h" | "--help") => return Ok(Command::Help),
-            Some("-V" | "--version") => return Ok(Command::Version),
-            Some(SCENARIO) => args.next().ok_or(UsageError {
-                argument: argument.clone(),
-            })?,
-            Some(other) => match other
-                .strip_prefix(SCENARIO)
-                .and_then(|v| v.strip_prefix('='))
-            {
-                Some(name) => OsString::from(name),
-                None => return Err(UsageError { argument }),
-            },
-            None => return Err(UsageError { argument }),
-        };
-        options.scenario = name
-            .to_str()
-            .and_then(DemoScenario::from_name)
-            .ok_or(UsageError { argument: name })?;
-        options.demo = true;
+/// Prints the help or version on stdout, or a Japanese usage error on stderr, and returns the
+/// exit code (`EXIT_USAGE` for usage errors).
+pub fn report(error: &clap::Error) -> ExitCode {
+    match error.kind() {
+        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => match error.print() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        },
+        _ => {
+            eprintln!("{}\n{}", usage_error(error), strings::SEE_HELP);
+            ExitCode::from(EXIT_USAGE)
+        }
     }
-    Ok(Command::Run(options))
+}
+
+/// The Japanese message for a usage error, naming the offending argument or value.
+fn usage_error(error: &clap::Error) -> String {
+    let context = |kind| match error.get(kind) {
+        Some(ContextValue::String(value)) => Some(value.as_str()),
+        _ => None,
+    };
+    let argument = context(ContextKind::InvalidArg);
+    match (error.kind(), argument, context(ContextKind::InvalidValue)) {
+        (ErrorKind::UnknownArgument, Some(argument), _) => {
+            format!("{} {argument}", strings::UNKNOWN_ARGUMENT)
+        }
+        (_, Some(argument), Some("")) => format!("{} {argument}", strings::MISSING_VALUE),
+        (_, Some(argument), Some(value)) => {
+            format!("{} {value}（{argument}）", strings::INVALID_VALUE)
+        }
+        _ => strings::INVALID_ARGUMENTS.to_owned(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use clap::CommandFactory;
+
     use super::*;
 
-    fn parse_strs(args: &[&str]) -> Result<Command, UsageError> {
-        parse(args.iter().map(OsString::from))
+    fn parse_strs(args: &[&str]) -> Result<Options, clap::Error> {
+        parse(std::iter::once("line-daemon").chain(args.iter().copied()))
     }
 
-    fn run(demo: bool, scenario: DemoScenario) -> Result<Command, UsageError> {
-        Ok(Command::Run(Options { demo, scenario }))
+    fn run(demo: bool, scenario: DemoScenario) -> Options {
+        Options { demo, scenario }
+    }
+
+    fn error(args: &[&str]) -> (ErrorKind, String) {
+        let error = parse_strs(args).unwrap_err();
+        (error.kind(), usage_error(&error))
+    }
+
+    #[test]
+    fn command_is_consistent() {
+        Args::command().debug_assert();
     }
 
     #[test]
     fn parses_flags() {
-        assert_eq!(parse_strs(&[]), run(false, DemoScenario::LoggedIn));
-        assert_eq!(parse_strs(&["--demo"]), run(true, DemoScenario::LoggedIn));
-        assert_eq!(parse_strs(&["--demo", "--help"]), Ok(Command::Help));
-        assert_eq!(parse_strs(&["-V"]), Ok(Command::Version));
+        assert_eq!(parse_strs(&[]).unwrap(), run(false, DemoScenario::LoggedIn));
         assert_eq!(
-            parse_strs(&["--demo", "--spawned"]),
-            Err(UsageError {
-                argument: "--spawned".into()
-            })
+            parse_strs(&["--demo"]).unwrap(),
+            run(true, DemoScenario::LoggedIn)
+        );
+        assert_eq!(error(&["--demo", "--help"]).0, ErrorKind::DisplayHelp);
+        assert_eq!(error(&["-V"]).0, ErrorKind::DisplayVersion);
+        assert_eq!(
+            error(&["--demo", "--spawned"]),
+            (
+                ErrorKind::UnknownArgument,
+                format!("{} --spawned", strings::UNKNOWN_ARGUMENT)
+            )
+        );
+        assert_eq!(
+            error(&["--demo=yes"]).1,
+            format!("{} yes（--demo）", strings::INVALID_VALUE)
         );
     }
 
     #[test]
     fn parses_demo_scenarios() {
         assert_eq!(
-            parse_strs(&["--demo-scenario", "kicked"]),
+            parse_strs(&["--demo-scenario", "kicked"]).unwrap(),
             run(true, DemoScenario::Kicked)
         );
         assert_eq!(
-            parse_strs(&["--demo", "--demo-scenario=login-timeout"]),
+            parse_strs(&["--demo", "--demo-scenario=login-timeout"]).unwrap(),
             run(true, DemoScenario::LoginTimeout)
         );
         assert_eq!(
-            parse_strs(&["--demo-scenario=nope"]),
-            Err(UsageError {
-                argument: "nope".into()
-            })
+            parse_strs(&["--demo-scenario=kicked", "--demo-scenario", "no-keyring"]).unwrap(),
+            run(true, DemoScenario::NoKeyring)
+        );
+        let argument = format!("--demo-scenario <{}>", strings::SCENARIO_VALUE);
+        assert_eq!(
+            error(&["--demo-scenario=nope"]).1,
+            format!("{} nope（{argument}）", strings::INVALID_VALUE)
         );
         assert_eq!(
-            parse_strs(&["--demo-scenario"]),
-            Err(UsageError {
-                argument: "--demo-scenario".into()
-            })
+            error(&["--demo-scenario"]).1,
+            format!("{} {argument}", strings::MISSING_VALUE)
         );
-        for (name, scenario) in DemoScenario::ALL {
-            assert_eq!(DemoScenario::from_name(name), Some(scenario));
-            assert!(crate::strings::USAGE.contains(name), "{name} in --help");
+    }
+
+    #[test]
+    fn help_lists_every_scenario() {
+        let help = Args::command().render_help().to_string();
+        for scenario in DemoScenario::value_variants() {
+            let name = scenario.to_possible_value().unwrap();
+            assert!(
+                help.contains(name.get_name()),
+                "{} in --help",
+                name.get_name()
+            );
         }
     }
 

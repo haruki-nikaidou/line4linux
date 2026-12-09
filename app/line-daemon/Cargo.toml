@@ -20,6 +20,7 @@ tracing-appender.workspace = true
 sd-notify.workspace = true
 dirs.workspace = true
 libc.workspace = true
+clap.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

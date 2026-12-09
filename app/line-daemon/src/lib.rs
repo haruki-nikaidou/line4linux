@@ -26,7 +26,7 @@ use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
 
 pub use crate::adapter::{BackendHandler, forward_events};
-pub use crate::cli::{Command, Options};
+pub use crate::cli::Options;
 pub use crate::error::{EXIT_ALREADY_RUNNING, EXIT_USAGE, StartError};
 pub use crate::instance::InstanceLock;
 pub use crate::listener::{IpcListener, SocketCleanup};

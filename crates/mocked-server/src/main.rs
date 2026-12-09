@@ -9,58 +9,33 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::Parser;
 use line_protocol::endpoint::Endpoint;
 use line_protocol::idl::talk_service::GetProfileArgs;
 use line_protocol::thrift::Reply;
 use mocked_server::{HeaderRules, MockServer, ThriftService, fixtures};
 
-const USAGE: &str = "usage: mocked-server [--listen ADDR] [--ca-out PATH]";
-
+/// Serves the fake LEGY and writes its test CA to a file.
+#[derive(Debug, Parser)]
+#[command(version)]
 struct Args {
+    /// Address to listen on.
+    #[arg(long, value_name = "ADDR", default_value = "127.0.0.1:8443")]
     listen: SocketAddr,
+    /// Where to write the test CA (PEM).
+    #[arg(long, value_name = "PATH", default_value = "mocked-server-ca.pem")]
     ca_out: PathBuf,
-}
-
-fn parse_args() -> Result<Args, String> {
-    let mut args = Args {
-        listen: SocketAddr::from(([127, 0, 0, 1], 8443)),
-        ca_out: PathBuf::from("mocked-server-ca.pem"),
-    };
-    let mut it = std::env::args().skip(1);
-    while let Some(flag) = it.next() {
-        let mut value = || {
-            it.next()
-                .ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))
-        };
-        match flag.as_str() {
-            "--listen" => {
-                args.listen = value()?
-                    .parse()
-                    .map_err(|e| format!("--listen: {e}\n{USAGE}"))?;
-            }
-            "--ca-out" => args.ca_out = PathBuf::from(value()?),
-            "-h" | "--help" => return Err(USAGE.to_owned()),
-            other => return Err(format!("unknown argument {other}\n{USAGE}")),
-        }
-    }
-    Ok(args)
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let args = Args::parse();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("mocked_server=debug")),
         )
         .init();
-    let args = match parse_args() {
-        Ok(args) => args,
-        Err(msg) => {
-            eprintln!("{msg}");
-            return ExitCode::FAILURE;
-        }
-    };
 
     let server = match MockServer::builder()
         .listen(args.listen)

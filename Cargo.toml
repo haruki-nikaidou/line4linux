@@ -106,6 +106,8 @@ anyhow = "1"
 thiserror = "2"
 dirs = "7"
 libc = "0.2"
+# `unicode`: help columns line up with Japanese text.
+clap = { version = "4", features = ["derive", "unicode"] }
 
 # Testing
 proptest = "1"

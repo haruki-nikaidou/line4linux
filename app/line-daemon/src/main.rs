@@ -3,28 +3,12 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use line_daemon::{BUILD, Command, EXIT_USAGE, StartError, cli, logging, strings};
+use line_daemon::{BUILD, StartError, cli, logging, strings};
 
 fn main() -> ExitCode {
-    let options = match cli::parse(std::env::args_os().skip(1)) {
-        Ok(Command::Run(options)) => options,
-        Ok(Command::Help) => {
-            println!("{}", strings::USAGE);
-            return ExitCode::SUCCESS;
-        }
-        Ok(Command::Version) => {
-            println!("{BUILD}");
-            return ExitCode::SUCCESS;
-        }
-        Err(error) => {
-            eprintln!(
-                "{} {}\n{}",
-                strings::UNKNOWN_ARGUMENT,
-                error.argument.to_string_lossy(),
-                strings::SEE_HELP
-            );
-            return ExitCode::from(EXIT_USAGE);
-        }
+    let options = match cli::parse(std::env::args_os()) {
+        Ok(options) => options,
+        Err(error) => return cli::report(&error),
     };
 
     let log = match logging::init() {
