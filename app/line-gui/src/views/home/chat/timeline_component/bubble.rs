@@ -1,33 +1,30 @@
 //! Our own message bubble (gpui-ce.md §6: not the kit's `bubble`): date header, sender name
-//! and avatar in groups, reply quote, text with clickable links, highlighted mentions and
-//! inline LINE emoji, stickers and media (see [`super::media`]), Flex, rich and HTML messages
-//! (see [`super::rich`]), 送信取消 and 編集済み marks, time, 既読, reactions, and a context menu
-//! with 「返信」, 「コピー」, the link actions and the media actions. Centred rows carry system
-//! messages and local notices. Outbox rows show where our unsent message is; a failed one
-//! offers 「再送」 and 「削除」 (manual resend only).
+//! and avatar in groups, reply quote, selectable text with clickable links, highlighted
+//! mentions and inline LINE emoji (see [`super::message_text`]), stickers and media (see
+//! [`super::media`]), Flex, rich and HTML messages (see [`super::rich`]), 送信取消 and 編集済み
+//! marks, time, 既読, reactions, the context menu and the hover action bar (see
+//! [`super::actions`]). Centred rows carry system messages and local notices. Outbox rows
+//! show where our unsent message is; a failed one offers 「再送」 and 「削除」 (manual resend
+//! only).
 
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, ClipboardItem, FontWeight, HighlightStyle, InteractiveElement as _,
-    InteractiveText, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, UnderlineStyle, VerticalAlign, div,
-    img, prelude::FluentBuilder as _, px, relative, rgb_to_hsla,
+    AnyElement, App, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, UnderlineStyle,
+    div, img, prelude::FluentBuilder as _, px, relative, rgb_to_hsla,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, WindowExt as _,
+    Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    menu::{ContextMenuExt as _, PopupMenuItem},
-    notification::Notification,
+    menu::ContextMenuExt as _,
     v_flex,
 };
-use line_core::{MediaRequest, MediaSource, MediaVariant, MessageId};
+use line_core::{MediaRequest, MediaSource, MediaVariant};
 use line_ipc::Request;
-use tracing::debug;
 
 use crate::icons::AppIcon;
-use crate::system::ipc::Daemon;
 use crate::system::media::{self as media_files, Fetch};
 use crate::{
     components::avatar,
@@ -35,10 +32,12 @@ use crate::{
     theme::{ActiveTokens as _, Tokens},
 };
 
+use super::actions::{self, Hover, RowContext, Target};
 use super::media;
+use super::message_text::MessageText;
 use super::rich;
 use super::rows::{
-    Content, MediaKind, MessageRow, OutboxStatus, OutgoingRow, Quote, ReactionChip, Row, RowKind,
+    Content, MessageRow, OutboxStatus, OutgoingRow, Quote, ReactionChip, Row, RowKind,
 };
 use super::text::Span;
 
@@ -48,17 +47,11 @@ const AVATAR: f32 = 32.;
 /// Side of an inline LINE emoji.
 const EMOJI: f32 = 22.;
 
-/// Links longer than this are shortened in menu labels.
-const MENU_LINK_CHARS: usize = 40;
-
-/// Starts a reply to a message of the shown chat.
-pub type ReplyHandler = Rc<dyn Fn(MessageId, &mut App)>;
-
 /// Renders row `ix`.
-pub fn render(ix: usize, row: &Row, on_reply: &ReplyHandler, cx: &mut App) -> AnyElement {
+pub fn render(ix: usize, row: &Row, context: &RowContext, cx: &mut App) -> AnyElement {
     let t = *cx.tokens();
     let kind = match &row.kind {
-        RowKind::Message(message) => message_row(ix, message, on_reply, &t, cx),
+        RowKind::Message(message) => message_row(ix, message, context, &t, cx),
         RowKind::System { icon, text, detail } => {
             system_row(*icon, text.clone(), detail.clone(), &t)
         }
@@ -122,7 +115,7 @@ fn system_row(
 fn message_row(
     ix: usize,
     message: &MessageRow,
-    on_reply: &ReplyHandler,
+    context: &RowContext,
     t: &Tokens,
     cx: &mut App,
 ) -> AnyElement {
@@ -136,14 +129,24 @@ fn message_row(
             .when(message.edited, |this| this.child(strings::EDITED))
             .child(message.time.clone())
     };
+    let target = Rc::new(Target::of(message));
+    let (id, hover) = (message.id, context.clone());
+    let show_bar = context.bar == Some(id) && target.has_bar();
     // The column stretches its rows (no `items_end`), so a long bubble wraps inside its width;
-    // our own rows are pushed right by `justify_end` instead.
+    // our own rows are pushed right by `justify_end` instead. The action bar hangs outside
+    // the line, so showing it moves nothing.
     let line = h_flex()
+        .id(("line", ix))
+        .relative()
         .items_end()
         .gap_1()
+        .on_hover(move |hovered, _, cx| hover.hover(id, Hover::Line, *hovered, cx))
         .when(message.own, |this| this.justify_end().child(meta()))
-        .child(bubble(ix, message, on_reply, t, cx))
-        .when(!message.own, |this| this.child(meta()));
+        .child(bubble(ix, message, target.clone(), context, t, cx))
+        .when(!message.own, |this| this.child(meta()))
+        .when(show_bar, |this| {
+            this.child(actions::bar(ix, target, context, t))
+        });
     let column = v_flex()
         .max_w(relative(0.72))
         .min_w_0()
@@ -187,7 +190,8 @@ fn message_row(
 fn bubble(
     ix: usize,
     message: &MessageRow,
-    on_reply: &ReplyHandler,
+    target: Rc<Target>,
+    context: &RowContext,
     t: &Tokens,
     cx: &mut App,
 ) -> impl IntoElement {
@@ -199,13 +203,7 @@ fn bubble(
     } else {
         (Some(t.bubble_other), t.bubble_other_text)
     };
-    let copy = message.content.copy_text().map(str::to_owned);
-    let links = message.content.links();
-    let attachment = match &message.content {
-        Content::Media(media) => Some(media.clone()),
-        _ => None,
-    };
-    let reply = (!message.unsent).then(|| (on_reply.clone(), message.id));
+    let context = context.clone();
     v_flex()
         .id(("bubble", ix))
         .min_w_0()
@@ -243,67 +241,7 @@ fn bubble(
             t,
             cx,
         ))
-        .context_menu(move |menu, _, _| {
-            let menu = match reply.clone() {
-                Some((on_reply, id)) => menu.item(
-                    PopupMenuItem::new(strings::REPLY)
-                        .icon(AppIcon::Reply)
-                        .on_click(move |_, _, cx| on_reply(id, cx)),
-                ),
-                None => menu,
-            };
-            let menu = menu.item(match copy.clone() {
-                Some(text) => PopupMenuItem::new(strings::COPY)
-                    .icon(IconName::Copy)
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                    }),
-                None => PopupMenuItem::new(strings::COPY)
-                    .icon(IconName::Copy)
-                    .disabled(true),
-            });
-            let menu = links.iter().fold(menu, |menu, url| {
-                let (open, copy) = (url.clone(), url.clone());
-                let several = links.len() > 1;
-                menu.separator()
-                    .item(
-                        PopupMenuItem::new(link_label(strings::OPEN_LINK, url, several))
-                            .icon(IconName::ExternalLink)
-                            .on_click(move |_, _, cx| cx.open_url(&open)),
-                    )
-                    .item(
-                        PopupMenuItem::new(link_label(strings::COPY_LINK, url, several))
-                            .icon(AppIcon::Link)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
-                            }),
-                    )
-            });
-            match attachment.clone() {
-                Some(attachment) => {
-                    let open = attachment.clone();
-                    menu.separator()
-                        .item(
-                            PopupMenuItem::new(strings::OPEN)
-                                .icon(match attachment.kind {
-                                    MediaKind::Image => Icon::new(AppIcon::Image),
-                                    _ => Icon::new(IconName::ExternalLink),
-                                })
-                                .on_click(move |_, window, cx| {
-                                    media::open_media(&open, window, cx)
-                                }),
-                        )
-                        .item(
-                            PopupMenuItem::new(strings::SAVE_AS)
-                                .icon(AppIcon::Save)
-                                .on_click(move |_, window, cx| {
-                                    media::save_media(attachment.clone(), window, cx)
-                                }),
-                        )
-                }
-                None => menu,
-            }
-        })
+        .context_menu(move |menu, window, cx| actions::menu(menu, &target, &context, window, cx))
 }
 
 /// One of our messages in the outbox: a dimmed own bubble, its state, and for a failed one
@@ -406,30 +344,7 @@ fn outgoing_row(ix: usize, row: &OutgoingRow, t: &Tokens, cx: &mut App) -> AnyEl
 
 /// Sends a resend or discard of an outbox entry; tells the user when the daemon refuses.
 fn outbox_action(request: Request, window: &mut gpui::Window, cx: &mut App) {
-    let reply = cx.global::<Daemon>().request(request);
-    window
-        .spawn(cx, async move |cx| {
-            if let Err(error) = reply.await {
-                debug!("outbox action failed: {error}");
-                let _ = cx.update(|window, cx| {
-                    window
-                        .push_notification(Notification::error(strings::OUTBOX_ACTION_FAILED), cx);
-                });
-            }
-        })
-        .detach();
-}
-
-/// A link action's label; with several links it names the link.
-fn link_label(action: &str, url: &str, several: bool) -> SharedString {
-    if !several {
-        return action.to_owned().into();
-    }
-    let mut short: String = url.chars().take(MENU_LINK_CHARS).collect();
-    if short.len() < url.len() {
-        short.push('…');
-    }
-    format!("{action}: {short}").into()
+    actions::request_or_notify(request, |_| strings::OUTBOX_ACTION_FAILED, window, cx);
 }
 
 fn quote_box(quote: Quote, fg: gpui::Rgba, t: &Tokens) -> impl IntoElement {
@@ -483,35 +398,30 @@ fn content(
                     ..HighlightStyle::default()
                 },
             };
-            let paragraph = div()
-                .whitespace_normal()
-                .line_height(relative(1.5))
-                .when(unsent, |this| this.line_through().text_color(t.text_muted));
-            if !emoji.is_empty() {
-                return paragraph
-                    .children(inline_text(text, spans, emoji, &style, cx))
-                    .into_any_element();
-            }
-            let highlights: Vec<_> = spans
+            let highlights = spans
                 .iter()
                 .map(|(range, span)| (range.clone(), style(span)))
                 .collect();
-            let links: Vec<_> = spans
+            let links = spans
                 .iter()
                 .filter(|(_, span)| *span == Span::Link)
-                .map(|(range, _)| range.clone())
+                .map(|(range, _)| (range.clone(), text[range.clone()].to_owned()))
                 .collect();
-            let urls: Vec<String> = links
-                .iter()
-                .map(|range| text[range.clone()].to_owned())
-                .collect();
-            paragraph
+            let images = inline_emoji(emoji, cx);
+            div()
+                .whitespace_normal()
+                .line_height(relative(1.5))
+                .when(unsent, |this| this.line_through().text_color(t.text_muted))
                 .child(
-                    InteractiveText::new(
+                    MessageText::new(
                         ("message-text", ix),
-                        StyledText::new(text.clone()).with_highlights(highlights),
+                        text.clone(),
+                        rgb_to_hsla(t.selection),
+                        ix as u64,
                     )
-                    .on_click(links, move |link, _, cx| cx.open_url(&urls[link])),
+                    .highlights(highlights)
+                    .links(links)
+                    .images(images, px(EMOJI)),
                 )
                 .into_any_element()
         }
@@ -557,84 +467,30 @@ fn content(
     }
 }
 
-/// A text with inline LINE emoji as the pieces of one paragraph (gpui's inline layout):
-/// styled runs, links as inline boxes that open on click, and the emoji images. An emoji
-/// keeps its line height while its image loads and falls back to its placeholder text.
-fn inline_text(
-    text: &SharedString,
-    spans: &[(Range<usize>, Span)],
+/// The images of the inline LINE emoji at their placeholder ranges: `None` keeps the room
+/// while one loads; one that failed or expired is left out, so its placeholder text shows.
+fn inline_emoji(
     emoji: &[(Range<usize>, MediaSource)],
-    style: &dyn Fn(&Span) -> HighlightStyle,
     cx: &mut App,
-) -> Vec<AnyElement> {
-    let mut cuts: Vec<usize> = [0, text.len()]
-        .into_iter()
-        .chain(spans.iter().flat_map(|(range, _)| [range.start, range.end]))
-        .chain(emoji.iter().flat_map(|(range, _)| [range.start, range.end]))
-        .collect();
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut pieces = Vec::with_capacity(cuts.len());
-    for (k, bounds) in cuts.windows(2).enumerate() {
-        let (start, end) = (bounds[0], bounds[1]);
-        if let Some((range, source)) = emoji.iter().find(|(range, _)| range.start == start) {
-            pieces.push(inline_emoji(&text[range.clone()], source, cx));
-            continue;
-        }
-        if emoji
-            .iter()
-            .any(|(range, _)| range.start < start && start < range.end)
-        {
-            continue;
-        }
-        let piece = SharedString::from(text[start..end].to_owned());
-        let Some((range, span)) = spans
-            .iter()
-            .find(|(range, _)| range.start <= start && end <= range.end)
-        else {
-            pieces.push(piece.into_any_element());
-            continue;
-        };
-        let styled =
-            StyledText::new(piece.clone()).with_highlights([(0..piece.len(), style(span))]);
-        pieces.push(match span {
-            Span::Link => {
-                let url = text[range.clone()].to_owned();
-                div()
-                    .inline()
-                    .id(("message-link", k))
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-                    .child(styled)
-                    .into_any_element()
+) -> Vec<(Range<usize>, Option<AnyElement>)> {
+    let files = media_files::files(cx);
+    emoji
+        .iter()
+        .filter_map(|(range, source)| {
+            let request = MediaRequest {
+                source: source.clone(),
+                variant: MediaVariant::Thumbnail,
+            };
+            match files.update(cx, |files, cx| files.fetch(&request, cx)) {
+                Fetch::Ready(path) => Some((
+                    range.clone(),
+                    Some(img(path).size(px(EMOJI)).into_any_element()),
+                )),
+                Fetch::Pending => Some((range.clone(), None)),
+                Fetch::Failed | Fetch::Expired => None,
             }
-            Span::Mention { .. } => styled.into_any_element(),
-        });
-    }
-    pieces
-}
-
-/// An inline LINE emoji of `source`; `placeholder` is its text in the message.
-fn inline_emoji(placeholder: &str, source: &MediaSource, cx: &mut App) -> AnyElement {
-    let request = MediaRequest {
-        source: source.clone(),
-        variant: MediaVariant::Thumbnail,
-    };
-    match media_files::files(cx).update(cx, |files, cx| files.fetch(&request, cx)) {
-        Fetch::Ready(path) => img(path)
-            .inline_flex()
-            .vertical_align(VerticalAlign::Middle)
-            .size(px(EMOJI))
-            .into_any_element(),
-        Fetch::Pending => div()
-            .inline_flex()
-            .vertical_align(VerticalAlign::Middle)
-            .size(px(EMOJI))
-            .into_any_element(),
-        Fetch::Failed | Fetch::Expired => {
-            SharedString::from(placeholder.to_owned()).into_any_element()
-        }
-    }
+        })
+        .collect()
 }
 
 fn reactions(chips: &[ReactionChip], own: bool, t: &Tokens) -> impl IntoElement {

@@ -4296,6 +4296,7 @@ dependencies = [
  "gpui-ce",
  "gpui_ce_components",
  "gpui_ce_components_assets",
+ "gpui_ce_components_base",
  "gpui_ce_platform",
  "image",
  "libc",

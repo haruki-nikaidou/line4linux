@@ -10,6 +10,7 @@ publish.workspace = true
 gpui-ce.workspace = true
 gpui_ce_platform.workspace = true
 gpui_ce_components.workspace = true
+gpui_ce_components_base.workspace = true
 rust-embed.workspace = true
 line-core.workspace = true
 line-ipc.workspace = true

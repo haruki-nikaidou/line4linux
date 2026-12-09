@@ -423,6 +423,10 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   the request. Media sends check that the local file is readable, else `MediaUnreadable`. A
   text containing `FAIL_TRIGGER` fails with `Network` on its first attempt; a retry
   succeeds.
+- `unsend` refuses our messages older than 24 hours with `AppError::Server { code: 71 }`,
+  the unsend window seen on the Chrome surface ([chrome-gateway.md](../prepare/chrome-gateway.md),
+  **[UNVERIFIED]** for the native one). Every fixture message is older, so unsending one shows
+  the failure; a message sent in the demo can be unsent. Reactions work on any message.
 - Outbox transitions are serialized per `client_msg_id`: a delivery claims its entry from
   the moment the send (or retry) hands it over until the entry is sent or has failed, and
   releases it before publishing that final state. While an entry is claimed,

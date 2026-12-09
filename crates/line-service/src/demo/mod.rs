@@ -148,6 +148,15 @@ impl Drop for DemoBackend {
 /// Side of a demo sticker image in pixels.
 const STICKER_SIDE: u32 = 240;
 
+/// How long after sending our message can be unsent: LINE's 24 hours, seen on the Chrome
+/// surface with code 71 (chrome-gateway.md, [UNVERIFIED] for the native surface). Every
+/// fixture message is older, so unsending one shows the failure; a message sent in the demo
+/// can be unsent.
+const UNSEND_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// `TalkException` code of an unsend after the window.
+const UNSEND_EXPIRED: i32 = 71;
+
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1199,6 +1208,11 @@ impl Backend for DemoBackend {
                 "only our own messages can be unsent".into(),
             ));
         }
+        if !target.unsent && now_millis() - target.created_at.millis() > UNSEND_WINDOW_MS {
+            return Err(AppError::Server {
+                code: UNSEND_EXPIRED,
+            });
+        }
         if s.store.mark_unsent(message).await? {
             s.emit(AppEvent::Domain(DomainEvent::MessageUnsent {
                 chat: target.chat.clone(),
@@ -1939,14 +1953,31 @@ mod tests {
             demo.unsend(theirs).await,
             Err(AppError::Invalid(_))
         ));
-        demo.unsend(mine).await.unwrap();
+        // Fixture messages are older than the unsend window.
         assert_eq!(
-            next(&mut rx).await,
-            AppEvent::Domain(DomainEvent::MessageUnsent {
-                chat: peer_chat.clone(),
-                message: mine,
+            demo.unsend(mine).await,
+            Err(AppError::Server {
+                code: UNSEND_EXPIRED
             })
         );
+        let outgoing = text(&peer_chat, "取り消すメッセージ");
+        let client_msg_id = outgoing.client_msg_id;
+        demo.send(outgoing).await.unwrap();
+        let AppEvent::Domain(DomainEvent::MessageUpserted(sent)) = wait_for(&mut rx, |e| {
+            matches!(e, AppEvent::Domain(DomainEvent::MessageUpserted(m)) if m.client_msg_id == Some(client_msg_id))
+        })
+        .await
+        else {
+            unreachable!()
+        };
+        demo.unsend(sent.id).await.unwrap();
+        wait_for(&mut rx, |e| {
+            *e == AppEvent::Domain(DomainEvent::MessageUnsent {
+                chat: peer_chat.clone(),
+                message: sent.id,
+            })
+        })
+        .await;
         assert!(
             demo.load_history(HistoryRequest {
                 chat: peer_chat.clone(),
@@ -1957,7 +1988,7 @@ mod tests {
             .unwrap()
             .messages
             .iter()
-            .any(|m| m.id == mine && m.unsent)
+            .any(|m| m.id == sent.id && m.unsent)
         );
 
         let unread = |list: Vec<ChatListEntry>| {

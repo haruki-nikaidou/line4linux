@@ -377,6 +377,24 @@ Plain `div().child(text)` is not selectable. The options are:
 
 Recommended for MVP: option 3, then option 1.
 
+How line-gui does option 1 (issue #54, checked 2026-12-10 against the 0.3.0 sources):
+- The kit's `Root` already mounts the `TextSelectionLayer` and copies the window selection on its `Copy` action
+  (Ctrl+C in the `Root` context) ([root.rs L264-L294](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/root.rs#264-294)).
+  A focused input (the composer, the search entry) takes Ctrl+C first and copies its own, possibly empty,
+  selection, so the main view copies a non-empty window selection in the capture phase.
+- `SelectableText` lays out `StyledText::new(text)` with no highlights
+  ([selectable_text.rs L44-L53](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/selectable_text.rs#44-53)),
+  so links and mentions need an element of our own that registers through the same public
+  `TextSelectionHandle` / `TextSelectionRegistration` / `TextSelectionRun` API.
+- A `StyledText` laid out inside gpui's inline layout (a paragraph of inline pieces) skips its own prepaint and
+  paint, so it has no bounds to project a selection onto
+  ([text.rs L1195-L1222](https://docs.rs/crate/gpui-ce/0.3.0/source/src/elements/text.rs#1195-1222)). Inline emoji
+  therefore stay in the one `StyledText`: the placeholder run is transparent and widened with
+  `TextRun::letter_spacing` ([text_run.rs L50-L51](https://docs.rs/crate/gpui-ce/0.3.0/source/src/text_system/text_run.rs#50-51)),
+  and the image is painted over it.
+- Copies of several participants are joined with `\n` in document order
+  ([text_selection.rs L623-L635](https://docs.rs/crate/gpui_ce_components_base/0.3.0/source/src/text_selection.rs#623-635)).
+
 ---
 
 ## 5. Programming model (0.3.0) in one page

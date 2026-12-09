@@ -34,6 +34,8 @@ line-ipc = { path = "crates/line-ipc" }
 gpui-ce = "=0.3.0"
 gpui_ce_platform = "=0.3.0"
 gpui_ce_components = "=0.3.0"
+# The kit's base layer (lib name `gpui_base`): window text selection for message bubbles.
+gpui_ce_components_base = "=0.3.0"
 gpui_ce_components_assets = "=0.3.0"
 rust-embed = { version = "8", features = ["include-exclude"] }
 ksni = "0.3"

@@ -35,6 +35,8 @@ pub enum AppIcon {
     Phone,
     /// Pinned chat.
     Pin,
+    /// React to a message.
+    React,
     /// Reply to a message.
     Reply,
     /// Save media to a file.
@@ -66,6 +68,7 @@ impl IconNamed for AppIcon {
             AppIcon::PhoneMissed => "icons/phone-missed.svg",
             AppIcon::Phone => "icons/phone.svg",
             AppIcon::Pin => "icons/pin.svg",
+            AppIcon::React => "icons/smile-plus.svg",
             AppIcon::Reply => "icons/reply.svg",
             AppIcon::Save => "icons/download.svg",
             AppIcon::Send => "icons/send.svg",
@@ -100,6 +103,7 @@ mod tests {
             AppIcon::PhoneMissed,
             AppIcon::Phone,
             AppIcon::Pin,
+            AppIcon::React,
             AppIcon::Reply,
             AppIcon::Save,
             AppIcon::Send,

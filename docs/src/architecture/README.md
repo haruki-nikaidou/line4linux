@@ -261,7 +261,16 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   Missed calls, key changes and membership changes are local notice rows. `MarkRead` is sent when
   the newest row is visible in the active window. Our unsent messages (the snapshot's outbox and
   `AppEvent::Outbox`) are rows below the messages with their state; a failed one offers 「再送」
-  and 「削除」, and nothing is resent automatically. A bubble's context menu starts a reply.
+  and 「削除」, and nothing is resent automatically. Message texts join the window's text
+  selection (`gpui_base`'s layer, mounted by the kit's `Root`): a drag selects across lines, links,
+  mentions and inline emoji, painted with the `selection` token, and Ctrl+C copies it even while
+  an input has the focus; a click on a link that selected nothing opens it
+  ([gpui-ce.md §4.4](../prepare/gpui-ce.md#44-selection-and-copy-of-message-text)). A right click
+  on a bubble, or the 「…」 of the action bar that hovering it shows beside it (返信,
+  リアクション, コピー, 「…」; none on call records, only コピー on unsent messages), offers
+  返信, the six predefined reactions (choosing ours again removes it), コピー of the whole
+  text, the link and media actions, and 送信取消 on our own messages after a confirmation; a
+  refused reaction or unsend is a toast, never retried.
   Stickers (animated when they are), photos and videos stand without a bubble; inline LINE
   emoji sit in the text. A photo shows its thumbnail and opens a viewer with the original over
   it; videos, voice messages and files show their duration and size and open in the system

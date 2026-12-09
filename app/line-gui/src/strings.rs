@@ -752,3 +752,39 @@ pub const DISCARD: &str = "削除";
 
 /// A resend or discard request failed.
 pub const OUTBOX_ACTION_FAILED: &str = "操作できませんでした";
+
+/// Message context menu and action bar: react to the message.
+pub const REACTION: &str = "リアクション";
+
+/// Action bar: the button that opens the message menu.
+pub const MORE: &str = "その他";
+
+/// The names of LINE's predefined reactions, in `PredefinedReaction` order (NICE, LOVE, FUN,
+/// AMAZING, SAD, OMG).
+pub const REACTION_NAMES: [&str; 6] =
+    ["いいね", "ハート", "笑い", "びっくり", "悲しい", "ショック"];
+
+/// A reaction or its removal failed.
+pub const REACT_FAILED: &str = "リアクションできませんでした";
+
+/// Message context menu: unsend our message.
+pub const UNSEND: &str = "送信取消";
+
+/// Unsend confirmation title.
+pub const UNSEND_TITLE: &str = "送信を取り消しますか？";
+
+/// Unsend confirmation text: the message goes for everyone; our copy stays, marked (owner
+/// decision 2026-12-08).
+pub const UNSEND_DESCRIPTION: &str = "このメッセージはトークの全員の画面から削除されます。この端末では「送信取消」の印を付けて残ります。";
+
+/// The unsend failed for another reason.
+pub const UNSEND_FAILED: &str = "送信取消できませんでした";
+
+/// The unsend failed: the message is not ours (`NOT_YOUR_MESSAGE`, 28).
+pub const UNSEND_NOT_YOURS: &str = "自分が送信したメッセージ以外は送信取消できません";
+
+/// The unsend failed: the message is gone (`MESSAGE_NOT_FOUND`, 64).
+pub const UNSEND_NOT_FOUND: &str = "メッセージが見つからないため送信取消できませんでした";
+
+/// The unsend failed: the unsend window is over (code 71, 24 hours).
+pub const UNSEND_TOO_OLD: &str = "送信から24時間を過ぎたメッセージは送信取消できません";

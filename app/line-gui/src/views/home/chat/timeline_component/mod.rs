@@ -5,10 +5,14 @@
 //! ([`rows::diff`]), so a page loaded above keeps the visible rows in place and changed rows
 //! are remeasured. Scrolling to the top loads the next older page. `MarkRead` is sent only
 //! while the newest row is visible and the window is active (gpui-ce.md §8.3). Stickers,
-//! photos and files (issue #22) are fetched as their rows come into view ([`media`]).
+//! photos and files (issue #22) are fetched as their rows come into view ([`media`]). Message
+//! texts are selectable ([`message_text`]); a bubble's menu and its hover action bar reply,
+//! react, copy and unsend (issue #54, [`actions`]).
 
+mod actions;
 mod bubble;
 mod media;
+mod message_text;
 mod rich;
 mod rows;
 mod text;
@@ -37,7 +41,7 @@ use crate::system::media as media_files;
 use crate::system::store::{Connection, NoticeKind, RevealMessage, Store};
 use crate::{strings, theme::ActiveTokens as _};
 
-use bubble::ReplyHandler;
+use actions::{Hover, RowContext};
 use rows::Row;
 
 /// The messages of the open chat, newest at the bottom.
@@ -60,6 +64,11 @@ pub struct TimelineView {
     marked: HashMap<ChatId, MessageId>,
     /// A search hit to scroll to.
     reveal: Option<RevealMessage>,
+    /// The bubble the pointer is over, and the one whose action bar it is over.
+    hover_line: Option<MessageId>,
+    hover_bar: Option<MessageId>,
+    /// The bubble whose action bar has a picker or menu open: its bar stays.
+    pinned: Option<MessageId>,
     connection: Connection,
     /// The font size the rows were measured with (ui-oklch.md §6: remeasure after a change).
     font_size: u8,
@@ -106,6 +115,9 @@ impl TimelineView {
             contacts_requested: HashSet::new(),
             marked: HashMap::new(),
             reveal: None,
+            hover_line: None,
+            hover_bar: None,
+            pinned: None,
             connection: Connection::default(),
             font_size: DEFAULT_FONT_SIZE,
             _subscriptions,
@@ -144,6 +156,7 @@ impl TimelineView {
             self.list.reset(rows.len());
             self.list.set_follow_mode(FollowMode::Tail);
             self.shown = Some(entry.chat.clone());
+            (self.hover_line, self.hover_bar, self.pinned) = (None, None, None);
         } else {
             let (replaced, count, changed) = rows::diff(&self.rows, &rows);
             if !replaced.is_empty() || count > 0 {
@@ -369,6 +382,49 @@ impl TimelineView {
             }
         });
     }
+
+    /// Starts a reply to `message` of the shown chat.
+    fn reply(&mut self, message: MessageId, cx: &mut Context<Self>) {
+        let Some(chat) = self.shown.clone() else {
+            return;
+        };
+        self.store
+            .update(cx, |store, cx| store.reply(chat, message, cx));
+    }
+
+    /// The pointer entered or left `message`'s line or action bar.
+    fn set_hover(
+        &mut self,
+        message: MessageId,
+        part: Hover,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let slot = match part {
+            Hover::Line => &mut self.hover_line,
+            Hover::Bar => &mut self.hover_bar,
+        };
+        if hovered {
+            *slot = Some(message);
+        } else if *slot == Some(message) {
+            *slot = None;
+        } else {
+            return;
+        }
+        cx.notify();
+    }
+
+    /// A picker or menu of `message`'s action bar opened or closed.
+    fn set_pinned(&mut self, message: MessageId, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.pinned = Some(message);
+        } else if self.pinned == Some(message) {
+            self.pinned = None;
+        } else {
+            return;
+        }
+        cx.notify();
+    }
 }
 
 impl Render for TimelineView {
@@ -388,17 +444,17 @@ impl Render for TimelineView {
             }
             Some(_) => {
                 let rows = self.rows.clone();
-                let (store, chat) = (self.store.clone(), entry.chat.clone());
-                let on_reply: ReplyHandler = Rc::new(move |message, cx| {
-                    store.update(cx, |store, cx| store.reply(chat.clone(), message, cx));
-                });
+                let context = RowContext {
+                    view: cx.entity().downgrade(),
+                    bar: self.pinned.or(self.hover_bar).or(self.hover_line),
+                };
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .child(
                         list(self.list.clone(), move |ix, _, cx| {
-                            bubble::render(ix, &rows[ix], &on_reply, cx)
+                            bubble::render(ix, &rows[ix], &context, cx)
                         })
                         .size_full()
                         .py_2(),

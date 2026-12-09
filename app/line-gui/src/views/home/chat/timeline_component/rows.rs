@@ -112,6 +112,10 @@ pub struct MessageRow {
     pub reply: Option<Quote>,
     /// Reactions, one chip per kind.
     pub reactions: Vec<ReactionChip>,
+    /// Our own predefined reaction, which choosing again removes.
+    pub my_reaction: Option<PredefinedReaction>,
+    /// A call record: no action bar, reply, reaction or unsend.
+    pub call: bool,
     /// Edited after sending.
     pub edited: bool,
     /// Unsent by its sender (送信取消); the original stays visible, marked.
@@ -312,6 +316,16 @@ impl fmt::Debug for Quote {
         f.write_str("Quote(<redacted>)")
     }
 }
+
+/// The predefined reactions a user can choose, in the order the picker shows them.
+pub const REACTIONS: [PredefinedReaction; 6] = [
+    PredefinedReaction::Nice,
+    PredefinedReaction::Love,
+    PredefinedReaction::Fun,
+    PredefinedReaction::Amazing,
+    PredefinedReaction::Sad,
+    PredefinedReaction::Omg,
+];
 
 /// One reaction kind on a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -583,6 +597,15 @@ fn message_row(
         content: content(message, me),
         reply,
         reactions: reactions(message, me),
+        my_reaction: message
+            .reactions
+            .iter()
+            .find(|reaction| Some(&reaction.from) == me)
+            .and_then(|reaction| match reaction.kind {
+                ReactionKind::Predefined(kind) => Some(kind),
+                ReactionKind::Paid(_) => None,
+            }),
+        call: message.content_type == ContentType::Call,
         edited: message.metadata.edit().is_ok_and(|edit| edit.edited),
         unsent: message.unsent,
     }))

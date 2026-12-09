@@ -4,10 +4,11 @@ pub mod chat;
 mod chat_list_component;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Window,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Window,
 };
-use gpui_component::h_flex;
+use gpui_base::TextSelection;
+use gpui_component::{h_flex, input::Copy};
 
 use crate::system::keymap::{FocusSearch, MAIN_CONTEXT, SelectNextChat, SelectPrevChat};
 use crate::system::store::Store;
@@ -46,6 +47,18 @@ impl Render for HomeView {
         }
         h_flex()
             .key_context(MAIN_CONTEXT)
+            // Text selected in the timeline is copied even while the composer or the search
+            // entry has the focus, whose inputs would otherwise copy their own (empty)
+            // selection. A press anywhere clears the timeline's selection first, so what the
+            // user selected last wins.
+            .capture_action(|_: &Copy, window, cx| {
+                let text = TextSelection::selected_text(window, cx);
+                let text = text.trim();
+                if !text.is_empty() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                    cx.stop_propagation();
+                }
+            })
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.chat_list
                     .update(cx, |list, cx| list.focus_search(window, cx));
