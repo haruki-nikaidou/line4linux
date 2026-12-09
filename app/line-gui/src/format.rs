@@ -2,7 +2,9 @@
 //! (ui-oklch.md §6).
 
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeZone as _, Timelike as _};
-use line_core::{ContentType, E2eeState, MessagePreview, Redacted, Timestamp};
+use line_core::{
+    ContentType, E2eeState, Message, MessagePreview, Timestamp, objects::content::keys,
+};
 
 use crate::strings;
 
@@ -17,19 +19,44 @@ pub fn preview(message: &MessagePreview) -> String {
     if matches!(message.e2ee, E2eeState::CannotDecrypt { .. }) {
         return strings::UNDECRYPTABLE.to_owned();
     }
-    body(message.content_type, message.text.as_ref())
+    body(
+        message.content_type,
+        message.text.as_ref().map(|text| text.expose().as_str()),
+    )
 }
 
-/// One line for a message: the first line of its text, or a label for other kinds.
-pub fn body(content_type: ContentType, text: Option<&Redacted<String>>) -> String {
-    let first_line =
-        |text: &Redacted<String>| text.expose().lines().next().unwrap_or_default().to_owned();
+/// One line for a loaded message (reply bar, quotes): its text; for a Flex, rich or HTML
+/// message its alternative text, else the first line of its parsed content.
+pub fn message_body(message: &Message) -> String {
+    if let Some(text) = &message.text {
+        return body(message.content_type, Some(text.expose()));
+    }
+    if !matches!(
+        message.content_type,
+        ContentType::Flex | ContentType::Rich | ContentType::Html
+    ) {
+        return body(message.content_type, None);
+    }
+    match (message.metadata.get(keys::ALT_TEXT), &message.rich) {
+        (Some(alt), _) => body(message.content_type, Some(alt)),
+        (None, Some(rich)) => body(message.content_type, Some(rich.expose().text().as_str())),
+        (None, None) => body(message.content_type, None),
+    }
+}
+
+/// One line for a message: the first line of its text, or a label for other kinds. Flex,
+/// rich and HTML messages carry their alternative text as `text`.
+pub fn body(content_type: ContentType, text: Option<&str>) -> String {
+    let first_line = |text: &str| text.lines().next().unwrap_or_default().to_owned();
     let label = match content_type {
         ContentType::Text => {
             return text.map_or_else(|| strings::UNDECRYPTABLE.to_owned(), first_line);
         }
         ContentType::ChatEvent => {
             return text.map_or_else(|| strings::PREVIEW_SYSTEM.to_owned(), first_line);
+        }
+        ContentType::Flex | ContentType::Rich | ContentType::Html => {
+            return text.map_or_else(|| strings::PREVIEW_OTHER.to_owned(), first_line);
         }
         ContentType::Image | ContentType::ExtImage => strings::PREVIEW_IMAGE,
         ContentType::Video => strings::PREVIEW_VIDEO,
@@ -191,7 +218,7 @@ mod tests {
                 from: line_core::Mid::parse("u0123456789abcdef0123456789abcdef").unwrap(),
                 at: Timestamp::from_millis(0),
                 content_type,
-                text: text.map(|t| Redacted::new(t.to_owned())),
+                text: text.map(|t| line_core::Redacted::new(t.to_owned())),
                 e2ee,
                 unsent: false,
             })
@@ -213,6 +240,14 @@ mod tests {
         );
         assert_eq!(
             preview_of(ContentType::Flex, None, E2eeState::Plain),
+            strings::PREVIEW_OTHER
+        );
+        assert_eq!(
+            preview_of(ContentType::Flex, Some("お知らせ\n詳細"), E2eeState::Plain),
+            "お知らせ"
+        );
+        assert_eq!(
+            preview_of(ContentType::Payment, Some("送金"), E2eeState::Plain),
             strings::PREVIEW_OTHER
         );
     }

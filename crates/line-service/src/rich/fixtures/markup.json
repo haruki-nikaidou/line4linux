@@ -1,0 +1,24 @@
+{
+  "canvas": { "width": 1040, "height": 1040, "initialScene": "main" },
+  "images": { "image1": { "x": 0, "y": 0, "w": 1040, "h": 1040 } },
+  "actions": {
+    "coupon": { "type": "web", "text": "クーポン", "params": { "linkUri": "https://example.com/coupon" } },
+    "shop": { "type": "web", "params": { "linkUri": "https://example.org/shop" } },
+    "again": { "type": "web", "text": "もう一度", "params": { "linkUri": "https://example.com/coupon" } },
+    "reply": { "type": "text", "text": "クーポンをください" },
+    "app": { "type": "web", "text": "アプリ", "params": { "linkUri": "line://shop/detail/0" } }
+  },
+  "scenes": {
+    "main": {
+      "draws": [{ "image": "image1", "x": 0, "y": 0, "w": 1040, "h": 1040 }],
+      "listeners": [
+        { "type": "touch", "params": [0, 0, 520, 520], "action": "coupon" },
+        { "type": "touch", "params": [520, 0, 520, 520], "action": "shop" },
+        { "type": "touch", "params": [0, 520, 520, 520], "action": "again" },
+        { "type": "touch", "params": [520, 520, 520, 520], "action": "reply" },
+        { "type": "touch", "params": [0, 0, 1, 1], "action": "app" },
+        { "type": "touch", "params": [0, 0, 1, 1], "action": "missing" }
+      ]
+    }
+  }
+}

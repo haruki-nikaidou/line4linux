@@ -44,5 +44,6 @@ pub use objects::message::{ReadMarker, RelatedMessage, RelationType};
 pub use objects::reaction::{
     PaidReaction, PredefinedReaction, Reaction, ReactionChange, ReactionKind,
 };
+pub use objects::rich::{NotAWebLink, RichContent, RichLayout, RichNode, WebLink};
 pub use objects::send::{SendFailure, SendState};
 pub use redacted::Redacted;

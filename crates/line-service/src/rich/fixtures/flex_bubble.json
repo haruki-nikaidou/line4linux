@@ -1,0 +1,74 @@
+{
+  "type": "bubble",
+  "size": "mega",
+  "header": {
+    "type": "box",
+    "layout": "vertical",
+    "contents": [
+      { "type": "text", "text": "デモストア", "weight": "bold", "size": "lg" }
+    ]
+  },
+  "hero": {
+    "type": "image",
+    "url": "https://example.com/hero.png",
+    "size": "full",
+    "aspectRatio": "20:13",
+    "action": { "type": "uri", "uri": "https://example.com/campaign" }
+  },
+  "body": {
+    "type": "box",
+    "layout": "vertical",
+    "spacing": "md",
+    "contents": [
+      {
+        "type": "text",
+        "wrap": true,
+        "contents": [
+          { "type": "span", "text": "ご注文ありがとうございます。\n" },
+          { "type": "span", "text": "発送までお待ちください。", "weight": "bold" }
+        ]
+      },
+      { "type": "separator" },
+      {
+        "type": "box",
+        "layout": "baseline",
+        "contents": [
+          { "type": "icon", "url": "https://example.com/icon.png" },
+          { "type": "text", "text": "合計", "flex": 1 },
+          { "type": "text", "text": "¥1,200", "align": "end" },
+          { "type": "filler" }
+        ]
+      },
+      {
+        "type": "text",
+        "text": "利用規約",
+        "action": { "type": "uri", "label": "規約", "uri": "https://example.com/terms" }
+      },
+      { "type": "spacer" }
+    ]
+  },
+  "footer": {
+    "type": "box",
+    "layout": "vertical",
+    "contents": [
+      {
+        "type": "button",
+        "style": "primary",
+        "action": {
+          "type": "uri",
+          "label": "注文を確認",
+          "uri": "line://app/1234567890-AbcdEfgh",
+          "altUri": { "desktop": "https://example.com/desktop/orders/1" }
+        }
+      },
+      {
+        "type": "button",
+        "action": { "type": "postback", "label": "問い合わせる", "data": "action=contact" }
+      },
+      {
+        "type": "button",
+        "action": { "type": "uri", "label": "電話する", "uri": "tel:0000000000" }
+      }
+    ]
+  }
+}

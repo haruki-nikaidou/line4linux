@@ -30,7 +30,7 @@ impl ComposerView {
             .into();
         let body: SharedString = match message {
             Some(m) if m.unsent => strings::UNSENT.into(),
-            Some(m) => format::body(m.content_type, m.text.as_ref()).into(),
+            Some(m) => format::message_body(m).into(),
             None => strings::REPLY_NOT_LOADED.into(),
         };
         let chat = chat.clone();

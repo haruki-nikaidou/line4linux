@@ -1,0 +1,49 @@
+{
+  "type": "carousel",
+  "contents": [
+    {
+      "type": "bubble",
+      "size": "kilo",
+      "body": {
+        "type": "box",
+        "layout": "vertical",
+        "contents": [
+          { "type": "text", "text": "春のセール", "weight": "bold" },
+          { "type": "text", "text": "対象商品が最大30%オフ", "wrap": true }
+        ]
+      },
+      "footer": {
+        "type": "box",
+        "layout": "vertical",
+        "contents": [
+          {
+            "type": "button",
+            "action": { "type": "uri", "label": "詳しく見る", "uri": "https://example.com/sale" }
+          }
+        ]
+      }
+    },
+    {
+      "type": "bubble",
+      "size": "kilo",
+      "body": {
+        "type": "box",
+        "layout": "vertical",
+        "contents": [
+          { "type": "text", "text": "新商品", "weight": "bold" },
+          { "type": "text", "text": "12月の新商品を紹介します", "wrap": true }
+        ]
+      },
+      "footer": {
+        "type": "box",
+        "layout": "vertical",
+        "contents": [
+          {
+            "type": "button",
+            "action": { "type": "uri", "label": "詳しく見る", "uri": "https://example.org/new" }
+          }
+        ]
+      }
+    }
+  ]
+}

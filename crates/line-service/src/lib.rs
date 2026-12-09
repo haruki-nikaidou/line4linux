@@ -3,6 +3,8 @@
 //! - [`backend`]: [`Backend`], what `line-daemon` serves over IPC.
 //! - [`secret`]: [`SecretStore`], credentials in the Secret Service, and [`FakeSecretStore`].
 //! - [`store`]: storage repository traits ([`Store`]) and [`FakeStore`].
+//! - [`rich`]: Flex, rich and HTML messages parsed into the `line_core::RichContent` tree the
+//!   GUI draws, within fixed limits.
 //! - [`sync`]: [`EventSource`], one batch of sync operations plus the new cursor,
 //!   [`LongPollSource`] over `line_api::TalkApi::sync`, and [`FakeEventSource`]. Errors are
 //!   `line_api::ApiError`; `reqSeq` values reach `line-api` through [`StoreReqSeq`].
@@ -11,6 +13,7 @@
 //! Contract: `docs/src/architecture/service.md`.
 
 pub mod backend;
+pub mod rich;
 pub mod secret;
 pub mod store;
 pub mod sync;

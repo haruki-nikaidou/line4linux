@@ -47,7 +47,8 @@ pub struct MessagePreview {
     pub at: Timestamp,
     /// Kind of content; the GUI renders a label for non-text kinds.
     pub content_type: ContentType,
-    /// Text (possibly truncated by the engine), for text messages.
+    /// Text (possibly truncated by the engine), for text messages; the `ALT_TEXT` of Flex,
+    /// rich and HTML messages.
     pub text: Option<Redacted<String>>,
     /// Encryption state.
     pub e2ee: E2eeState,

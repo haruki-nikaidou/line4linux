@@ -165,7 +165,8 @@ Invariants:
 
 - **The chat list is derived**, never written: a chat is listed when it has group or room
   details or at least one message. The row takes its name from the details or the peer's
-  contact, the last message by `(created_at, id)` (preview text cut to 100 characters),
+  contact, the last message by `(created_at, id)` (preview text cut to 100 characters: the
+  message text, or `ALT_TEXT` for Flex, rich and HTML messages),
   the unread count (messages from others after our read marker), the badge from
   `set_sealable` plus the stored consent (`Unknown` until probed, `Sealed`, or
   `NotSealed(consent)`), mute and favourite from the details or the contact. Rows sort by
@@ -290,6 +291,56 @@ the cursor: it applies the batch and stores `SyncBatch::cursor` with `apply_sync
 passes that cursor to the next call. Dropping a pending `next_batch` loses nothing. The
 source never retries (hard rule 5); the caller decides by the error class.
 
+## Rich content (`line_service::rich`)
+
+Flex, rich (imagemap) and HTML messages are drawn natively from a
+[`RichContent`](core.md#rich-content-line_coreobjectsrich) tree, never by a web engine
+([webview.md §1.4](../prepare/webview.md#14-flex-messages-rich-messages-and-html-messages-are-native),
+[§4](../prepare/webview.md#4-security-policy-for-any-web-content-all-options)). The engine
+builds the tree when a message enters it and stores it on `Message::rich`; the GUI only
+draws it.
+
+```rust,ignore
+pub const MAX_SOURCE_BYTES: usize = 64 * 1024;  // FLEX_JSON / MARKUP_JSON / HTML_CONTENT
+pub const MAX_NODES: usize = 512;               // bubbles, components and spans
+pub const MAX_DEPTH: usize = 12;                // the bubble is depth 1
+pub const MAX_CHILDREN: usize = 48;             // per box, carousel, text or scene
+pub const MAX_TEXT_CHARS: usize = 4096;         // per text, label or HTML body
+pub enum RichError { NotRich, Missing, TooLarge, Malformed, Empty }
+
+pub fn parse(content_type: ContentType, metadata: &ContentMetadata) -> Result<RichContent, RichError>;
+pub fn parse_flex(source: &str) -> Result<RichContent, RichError>;
+pub fn parse_markup(source: &str, alt: Option<&str>) -> Result<RichContent, RichError>;
+pub fn parse_html(source: &str) -> Result<RichContent, RichError>;
+```
+
+`parse` picks the source by content type: `FLEX_JSON` for `Flex`, `MARKUP_JSON` (with
+`ALT_TEXT`) for `Rich`, `HTML_CONTENT` for `Html`; any other type is `NotRich`. A source over
+a limit is `TooLarge`, a JSON shape it does not expect is `Malformed`, a tree with nothing to
+show is `Empty`. On any error `Message::rich` stays `None` and the GUI shows `ALT_TEXT`.
+
+- **Flex.** A bubble's blocks in order (header, hero, body, footer), carousel bubbles one
+  after another with a separator between. `box` keeps its direction (`horizontal` and
+  `baseline` become `Horizontal`); a box with one child is that child. `text` (its `span`
+  contents joined when present) keeps `weight: bold`; `button` keeps its action's `label`;
+  `separator` stays. Images are not fetched: a tappable `image`, `video`, `box` or bubble
+  becomes a button. `filler`, `spacer`, `icon` and unknown component types show nothing.
+  JSON that was stringified twice is unwrapped once.
+- **Rich.** The image is not fetched either: `ALT_TEXT`, then one button per distinct web
+  link of the initial scene's listeners (`canvas.initialScene`, default `scene1`), or of
+  every action when the scene has no listeners. The label is the action's `text`.
+- **HTML.** Text only, in one linear pass without a DOM: tags are dropped, block tags and
+  `<br>` break lines, comments and the content of `script`, `style`, `head`, `title`,
+  `template`, `noscript`, `iframe`, `object`, `svg` and `math` are skipped, numeric and the
+  common named character references are decoded, whitespace collapses. There are no links.
+- **Links.** Only a `uri` action links, through `WebLink::parse` (`https://` only). On
+  desktop `altUri.desktop` replaces `uri` when it is set, as in the official clients. Other
+  actions (`postback`, `message`, `datetimepicker`, …) keep their label and do nothing: the
+  client builds no automation (hard rule 5). No link preview is requested
+  ([e2ee.md §16](../prepare/e2ee.md) D11).
+- Texts are trimmed; control characters other than line breaks are dropped (tabs become
+  spaces).
+
 ## Fakes
 
 | Fake | Behaviour |
@@ -345,9 +396,12 @@ history ends shortly before 2026-12-01 00:00 JST. It contains:
 - older photos and files whose `FILE_EXPIRE_TIMESTAMP` has passed (their objects are gone);
 - a sticker-heavy room (60 messages, mostly animated stickers), to scroll through many
   animations;
-- an edited message (`EDITED`, `UPDATED_TIME`), a call record (`CALL` with `DURATION`), a system
-  message (`CHATEVENT` with its text) and a flex message the GUI cannot show yet (`FLEX` with
-  `ALT_TEXT`);
+- an edited message (`EDITED`, `UPDATED_TIME`), a call record (`CALL` with `DURATION`) and a
+  system message (`CHATEVENT` with its text);
+- receive-only content in the second group, from the synthetic sources of
+  `line_service::rich` with their `ALT_TEXT`: a Flex bubble, a Flex carousel, a rich message
+  (`MARKUP_JSON`), an HTML message, a Flex message whose `FLEX_JSON` is cut off (it falls back
+  to `ALT_TEXT`) and a payment message the GUI cannot show (`ALT_TEXT` only);
 - unsent messages from us and from a peer;
 - E2EE states: sealed (v2 and some v1), plain chats with the 「暗号化されていません」 badge
   (one not asked yet, one granted), undecryptable messages (missing key, unknown key id);

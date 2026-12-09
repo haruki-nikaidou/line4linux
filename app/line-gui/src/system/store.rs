@@ -643,6 +643,7 @@ mod tests {
             content_type: line_core::ContentType::Text,
             text: Some(line_core::Redacted::new(text.to_owned())),
             metadata: line_core::ContentMetadata::default(),
+            rich: None,
             related: None,
             reactions: Vec::new(),
             read_count: None,

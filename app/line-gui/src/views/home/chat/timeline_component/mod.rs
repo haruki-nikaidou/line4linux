@@ -9,6 +9,7 @@
 
 mod bubble;
 mod media;
+mod rich;
 mod rows;
 mod text;
 

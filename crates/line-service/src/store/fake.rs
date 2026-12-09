@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use line_core::{
-    Chat, ChatEncryption, ChatId, ChatKind, ChatListEntry, ClientMsgId, Contact, DomainEvent,
-    GroupExtra, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage, HistoryRequest, KeyFingerprint,
-    MembershipChange, Message, MessageId, MessagePreview, Mid, OutboxEntry, PlaintextConsent,
-    Profile, Reaction, ReactionKind, ReadMarker, Redacted, SearchHit, SearchQuery, SendState,
-    Settings, TextRange, Timestamp,
+    Chat, ChatEncryption, ChatId, ChatKind, ChatListEntry, ClientMsgId, Contact, ContentType,
+    DomainEvent, GroupExtra, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage, HistoryRequest,
+    KeyFingerprint, MembershipChange, Message, MessageId, MessagePreview, Mid, OutboxEntry,
+    PlaintextConsent, Profile, Reaction, ReactionKind, ReadMarker, Redacted, SearchHit,
+    SearchQuery, SendState, Settings, TextRange, Timestamp, objects::content::keys,
 };
 
 use super::{
@@ -396,18 +396,25 @@ impl Inner {
     }
 }
 
-/// The chat-list preview of a message.
+/// The chat-list preview of a message: its text, or the alternative text of a Flex, rich or
+/// HTML message.
 fn preview(message: &Message) -> MessagePreview {
+    let text = match (&message.text, message.content_type) {
+        (Some(text), _) => Some(text.expose().as_str()),
+        (None, ContentType::Flex | ContentType::Rich | ContentType::Html) => {
+            message.metadata.get(keys::ALT_TEXT)
+        }
+        (None, _) => None,
+    };
     MessagePreview {
         id: message.id,
         from: message.from.clone(),
         at: message.created_at,
         content_type: message.content_type,
-        text: message.text.as_ref().map(|t| {
-            let text = t.expose();
+        text: text.map(|text| {
             Redacted::new(match text.char_indices().nth(PREVIEW_CHARS) {
                 Some((cut, _)) => text[..cut].to_owned(),
-                None => text.clone(),
+                None => text.to_owned(),
             })
         }),
         e2ee: message.e2ee,
@@ -675,6 +682,7 @@ mod tests {
             content_type: ContentType::Text,
             text: Some(Redacted::new(text.to_owned())),
             metadata: ContentMetadata::new(),
+            rich: None,
             related: None,
             reactions: Vec::new(),
             read_count: None,

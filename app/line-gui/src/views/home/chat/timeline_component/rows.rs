@@ -19,6 +19,7 @@ use crate::icons::AppIcon;
 use crate::system::store::{Notice, NoticeKind, Store};
 use crate::{format, strings};
 
+use super::rich::{self, RichPart};
 use super::text::{self, Span};
 
 /// What identifies a row across rebuilds.
@@ -148,8 +149,23 @@ pub enum Content {
     },
     /// A sealed message that could not be opened, with the reason (e2ee.md §16 D3).
     Undecryptable(SharedString),
-    /// A kind this client cannot show (gpui-ce.md §8.3).
-    Unsupported,
+    /// A Flex, rich or HTML message drawn from its parsed content (webview.md §1.4), with
+    /// its flattened text for 「コピー」 and its links for the menu.
+    Rich {
+        /// What the bubble draws.
+        parts: Vec<RichPart>,
+        /// The flattened text.
+        text: SharedString,
+        /// The distinct `https://` links, in order.
+        links: Vec<SharedString>,
+    },
+    /// A kind this client cannot show (gpui-ce.md §8.3), or a Flex, rich or HTML message
+    /// with neither parsed content nor alternative text: 「LINEアプリで確認してください」 under
+    /// its `ALT_TEXT` when it has one.
+    Unsupported {
+        /// `ALT_TEXT`.
+        alt: Option<SharedString>,
+    },
 }
 
 /// The kinds of [`Media`].
@@ -221,12 +237,13 @@ impl Content {
     /// The text the 「コピー」 action copies.
     pub fn copy_text(&self) -> Option<&str> {
         match self {
-            Content::Text { text, .. } => Some(text),
+            Content::Text { text, .. } | Content::Rich { text, .. } => Some(text),
+            Content::Unsupported { alt } => alt.as_deref(),
             _ => None,
         }
     }
 
-    /// The links of a text, in order.
+    /// The links of a text or rich message, in order.
     pub fn links(&self) -> Vec<SharedString> {
         match self {
             Content::Text { text, spans, .. } => spans
@@ -234,6 +251,7 @@ impl Content {
                 .filter(|(_, span)| *span == Span::Link)
                 .map(|(range, _)| SharedString::from(text[range.clone()].to_owned()))
                 .collect(),
+            Content::Rich { links, .. } => links.clone(),
             _ => Vec::new(),
         }
     }
@@ -262,7 +280,12 @@ impl fmt::Debug for Content {
             Content::Label { icon, .. } => write!(f, "Label({icon:?}, <redacted>)"),
             // The reason is one of our own strings.
             Content::Undecryptable(reason) => write!(f, "Undecryptable({reason:?})"),
-            Content::Unsupported => f.write_str("Unsupported"),
+            Content::Rich { parts, links, .. } => {
+                write!(f, "Rich({parts:?}, {} links)", links.len())
+            }
+            Content::Unsupported { alt } => {
+                write!(f, "Unsupported(alt: {})", alt.is_some())
+            }
         }
     }
 }
@@ -448,7 +471,7 @@ fn quote(store: &Store, entry: &ChatListEntry, loaded: &[Message], id: MessageId
             } else if matches!(quoted.e2ee, E2eeState::CannotDecrypt { .. }) {
                 strings::UNDECRYPTABLE.into()
             } else {
-                format::body(quoted.content_type, quoted.text.as_ref()).into()
+                format::message_body(quoted).into()
             },
         },
         None => Quote {
@@ -583,6 +606,11 @@ fn content(message: &Message, me: Option<&Mid>) -> Content {
             size: media.file_size.map(|bytes| format::file_size(bytes).into()),
         })
     };
+    let alt = message
+        .metadata
+        .get(line_core::objects::content::keys::ALT_TEXT)
+        .map(str::trim)
+        .filter(|alt| !alt.is_empty());
     match message.content_type {
         ContentType::Text => match &message.text {
             Some(text) => text_content(
@@ -619,7 +647,26 @@ fn content(message: &Message, me: Option<&Mid>) -> Content {
                     |name| format!("{}: {name}", strings::PREVIEW_CONTACT),
                 ),
         ),
-        _ => Content::Unsupported,
+        ContentType::Flex | ContentType::Rich | ContentType::Html => match (&message.rich, alt) {
+            (Some(content), _) => {
+                let content = content.expose();
+                Content::Rich {
+                    parts: rich::parts(content),
+                    text: content.text().into(),
+                    links: content
+                        .links()
+                        .into_iter()
+                        .map(|link| SharedString::from(link.as_str().to_owned()))
+                        .collect(),
+                }
+            }
+            // Malformed or over the daemon's limits: the alternative text as a plain text.
+            (None, Some(alt)) => text_content(alt, &[], &[], me),
+            (None, None) => Content::Unsupported { alt: None },
+        },
+        _ => Content::Unsupported {
+            alt: alt.map(|alt| alt.to_owned().into()),
+        },
     }
 }
 
@@ -780,6 +827,7 @@ mod tests {
             content_type: ContentType::Text,
             text: Some(Redacted::new(text.to_owned())),
             metadata: ContentMetadata::default(),
+            rich: None,
             related: None,
             reactions: Vec::new(),
             read_count: None,
@@ -987,6 +1035,7 @@ mod tests {
             content_type,
             text: text.map(|text| Redacted::new(text.to_owned())),
             metadata,
+            rich: None,
             related: None,
             reactions: Vec::new(),
             read_count: None,
@@ -1058,5 +1107,92 @@ mod tests {
         };
         assert!(Content::Media(photo.clone()).bare());
         assert_eq!(photo.save_name(Path::new("/cache/x.png")), "写真_4.png");
+    }
+
+    /// Flex, rich and HTML messages draw their parsed content; without it they fall back to
+    /// `ALT_TEXT` as a plain text, and kinds this client cannot show point to the LINE app.
+    #[test]
+    fn rich_contents_fall_back_to_alt_text() {
+        use line_core::{
+            ChatId, ContentMetadata, Redacted, RichContent, RichNode, Timestamp, WebLink,
+            objects::content::keys,
+        };
+
+        let message = |content_type, alt: Option<&str>, rich: Option<RichContent>| {
+            let mut metadata = ContentMetadata::new();
+            if let Some(alt) = alt {
+                metadata.insert(keys::ALT_TEXT, alt);
+            }
+            Message {
+                id: MessageId::new(1).unwrap(),
+                chat: ChatId::parse(&format!("u{:032x}", 1)).unwrap(),
+                from: Mid::parse(&format!("u{:032x}", 1)).unwrap(),
+                to: Mid::parse(&format!("u{:032x}", 9)).unwrap(),
+                created_at: Timestamp::from_millis(0),
+                content_type,
+                text: None,
+                metadata,
+                rich: rich.map(Redacted::new),
+                related: None,
+                reactions: Vec::new(),
+                read_count: None,
+                e2ee: E2eeState::Plain,
+                unsent: false,
+                client_msg_id: None,
+            }
+        };
+        let link = "https://example.com/a";
+        let tree = RichContent {
+            blocks: vec![
+                RichNode::Text {
+                    text: "見出し".into(),
+                    bold: true,
+                    link: None,
+                },
+                RichNode::Button {
+                    label: String::new(),
+                    link: Some(WebLink::parse(link).unwrap()),
+                },
+            ],
+        };
+        let alt = "代替テキスト https://example.com/b";
+
+        assert_eq!(
+            content(&message(ContentType::Flex, Some(alt), Some(tree)), None),
+            Content::Rich {
+                parts: vec![
+                    RichPart::Text {
+                        text: "見出し".into(),
+                        bold: true,
+                        link: None,
+                    },
+                    RichPart::Button {
+                        label: strings::OPEN_LINK.into(),
+                        link: Some(link.into()),
+                    },
+                ],
+                text: "見出し".into(),
+                links: vec![link.into()],
+            }
+        );
+        let Content::Text { text, spans, .. } =
+            content(&message(ContentType::Html, Some(alt), None), None)
+        else {
+            panic!("not the alternative text");
+        };
+        assert_eq!(text.as_ref(), alt);
+        assert_eq!(spans, [(19..40, Span::Link)]);
+        assert_eq!(
+            content(&message(ContentType::Rich, None, None), None),
+            Content::Unsupported { alt: None }
+        );
+        let unknown = content(&message(ContentType::Payment, Some(alt), None), None);
+        assert_eq!(
+            unknown,
+            Content::Unsupported {
+                alt: Some(alt.into())
+            }
+        );
+        assert_eq!(unknown.copy_text(), Some(alt));
     }
 }

@@ -329,6 +329,28 @@ carries the user's session. **[UNVERIFIED]** how line-linux authenticates that p
 - Unknown content types should become a notice ("LINEアプリで確認してください") that shows
   `ALT_TEXT` if present, as beeper does
   ([flex.go L155-L172](https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/handlers/flex.go#L155-L172)).
+- **Size limits** (checked 2026-12-09): "The maximum size of JSON data that defines a bubble
+  is 30 KB" and "… a carousel is 50 KB"
+  ([Messaging API reference, Flex Message](https://developers.line.biz/en/reference/messaging-api/nojs/#flex-message)).
+  Our parser caps the source at 64 KiB, so every message LINE accepts fits
+  ([service.md](../architecture/service.md#rich-content-line_servicerich)).
+- **`altUri.desktop`** (checked 2026-12-09): a `uri` action may carry
+  `altUri.desktop`, the "URI opened on LINE for macOS and Windows when the action is
+  performed (Max character limit: 10,000)". "If the `altUri.desktop` property is set, the
+  `uri` property is ignored on LINE for macOS and Windows", and it works in Flex Messages but
+  not in quick replies ([Actions, URI action](https://developers.line.biz/en/docs/messaging-api/actions/#uri-action)).
+  As a desktop client we open `altUri.desktop` when it is set.
+- **`MARKUP_JSON` shape** (rich, `RICH = 17`): `canvas {width, height, initialScene}`,
+  `images`, `actions` keyed by name (`type`, `text`, `params.linkUri`) and `scenes` keyed by
+  name, each with `draws` and `listeners` (`type`, `params = [x, y, w, h]`, `action` naming
+  an entry of `actions`). The image itself comes from `DOWNLOAD_URL`
+  ([Vyline types.ts L84-L115](https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/Vyline/apps/desktop/src/lib/flex/types.ts#L84-L115),
+  [rich-message.tsx L15-L71](https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/Vyline/apps/desktop/src/components/rich-message.tsx#L15-L71);
+  [LAAB RichImage.tsx L4-L26](https://github.com/softnetics/laab/blob/99545804b665f414db5b4fc8d4b56b163b5b81ef/desktop/src/components/RichImage.tsx#L4-L26)).
+  Vyline also notes that desktop `FLEX_JSON` / `MARKUP_JSON` values can arrive stringified
+  twice and unwraps up to three levels
+  ([parse.ts L20-L35](https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/Vyline/apps/desktop/src/lib/flex/parse.ts#L20-L35))
+  **[UNVERIFIED]** for the native surface; we unwrap one level.
 
 ### 1.5 Rich menus: out of scope
 

@@ -16,6 +16,8 @@ use line_core::{
 };
 use uuid::Uuid;
 
+use crate::rich::fixtures as rich;
+
 /// 2026-12-01T00:00:00+09:00: fixture history ends shortly before this instant.
 pub(crate) const DEMO_EPOCH_MS: i64 = 1_796_050_800_000;
 const MINUTE: i64 = 60_000;
@@ -195,8 +197,9 @@ pub(crate) enum Content {
     Call {
         duration_ms: u64,
     },
-    /// A flex message (receive only) with its alternative text; the GUI cannot show it yet.
-    Flex(&'static str),
+    /// A receive-only kind shown from its metadata: Flex, rich, HTML, or a kind the GUI
+    /// cannot show. The engine parses its rich content ([`crate::rich::parse`]).
+    Metadata(ContentType, Vec<(&'static str, String)>),
 }
 
 /// Who, where and when of a generated message.
@@ -277,17 +280,22 @@ pub(crate) fn build_message(rng: &mut Rng, envelope: Envelope, content: Content)
         Content::Undecryptable(reason) => {
             (ContentType::Text, None, E2eeState::CannotDecrypt { reason })
         }
-        // System messages, call records and flex messages are not sealed.
+        // System messages, call records and receive-only kinds are not sealed.
         Content::ChatEvent(text) => (ContentType::ChatEvent, Some(text), E2eeState::Plain),
         Content::Call { duration_ms } => {
             metadata.insert(keys::DURATION, duration_ms.to_string());
             (ContentType::Call, None, E2eeState::Plain)
         }
-        Content::Flex(alt) => {
-            metadata.insert(keys::ALT_TEXT, alt);
-            (ContentType::Flex, None, E2eeState::Plain)
+        Content::Metadata(content_type, entries) => {
+            for (key, value) in entries {
+                metadata.insert(key, value);
+            }
+            (content_type, None, E2eeState::Plain)
         }
     };
+    let rich = crate::rich::parse(content_type, &metadata)
+        .ok()
+        .map(Redacted::new);
     Message {
         id,
         chat,
@@ -297,6 +305,7 @@ pub(crate) fn build_message(rng: &mut Rng, envelope: Envelope, content: Content)
         content_type,
         text: text.map(Redacted::new),
         metadata,
+        rich,
         related: None,
         reactions: Vec::new(),
         read_count: None,
@@ -785,8 +794,18 @@ impl Fixtures {
             });
         }
 
-        // Group B (a system message and a flex message) and the room: everything read except
-        // the last message.
+        // Group B (a system message, Flex, rich and HTML messages, a broken Flex message that
+        // falls back to its alternative text, and a kind the GUI cannot show) and the room:
+        // everything read except the last message.
+        let receive_only = |content_type, entries: &[(&'static str, &str)]| {
+            Content::Metadata(
+                content_type,
+                entries
+                    .iter()
+                    .map(|(key, value)| (*key, (*value).to_owned()))
+                    .collect(),
+            )
+        };
         for (k, plan) in plans[6..].iter().enumerate() {
             let tail = if k == 0 {
                 vec![
@@ -798,7 +817,54 @@ impl Fixtures {
                             chat_b.name
                         )),
                     ),
-                    (mid(6), Content::Flex("デモのお知らせ（Flex メッセージ）")),
+                    (
+                        mid(6),
+                        receive_only(
+                            ContentType::Flex,
+                            &[
+                                (keys::ALT_TEXT, "デモストアからのお知らせ"),
+                                (keys::FLEX_JSON, rich::FLEX_BUBBLE),
+                            ],
+                        ),
+                    ),
+                    (
+                        mid(6),
+                        receive_only(
+                            ContentType::Flex,
+                            &[
+                                (keys::ALT_TEXT, "セールと新商品のご案内"),
+                                (keys::FLEX_JSON, rich::FLEX_CAROUSEL),
+                            ],
+                        ),
+                    ),
+                    (
+                        mid(6),
+                        receive_only(
+                            ContentType::Flex,
+                            &[
+                                (keys::ALT_TEXT, "デモのお知らせ（Flex メッセージ）"),
+                                (keys::FLEX_JSON, r#"{"type":"bubble","body":"#),
+                            ],
+                        ),
+                    ),
+                    (
+                        mid(6),
+                        receive_only(
+                            ContentType::Rich,
+                            &[
+                                (keys::ALT_TEXT, "クーポンのご案内"),
+                                (keys::MARKUP_JSON, rich::MARKUP),
+                            ],
+                        ),
+                    ),
+                    (
+                        mid(6),
+                        receive_only(ContentType::Html, &[(keys::HTML_CONTENT, rich::HTML)]),
+                    ),
+                    (
+                        mid(6),
+                        receive_only(ContentType::Payment, &[(keys::ALT_TEXT, "送金のお知らせ")]),
+                    ),
                 ]
             } else {
                 Vec::new()

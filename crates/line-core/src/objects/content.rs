@@ -105,8 +105,14 @@ pub mod keys {
     pub const CONTACT_MID: &str = "mid";
     /// Shared contact display name.
     pub const CONTACT_DISPLAY_NAME: &str = "displayName";
-    /// Alternative text of a flex or rich message.
+    /// Alternative text of a flex, rich or HTML message.
     pub const ALT_TEXT: &str = "ALT_TEXT";
+    /// Flex message JSON.
+    pub const FLEX_JSON: &str = "FLEX_JSON";
+    /// Rich (imagemap) message JSON: canvas, scenes, listeners, actions.
+    pub const MARKUP_JSON: &str = "MARKUP_JSON";
+    /// Body of an HTML message.
+    pub const HTML_CONTENT: &str = "HTML_CONTENT";
 
     /// Keys that carry media key material (`e2ee.md` §8, §17). [`super::ContentMetadata`]
     /// drops them on every insert and on deserialization, so they never leave the engine.

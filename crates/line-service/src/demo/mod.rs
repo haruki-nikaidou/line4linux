@@ -522,6 +522,7 @@ impl Shared {
             content_type,
             text,
             metadata,
+            rich: None,
             related: outgoing.reply_to.map(|id| RelatedMessage {
                 id,
                 relation: RelationType::Reply,
@@ -1442,9 +1443,23 @@ mod tests {
             assert!(has(&|m| m.e2ee == E2eeState::Sealed(SealVersion::V2)));
             assert!(has(&|m| m.e2ee == E2eeState::Plain));
             assert!(has(&|m| m.metadata.edit().unwrap().edited));
-            for kind in [ContentType::ChatEvent, ContentType::Call, ContentType::Flex] {
+            for kind in [
+                ContentType::ChatEvent,
+                ContentType::Call,
+                ContentType::Flex,
+                ContentType::Rich,
+                ContentType::Html,
+            ] {
                 assert!(has(&|m| m.content_type == kind), "{kind:?} for seed {seed}");
             }
+            for kind in [ContentType::Flex, ContentType::Rich, ContentType::Html] {
+                assert!(has(&|m| m.content_type == kind && m.rich.is_some()));
+            }
+            // A broken Flex message falls back to its alternative text.
+            assert!(has(&|m| m.content_type == ContentType::Flex
+                && m.rich.is_none()
+                && m.metadata.get(keys::ALT_TEXT).is_some()));
+            assert!(has(&|m| m.content_type == ContentType::Payment));
             for m in &f.messages {
                 let text = m.text.as_ref().map_or("", |t| t.expose().as_str());
                 for mention in m.metadata.mentions().unwrap() {

@@ -283,6 +283,9 @@ pub const PREVIEW_CALL: &str = "通話";
 /// Preview of a message type this client cannot show (gpui-ce.md §8.3).
 pub const PREVIEW_OTHER: &str = "このメッセージは表示できません";
 
+/// Under a message this client cannot show, and its alternative text if any (webview.md §1.4).
+pub const CHECK_IN_LINE_APP: &str = "LINEアプリで確認してください";
+
 /// Preview and body of a system message (`CHATEVENT`) without text.
 pub const PREVIEW_SYSTEM: &str = "システムメッセージ";
 

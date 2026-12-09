@@ -1,9 +1,10 @@
 //! Our own message bubble (gpui-ce.md §6: not the kit's `bubble`): date header, sender name
 //! and avatar in groups, reply quote, text with clickable links, highlighted mentions and
-//! inline LINE emoji, stickers and media (see [`super::media`]), 送信取消 and 編集済み marks,
-//! time, 既読, reactions, and a context menu with 「返信」, 「コピー」, the link actions and the
-//! media actions. Centred rows carry system messages and local notices. Outbox rows show
-//! where our unsent message is; a failed one offers 「再送」 and 「削除」 (manual resend only).
+//! inline LINE emoji, stickers and media (see [`super::media`]), Flex, rich and HTML messages
+//! (see [`super::rich`]), 送信取消 and 編集済み marks, time, 既読, reactions, and a context menu
+//! with 「返信」, 「コピー」, the link actions and the media actions. Centred rows carry system
+//! messages and local notices. Outbox rows show where our unsent message is; a failed one
+//! offers 「再送」 and 「削除」 (manual resend only).
 
 use std::{ops::Range, rc::Rc};
 
@@ -35,6 +36,7 @@ use crate::{
 };
 
 use super::media;
+use super::rich;
 use super::rows::{
     Content, MediaKind, MessageRow, OutboxStatus, OutgoingRow, Quote, ReactionChip, Row, RowKind,
 };
@@ -532,9 +534,25 @@ fn content(
             )
             .child(div().text_xs().child(reason.clone()))
             .into_any_element(),
-        Content::Unsupported => div()
-            .text_color(t.text_muted)
-            .child(strings::PREVIEW_OTHER)
+        Content::Rich { parts, .. } => {
+            rich::render(parts, if own { fg } else { t.link }, unsent, t)
+        }
+        Content::Unsupported { alt } => v_flex()
+            .gap_0p5()
+            .children(alt.clone().map(|alt| {
+                div()
+                    .whitespace_normal()
+                    .line_height(relative(1.5))
+                    .child(alt)
+            }))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(t.text_muted)
+                    .child(Icon::new(IconName::Info).xsmall())
+                    .child(strings::CHECK_IN_LINE_APP),
+            )
             .into_any_element(),
     }
 }

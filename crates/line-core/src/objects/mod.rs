@@ -9,6 +9,7 @@
 //! - [`message`]: reply/forward relations and read markers.
 //! - [`contact`]: contact status and relation.
 //! - [`e2ee`]: per-message encryption state, key fingerprints, plaintext consent.
+//! - [`rich`]: the tree a Flex, rich or HTML message is drawn from, and its web links.
 //! - [`send`]: send-queue state.
 
 pub mod contact;
@@ -17,4 +18,5 @@ pub mod e2ee;
 pub mod id;
 pub mod message;
 pub mod reaction;
+pub mod rich;
 pub mod send;

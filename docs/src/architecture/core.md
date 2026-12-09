@@ -46,7 +46,8 @@ Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
   contains media key material. `keys::KEY_MATERIAL` (`keyMaterial`, `ENC_KM`) is dropped
   on every insert and on deserialization, so key material cannot reach IPC
   ([e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs)). `Debug`
-  prints only the keys. `keys` lists the well-known key names.
+  prints only the keys. `keys` lists the well-known key names, including `ALT_TEXT`,
+  `FLEX_JSON`, `MARKUP_JSON` and `HTML_CONTENT`.
 - Typed accessors (absent key → empty or `None`; malformed value → `MetadataError`):
 
   | Accessor | Key(s) | Result |
@@ -67,6 +68,29 @@ Research: [line-api.md §4.4](../prepare/line-api.md#44-messages) and
 - `Sticon { start, end, product_id, sticon_id, version, resource_type }` (one inline LINE
   emoji) uses UTF-16 offsets too; `Sticon::byte_range(text)` converts them like
   `Mention::byte_range`.
+
+## Rich content (`line_core::objects::rich`)
+
+Research: [webview.md §1.4](../prepare/webview.md#14-flex-messages-rich-messages-and-html-messages-are-native)
+and [§4](../prepare/webview.md#4-security-policy-for-any-web-content-all-options).
+
+A Flex, rich (imagemap) or HTML message reduced to what the GUI draws natively, with no
+web engine. `line-service` builds it ([`line_service::rich`](service.md#rich-content-line_servicerich));
+the GUI only draws it.
+
+- `RichContent { blocks: Vec<RichNode> }`: the top-level nodes, top to bottom; never empty.
+  `text()` flattens it for 「コピー」 (every text and button label on its own line, the
+  children of a horizontal box on one line separated by spaces); `links()` lists the
+  distinct links in document order.
+- `RichNode` is `Box { layout: RichLayout, children }` (`Vertical` or `Horizontal`),
+  `Text { text, bold, link: Option<WebLink> }`, `Button { label, link: Option<WebLink> }`
+  (an empty label for a tappable image or box; without a link it does nothing) or
+  `Separator`.
+- `WebLink` is an `https://` URL that the GUI opens in the system browser. `WebLink::parse`
+  (and deserialization) rejects every other scheme, an empty host, user info (`user@`), any
+  whitespace, control or invisible formatting character (bidi overrides, zero-width
+  characters), and more than `WebLink::MAX_LEN` (10 000) bytes. `Debug` prints
+  `WebLink(<redacted>)`.
 
 ## Reactions (`line_core::objects::reaction`)
 
@@ -107,11 +131,13 @@ Research: [line-api.md §5](../prepare/line-api.md#5-core-data-model).
 
 - `entities::message::Message` holds `id`, `chat`, `from`, `to`, `created_at`,
   `content_type`, `text: Option<Redacted<String>>`, `metadata`,
-  `related: Option<RelatedMessage>` (reply/forward), `reactions`, `read_count`, `e2ee`,
-  `unsent` and `client_msg_id`. Invariants:
+  `rich: Option<Redacted<RichContent>>`, `related: Option<RelatedMessage>` (reply/forward),
+  `reactions`, `read_count`, `e2ee`, `unsent` and `client_msg_id`. Invariants:
   - `chat` follows the chat-id rule.
   - `text` is plaintext, already opened if it was sealed. It is `None` for non-text
     content and for messages that could not be decrypted.
+  - `rich` is set only on `Flex`, `Rich` and `Html` messages whose source parsed within the
+    engine's limits; otherwise the GUI shows `ALT_TEXT`.
   - An unsent message (送信取消) stays, with `unsent = true`.
 - `entities::contact::Contact` is a display subset: no phone numbers or e-mail addresses.
   `name()` prefers our override.
