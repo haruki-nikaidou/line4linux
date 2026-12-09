@@ -1,4 +1,4 @@
-//! Where the daemon's socket and lock file live (`linux-platform.md` §9.2):
+//! Where the daemon's socket and the lock files live (`linux-platform.md` §9.2):
 //! `$XDG_RUNTIME_DIR/<APP_ID>/`, or `$XDG_CACHE_HOME/line4linux/run/` without a runtime
 //! directory (no logind). Both directories are mode 0700.
 
@@ -20,6 +20,10 @@ pub const SOCKET_FILE: &str = "daemon.sock";
 /// Single-instance lock file name inside the runtime directory.
 pub const LOCK_FILE: &str = "daemon.lock";
 
+/// The GUI's single-instance lock file inside the runtime directory: the first `line-gui`
+/// holds it, a second one asks the daemon to raise the first and exits (§5.3).
+pub const GUI_LOCK_FILE: &str = "gui.lock";
+
 /// Neither `$XDG_RUNTIME_DIR` nor a cache directory is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("neither XDG_RUNTIME_DIR nor a cache directory (XDG_CACHE_HOME or HOME) is set")]
@@ -35,7 +39,7 @@ pub enum RuntimeDirSource {
     CacheFallback,
 }
 
-/// The directory holding [`SOCKET_FILE`] and [`LOCK_FILE`].
+/// The directory holding [`SOCKET_FILE`], [`LOCK_FILE`] and [`GUI_LOCK_FILE`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuntimeDir {
     /// The directory.
@@ -72,6 +76,11 @@ impl RuntimeDir {
     /// The single-instance lock file.
     pub fn lock_path(&self) -> PathBuf {
         self.path.join(LOCK_FILE)
+    }
+
+    /// The GUI's single-instance lock file.
+    pub fn gui_lock_path(&self) -> PathBuf {
+        self.path.join(GUI_LOCK_FILE)
     }
 
     /// Creates the directory (and parents) and sets it to mode 0700.

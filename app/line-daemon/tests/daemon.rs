@@ -31,7 +31,7 @@ struct Env {
 impl Env {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for dir in ["run", "state", "cache"] {
+        for dir in ["run", "state", "cache", "config"] {
             fs::create_dir(root.path().join(dir)).unwrap();
         }
         fs::set_permissions(root.path().join("run"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -63,6 +63,8 @@ impl Env {
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_CACHE_HOME", root.join("cache"))
+            // The demo applies `Settings::autostart` (on by default) to the XDG autostart entry.
+            .env("XDG_CONFIG_HOME", root.join("config"))
             .env("NOTIFY_SOCKET", root.join("notify.sock"))
             .env("RUST_LOG", "info")
             .env_remove("JOURNAL_STREAM")

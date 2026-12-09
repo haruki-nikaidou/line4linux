@@ -896,6 +896,8 @@ Rules:
   - If the GUI is connected, the daemon forwards the token as `Event::Activate{token}`. The GUI then calls
     `window.activate_with_token(&token)`, falling back to `window.activate()`.
   - Otherwise the daemon launches the GUI with `XDG_ACTIVATION_TOKEN=<token>`, which gpui consumes at startup.
+  - A second `line-gui` (one that cannot take `gui.lock`) sends its own `XDG_ACTIVATION_TOKEN` to the daemon
+    as `ActivateGui` and exits before gpui starts, so the running GUI raises itself with that token.
   - The daemon sets the notification hint `desktop-entry = "io.github.haruki_nikaidou.Line4Linux"`.
   - On wlroots-style setups, the tray needs an SNI host (e.g. the waybar tray). Whether a token arrives at all
     depends on the notification daemon (mako, dunst, swaync) and the SNI host

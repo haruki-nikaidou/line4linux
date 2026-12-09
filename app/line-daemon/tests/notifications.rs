@@ -1,14 +1,14 @@
 //! Desktop notifications against a fake `org.freedesktop.Notifications` server on a private
-//! D-Bus session bus, like `dbus-run-session`: the test starts its own `dbus-daemon` (from the
-//! dev shell) with a configuration that activates no services, so the user's real bus and
-//! notification server are never touched.
+//! D-Bus session bus ([`common::Bus`]), so the user's real bus and notification server are
+//! never touched.
+
+mod common;
 
 use std::collections::HashMap;
-use std::io::{BufRead as _, BufReader};
-use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use common::Bus;
 use line_core::{
     AppError, AppEvent, ChatEncryption, ChatId, ChatListEntry, ContentType, DaemonState, E2eeState,
     MessageId, MessagePreview, Mid, NotificationPreview, Outgoing, OutgoingContent, Profile,
@@ -17,7 +17,6 @@ use line_core::{
 use line_daemon::notifications::proxy::{BUS_NAME, INTERFACE, PATH};
 use line_daemon::notifications::{self, Host};
 use line_daemon::strings;
-use tempfile::TempDir;
 use tokio::sync::{broadcast, mpsc};
 use zbus::OwnedVariant;
 
@@ -27,70 +26,6 @@ const ME: &str = "u00000000000000000000000000000001";
 const PEER: &str = "u00000000000000000000000000000002";
 const MEMBER: &str = "u00000000000000000000000000000003";
 const GROUP: &str = "c00000000000000000000000000000004";
-
-/// A private session bus; killed on drop.
-struct Bus {
-    child: Child,
-    address: String,
-    _dir: TempDir,
-}
-
-impl Bus {
-    fn start() -> Bus {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("bus.conf");
-        std::fs::write(
-            &config,
-            format!(
-                r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:path={}</listen>
-  <auth>EXTERNAL</auth>
-  <policy context="default">
-    <allow send_destination="*" eavesdrop="true"/>
-    <allow eavesdrop="true"/>
-    <allow own="*"/>
-  </policy>
-</busconfig>
-"#,
-                dir.path().join("bus").display()
-            ),
-        )
-        .unwrap();
-        let mut child = Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .args(["--nofork", "--print-address=1"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("dbus-daemon (in the dev shell) must be on PATH");
-        let mut address = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        Bus {
-            child,
-            address: address.trim().to_owned(),
-            _dir: dir,
-        }
-    }
-
-    async fn connect(&self) -> zbus::Connection {
-        zbus::connection::Builder::address(self.address.as_str())
-            .build()
-            .await
-            .unwrap()
-    }
-}
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
 
 /// One `Notify` call as the server saw it.
 #[derive(Debug, Clone, PartialEq)]

@@ -879,9 +879,13 @@ SystemdService=io.github.haruki_nikaidou.Line4Linux.Daemon.service
 3. Without systemd, when `connect()` fails with `ENOENT`/`ECONNREFUSED`, the GUI spawns
    `line-daemon --spawned-by-gui` detached (`setsid`) and retries with backoff. The daemon
    then `bind`s the socket itself.
-4. Single GUI instance: a second `line-gui` connects to the daemon and sends
-   `ActivateGui { token }`. The daemon forwards it to the existing GUI connection, and the
-   second process exits. No separate GUI lock is needed.
+4. Single GUI instance: the first `line-gui` holds `flock(LOCK_EX|LOCK_NB)` on
+   `$XDG_RUNTIME_DIR/io.github.haruki_nikaidou.Line4Linux/gui.lock` while it runs. A second
+   `line-gui` cannot take it, so it connects to the daemon, sends
+   `ActivateGui { token, chat }` (its `XDG_ACTIVATION_TOKEN` and `--open-chat`) and exits. The
+   daemon forwards it to the GUI connections as `Event::Activate`. The lock is needed: the
+   daemon's client count alone cannot decide, because two GUIs started together (a double
+   click on a launcher) would each see the other connected and both exit (as built, 2026-12-10).
 
 ### 5.4 Autostart
 
@@ -900,6 +904,23 @@ SystemdService=io.github.haruki_nikaidou.Line4Linux.Daemon.service
   **Do not install both**, or the second start becomes a no-op that logs an error.
 - **Flatpak:** use `org.freedesktop.portal.Background.RequestBackground` with
   `autostart=true` ([portal doc](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html)).
+
+As built in `app/line-daemon/src/autostart.rs` (2026-12-10). The daemon applies
+`Settings::autostart` at start-up and whenever it changes:
+
+- It asks the user manager on the session bus for `GetUnitFileState` of the service unit. If
+  that answers, it calls `EnableUnitFiles([unit], runtime=false, force=false)` or
+  `DisableUnitFiles([unit], false)` when the state differs, then `Reload` when the call reports
+  changes (what `systemctl --user enable` does), and removes an XDG entry an earlier run wrote.
+- No session bus, no `org.freedesktop.systemd1` on it (`ServiceUnknown`), or a unit file systemd
+  does not have (`org.freedesktop.DBus.Error.FileNotFound`, "No such file or directory": observed
+  with `dbus-send` against systemd 262.2 on NixOS, 2026-12-10) means the XDG entry instead. Its
+  `Exec=line-daemon` relies on `PATH`, because a Nix store path changes with every upgrade.
+  `desktop-file-validate` (desktop-file-utils) accepts the entry.
+- The method signatures match systemd 262.2's introspection data: `GetUnitFileState(s) → s`,
+  `EnableUnitFiles(asbb) → ba(sss)`, `DisableUnitFiles(asb) → a(sss)`, `Reload()`.
+- The demo daemon applies the setting too (owner decision, 2026-12-10), so a first
+  `line-daemon --demo` run turns autostart on (the default).
 
 ---
 
@@ -1181,7 +1202,10 @@ startup ID and focus is not guaranteed.
   start-up token in
   [gpui_ce_linux wayland/client.rs L208-L216](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/wayland/client.rs#208-216)
   (checked 2026-12-09; `line-gui` builds against it and calls `activate_with_token`; see also
-  [gpui-ce.md](gpui-ce.md)).
+  [gpui-ce.md](gpui-ce.md)). Re-checked 2026-12-10 under headless Sway 1.12 with mako: with no GUI,
+  a click started `line-gui --open-chat` on the clicked chat; with a GUI connected, a click and a
+  second `line-gui --open-chat <chat>` (with an `XDG_ACTIVATION_TOKEN`) switched the running
+  window to the chat, and the second process exited after forwarding (§5.3).
 - Launching through a transient systemd **service** (not `--scope`) means the GUI is forked
   by systemd. It does not inherit the daemon's seccomp, MDWE or NoNewPrivileges, and it
   gets the manager's imported `WAYLAND_DISPLAY` **[INFERENCE]**. On X11 the token is a
@@ -1458,7 +1482,8 @@ Resolved by the owner on 2026-12-08:
 Still open:
 
 1. ~~gpui-ce 0.3.0 vs main~~: `activate_with_token` and the start-up `XDG_ACTIVATION_TOKEN` are
-   in the 0.3.0 release (§7.6, checked 2026-12-09).
+   in the 0.3.0 release (§7.6, checked 2026-12-09; `line-gui` built against 0.3.0 raises its
+   window through both paths, 2026-12-10).
 2. **Two zbus majors** (ksni on zbus 5): extra compile time and binary size; watch for a
    ksni release on zbus 6.
 3. **systemd hardening on user units**: namespace options need unprivileged user

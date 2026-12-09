@@ -14,8 +14,10 @@ use std::ffi::OsString;
 
 use anyhow::Context as _;
 use line_core::ChatId;
+use line_ipc::RuntimeDir;
+use system::instance::{self, Instance};
 use system::ipc;
-use tracing::warn;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 /// Selects a chat at start-up; the daemon passes it when a notification starts the GUI.
@@ -29,7 +31,20 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
     let open_chat = open_chat(std::env::args_os().skip(1));
-    let socket = line_ipc::socket_path().context("locate the daemon socket")?;
+    let runtime_dir = RuntimeDir::resolve().context("locate the daemon socket")?;
+    let socket = runtime_dir.socket_path();
+    // Held until the process exits.
+    let _lock = match instance::acquire(&runtime_dir) {
+        Ok(Instance::First(lock)) => Some(lock),
+        Ok(Instance::Running) => {
+            info!("line-gui is already running; asking the daemon to raise it");
+            return instance::forward(&socket, open_chat);
+        }
+        Err(error) => {
+            warn!("{error:#}; running without the single-instance lock");
+            None
+        }
+    };
     let bridge = ipc::spawn(socket).context("start the IPC thread")?;
     app::run(bridge, open_chat);
     Ok(())

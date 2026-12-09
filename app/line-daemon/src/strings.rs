@@ -125,6 +125,12 @@ pub const TRAY_PAUSE_NOTIFICATIONS: &str = "通知を一時停止";
 /// Tray menu: quit the daemon and the GUI.
 pub const TRAY_QUIT: &str = "終了";
 
+/// `Name` of the XDG autostart entry (session managers list it among the startup programs).
+pub const AUTOSTART_NAME: &str = "line4linux";
+
+/// `Comment` of the XDG autostart entry.
+pub const AUTOSTART_COMMENT: &str = "line4linux のバックグラウンドサービスをログイン時に起動します";
+
 /// The unread total in the tray's tooltip.
 pub fn unread(count: u64) -> String {
     if count == 0 {

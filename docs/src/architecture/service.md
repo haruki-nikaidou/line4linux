@@ -91,8 +91,9 @@ Every type comes from [`line_core::app`](core.md#app-facing-view-types-line_core
   (`IdentityProfile::with_override`) must pass `IdentityProfile::validate`, so the client
   never claims values no official client sends. Otherwise it fails with `Invalid` and stores
   nothing. The stored settings outlive GUI connections and sessions. A real engine applies
-  `device` at the next login, `identity` from the next request or login, and maps
-  `autostart` to enabling the daemon unit ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
+  `device` at the next login and `identity` from the next request or login; the daemon, not
+  the Backend, applies `autostart` to the daemon unit or the XDG autostart entry
+  ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
 
 ## `SecretStore` (`line_service::secret`)
 
@@ -452,4 +453,5 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   file is `Unsupported`; the files of an expired message are `NotFound`, as OBS answers
   404 ([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).
 - Settings are validated and kept in the `FakeStore` for the daemon's lifetime, so they
-  survive GUI restarts. `autostart` is only stored: the demo never touches systemd units.
+  survive GUI restarts. The demo touches no systemd units itself; the daemon applies
+  `autostart` for it as for a real engine.

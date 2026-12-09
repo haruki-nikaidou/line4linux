@@ -28,7 +28,7 @@ pub const EVENT_CAPACITY: usize = 256;
 pub const MAX_BATCH: usize = 512;
 
 /// Build string sent in `Hello` (for the daemon's logs).
-const BUILD: &str = concat!("line-gui ", env!("CARGO_PKG_VERSION"));
+pub const BUILD: &str = concat!("line-gui ", env!("CARGO_PKG_VERSION"));
 
 /// A request for the daemon and where its reply goes.
 pub struct DaemonCommand {

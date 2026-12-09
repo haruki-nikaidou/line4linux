@@ -10,6 +10,7 @@
 //! [`StartError::NoEngine`].
 
 pub mod adapter;
+pub mod autostart;
 pub mod cli;
 pub mod error;
 pub mod gui;
@@ -30,6 +31,7 @@ use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
 
+use crate::autostart::Autostart;
 use crate::gui::Gui;
 use crate::notifications::DaemonHost;
 
@@ -96,8 +98,8 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 
 /// Serves `backend` on `listener` until `shutdown` completes or the user picks 終了 in the
 /// tray: publishes the Backend's events, shows desktop notifications, the tray and the
-/// launcher badge, sends `READY=1`, then on shutdown sends `STOPPING=1`, closes every client
-/// connection and removes a self-bound socket file.
+/// launcher badge, applies `Settings::autostart`, sends `READY=1`, then on shutdown sends
+/// `STOPPING=1`, closes every client connection and removes a self-bound socket file.
 ///
 /// Fails if the Backend closes its event channel (it has stopped working). Without a D-Bus
 /// session bus the daemon runs without notifications, tray and badge; without a tray host it
@@ -112,6 +114,7 @@ pub async fn serve<B: Backend>(
     let events = backend.subscribe();
     let notifier_events = backend.subscribe();
     let tray_events = backend.subscribe();
+    let autostart_events = backend.subscribe();
     let gui = Arc::new(Gui::new(publisher.clone()));
     let handler = Arc::new(BackendHandler::new(backend, Arc::clone(&gui)));
     let (listener, _socket_cleanup) = listener.into_tokio()?;
@@ -120,6 +123,7 @@ pub async fn serve<B: Backend>(
     let quit = Notify::new();
     let desktop = async {
         let session = session_bus().await;
+        let autostart = Autostart::new(session.clone(), dirs::config_dir());
         tokio::join!(
             notify_desktop(session.as_ref(), &host, notifier_events),
             tray::run(
@@ -129,6 +133,7 @@ pub async fn serve<B: Backend>(
                 tray_events,
                 &quit
             ),
+            autostart::run(handler.backend(), &autostart, autostart_events),
         );
         // Without notifications and tray the daemon keeps serving.
         std::future::pending::<()>().await;

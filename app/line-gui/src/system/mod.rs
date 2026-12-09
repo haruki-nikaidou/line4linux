@@ -1,5 +1,6 @@
 pub mod fonts;
 pub mod images;
+pub mod instance;
 pub mod ipc;
 pub mod keymap;
 pub mod media;

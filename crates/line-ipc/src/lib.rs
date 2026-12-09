@@ -25,8 +25,8 @@ pub use client::{
 };
 pub use codec::{CodecError, EncodedFrame, FrameCodec, MAX_FRAME_LEN, framed};
 pub use paths::{
-    APP_ID, LOCK_FILE, NoRuntimeDir, RuntimeDir, RuntimeDirSource, SOCKET_FILE, XDG_SUBDIR,
-    socket_path,
+    APP_ID, GUI_LOCK_FILE, LOCK_FILE, NoRuntimeDir, RuntimeDir, RuntimeDirSource, SOCKET_FILE,
+    XDG_SUBDIR, socket_path,
 };
 pub use peer::{PeerError, verify_same_uid};
 pub use protocol::{Event, Frame, Request, Response};

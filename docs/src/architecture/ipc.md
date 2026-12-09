@@ -22,6 +22,7 @@ Research: [linux-platform.md §9.2](../prepare/linux-platform.md#92-layout-propo
 | `RuntimeDir::resolve()` | `$XDG_RUNTIME_DIR/<APP_ID>/` (`RuntimeDirSource::Xdg`). Without a runtime directory it falls back to `$XDG_CACHE_HOME/line4linux/run/` (`CacheFallback`; the daemon should log a warning). If neither is known it returns `NoRuntimeDir`. |
 | `RuntimeDir::socket_path()` / `socket_path()` | `<dir>/daemon.sock` (`SOCKET_FILE`; must match the systemd `.socket` unit) |
 | `RuntimeDir::lock_path()` | `<dir>/daemon.lock` (`LOCK_FILE`), the daemon's single-instance lock |
+| `RuntimeDir::gui_lock_path()` | `<dir>/gui.lock` (`GUI_LOCK_FILE`), held by the running `line-gui`; a second GUI forwards `ActivateGui` and exits |
 | `RuntimeDir::create()` | creates the directory with mode 0700 and resets an existing one to 0700 |
 
 ## Framing (`line_ipc::codec`)
@@ -73,7 +74,7 @@ Frame::Event   { seq: u64, body: Event }                            daemon → G
 | `GetSettings` / `SetSettings(Settings)` | `Settings(Settings)` / `Done` |
 | `SetPlaintextConsent { chat, consent }` | `Done` |
 | `GetPicker` | `Picker(PickerCatalog)`: the sticker packages and emoji products the composer offers; their images come through `FetchMedia` |
-| `ActivateGui { token, chat }` | `Done`; the daemon publishes `Event::Activate` |
+| `ActivateGui { token, chat }` | `Done`; the daemon publishes `Event::Activate` to every connection (a second `line-gui` sends it, then exits) |
 | `SetFocus { chat }` | `Done`; the chat the GUI shows in its active window (`None`: inactive window, settings or no chat). The daemon shows no notification for it, ignores it while no client is connected, and the GUI sends it again after every reconnect |
 
 Errors are `AppError` from `line-core`.

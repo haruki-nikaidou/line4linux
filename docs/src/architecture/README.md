@@ -166,6 +166,12 @@ Details the steps above leave open:
   `XDG_ACTIVATION_TOKEN`: through `systemd-run --user --collect` as
   `app-<APP_ID>-<random>.service` when it runs under systemd (`INVOCATION_ID` set), so the GUI does
   not inherit the daemon's sandbox, and as a detached child otherwise or when `systemd-run` fails.
+- **Autostart** (`autostart.rs`). `Settings::autostart` is applied at start-up and on every change,
+  the demo included: when the systemd user manager on the session bus has the service unit, it is
+  enabled or disabled (`EnableUnitFiles`/`DisableUnitFiles`, then `Reload`) and an XDG entry is
+  removed; otherwise (no session bus, no systemd, unit not installed) the daemon writes or removes
+  `$XDG_CONFIG_HOME/autostart/<APP_ID>.Daemon.desktop` (`Exec=line-daemon`). Never both. A failure
+  is logged and retried at the next change ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
 - **Tray and badge** (`tray/`). A StatusNotifierItem through `ksni`
   ([linux-platform.md §7.4](../prepare/linux-platform.md#74-tray-ksni-03-statusnotifieritem)), spawned with
   `assume_sni_available(true)`: without a tray host it waits and appears when one starts (Waybar's `tray`
@@ -211,8 +217,11 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
 - **Focus.** The root view sends `SetFocus` with the selected chat while the window is active,
   logged in and not showing the settings, `None` otherwise, on every change and after every
   reconnect, so the daemon shows no notification for the chat the user is reading.
-- **Single instance.** A second `line-gui` sends `ActivateGui{token}` to the daemon, which forwards
-  it to the running GUI, and exits.
+- **Single instance.** The first `line-gui` holds `flock` on `gui.lock` in the runtime directory
+  for its lifetime. A second one, which cannot take it, sends `ActivateGui { token, chat }` (its
+  `XDG_ACTIVATION_TOKEN` and `--open-chat`) to the daemon, which forwards it to the running GUI as
+  `Event::Activate`, and exits before opening a window
+  ([§5.3](../prepare/linux-platform.md#53-single-instance-guarantees-belt-and-braces)).
 - **Media** arrives as file paths in the daemon's cache directory (same uid, mode 0700); the GUI
   reads and decodes them itself. `system/media.rs` asks for each path once per connection
   (`FetchMedia`) and remembers it for every view; an object gone from LINE's servers
