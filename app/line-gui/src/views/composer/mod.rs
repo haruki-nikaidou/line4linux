@@ -33,12 +33,12 @@ use std::{
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EntityInputHandler as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, img,
-    prelude::FluentBuilder as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels, Rems,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, Size, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{
@@ -80,6 +80,16 @@ const MENTION_LIMIT: usize = 8;
 
 /// Key context of the composer.
 const COMPOSER_CONTEXT: &str = "Composer";
+
+/// Gap between the input and the buttons beside it: half an em of the kit's medium input
+/// text (`text_sm`, 0.875rem).
+const ROW_GAP: Rems = Rems(0.875 / 2.);
+
+/// Height of the one-row text area, which the buttons beside it match: the kit's medium
+/// input has a 1.25rem line, `input_py` above and below, and a 1px border.
+fn input_row_height(window: &Window) -> Pixels {
+    Rems(1.25).to_pixels(window.rem_size()) + Size::Medium.input_py() * 2. + px(2.)
+}
 
 /// A chat's unsent input while another chat is shown.
 struct Draft {
@@ -1066,8 +1076,9 @@ fn token_element(
 }
 
 impl Render for ComposerView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
+        let control = input_row_height(window);
         let online = self.online();
         let can_send = online
             && (!self.input.read(cx).value().trim().is_empty() || !self.attachments.is_empty());
@@ -1089,7 +1100,7 @@ impl Render for ComposerView {
             });
         let attach_menu = Button::new("attach")
             .ghost()
-            .small()
+            .with_size(control)
             .icon(AppIcon::Attachment)
             .tooltip(strings::ATTACH)
             .disabled(!online)
@@ -1119,7 +1130,7 @@ impl Render for ComposerView {
         let panel_button = |id: &'static str, icon: AppIcon, tooltip: &'static str, panel| {
             Button::new(id)
                 .ghost()
-                .small()
+                .with_size(control)
                 .icon(icon)
                 .tooltip(tooltip)
                 .disabled(!online)
@@ -1128,7 +1139,7 @@ impl Render for ComposerView {
         };
         let row = h_flex()
             .items_end()
-            .gap_1()
+            .gap(ROW_GAP)
             .child(attach_menu)
             .child(panel_button(
                 "stickers",
@@ -1146,7 +1157,7 @@ impl Render for ComposerView {
             .child(
                 Button::new("send")
                     .primary()
-                    .small()
+                    .with_size(control)
                     .icon(AppIcon::Send)
                     .tooltip(strings::SEND)
                     .disabled(!can_send)
