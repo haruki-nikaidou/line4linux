@@ -1,13 +1,11 @@
-//! The timeline pane (issue #20): the selected chat's header, its messages in our own
-//! bubbles, and the composer (issue #21) below them.
+//! The timeline of the open chat (issue #20): its messages in our own bubbles.
 //!
 //! The rows come from [`rows::build`]; a `list` with a bottom-aligned `ListState` follows the
 //! newest message (gpui-ce.md §5.3). Store changes are applied with one `splice` per rebuild
 //! ([`rows::diff`]), so a page loaded above keeps the visible rows in place and changed rows
 //! are remeasured. Scrolling to the top loads the next older page. `MarkRead` is sent only
-//! while the newest row is visible and the window is active (gpui-ce.md §8.3). Files dropped
-//! anywhere on the pane go into the composer's tray. Stickers, photos and files (issue #22)
-//! are fetched as their rows come into view ([`media`]).
+//! while the newest row is visible and the window is active (gpui-ce.md §8.3). Stickers,
+//! photos and files (issue #22) are fetched as their rows come into view ([`media`]).
 
 mod bubble;
 mod media;
@@ -21,35 +19,29 @@ use std::{
 
 use chrono::Local;
 use gpui::{
-    AppContext as _, Context, Entity, ExternalPaths, FollowMode, FontWeight,
-    InteractiveElement as _, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
+    Context, Entity, FollowMode, IntoElement, ListAlignment, ListState, ParentElement as _, Render,
     Styled as _, Subscription, Window, div, list, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_component::h_flex;
 use line_core::{
-    ChatEncryption, ChatId, ChatKind, ChatListEntry, HISTORY_PAGE_SIZE, HistoryCursor,
-    HistoryRequest, MediaRequest, MediaSource, MediaVariant, MessageId, Mid,
+    ChatId, ChatKind, ChatListEntry, HISTORY_PAGE_SIZE, HistoryCursor, HistoryRequest,
+    MediaRequest, MediaSource, MediaVariant, MessageId, Mid,
 };
 use line_ipc::{Request, RequestError, Response};
 use tracing::{debug, warn};
 
-use crate::icons::AppIcon;
+use crate::components::empty_state;
 use crate::system::ipc::Daemon;
 use crate::system::media as media_files;
 use crate::system::store::{Connection, NoticeKind, RevealMessage, Store};
-use crate::{
-    strings,
-    theme::{ActiveTokens as _, Tokens},
-    views::{chat_list::not_sealed_badge, composer::ComposerView},
-};
+use crate::{strings, theme::ActiveTokens as _};
 
 use bubble::ReplyHandler;
 use rows::Row;
 
-/// The pane right of the sidebar.
+/// The messages of the open chat, newest at the bottom.
 pub struct TimelineView {
     store: Entity<Store>,
-    composer: Entity<ComposerView>,
     list: ListState,
     /// Rows of the shown chat, oldest first.
     rows: Rc<Vec<Row>>,
@@ -100,10 +92,8 @@ impl TimelineView {
             cx.observe_window_activation(window, |this, window, cx| this.after_layout(window, cx)),
             cx.observe(&media_files::files(cx), |_, _, cx| cx.notify()),
         ];
-        let composer = cx.new(|cx| ComposerView::new(store.clone(), window, cx));
         Self {
             store,
-            composer,
             list,
             rows: Rc::default(),
             shown: None,
@@ -372,62 +362,21 @@ impl TimelineView {
     }
 }
 
-fn encryption_badge(encryption: ChatEncryption, t: &Tokens) -> Option<gpui::AnyElement> {
-    match encryption {
-        ChatEncryption::Unknown => None,
-        ChatEncryption::Sealed => Some(
-            h_flex()
-                .gap_1()
-                .text_xs()
-                .text_color(t.text_muted)
-                .child(Icon::new(AppIcon::Lock).xsmall())
-                .child(strings::ENCRYPTED)
-                .into_any_element(),
-        ),
-        ChatEncryption::NotSealed(_) => Some(not_sealed_badge(t).into_any_element()),
-    }
-}
-
 impl Render for TimelineView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.tokens();
-        let pane = v_flex().flex_1().min_w_0().h_full().bg(t.bg);
-        let centered = |text: &'static str| {
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .text_color(t.text_muted)
-                .child(text)
-        };
         let store = self.store.read(cx);
         let Some(entry) = store.selected() else {
-            return pane
-                .child(centered(strings::SELECT_CHAT))
-                .into_any_element();
+            return div().into_any_element();
         };
-        let header = h_flex()
-            .gap_3()
-            .px_4()
-            .py_3()
-            .bg(t.surface)
-            .border_b_1()
-            .border_color(t.border)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(entry.name.clone()),
-            )
-            .children(encryption_badge(entry.encryption, &t));
         let loading_older = self
             .loading_older
             .as_ref()
             .is_some_and(|(chat, _)| *chat == entry.chat);
-        let body = match store.timeline(&entry.chat) {
-            Some(_) if self.rows.is_empty() => centered(strings::NO_MESSAGES).into_any_element(),
+        match store.timeline(&entry.chat) {
+            Some(_) if self.rows.is_empty() => {
+                empty_state(strings::NO_MESSAGES, &t).into_any_element()
+            }
             Some(_) => {
                 let rows = self.rows.clone();
                 let (store, chat) = (self.store.clone(), entry.chat.clone());
@@ -464,20 +413,9 @@ impl Render for TimelineView {
                     .into_any_element()
             }
             None if self.failed.contains(&entry.chat) => {
-                centered(strings::HISTORY_FAILED).into_any_element()
+                empty_state(strings::HISTORY_FAILED, &t).into_any_element()
             }
-            None => centered(strings::LOADING_MESSAGES).into_any_element(),
-        };
-        pane.id("timeline")
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(t.surface_hover))
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                let paths = paths.paths().to_vec();
-                this.composer
-                    .update(cx, |composer, cx| composer.attach_paths(paths, cx));
-            }))
-            .child(header)
-            .child(body)
-            .child(self.composer.clone())
-            .into_any_element()
+            None => empty_state(strings::LOADING_MESSAGES, &t).into_any_element(),
+        }
     }
 }

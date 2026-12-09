@@ -2,6 +2,8 @@
 
 mod app;
 mod assets;
+mod components;
+mod format;
 mod icons;
 mod strings;
 pub mod system;

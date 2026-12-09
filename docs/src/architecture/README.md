@@ -190,17 +190,22 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
 - **Icons.** Hugeicons free (MIT), vendored in `app/line-gui/assets/icons/` under the paths gpui-component's
   `IconName` asks for, so built-in widgets and our views draw the same set; the kit's Lucide bundle is never
   registered ([gpui-ce.md §6.1](../prepare/gpui-ce.md#61-icons)).
-- **Login and onboarding** (`views/login.rs`). Without a session the window shows one screen chosen
+- **Source layout.** `app/line-gui/src/views/` is laid out like routes: `auth/` holds the screens
+  without a session, `home/` the sidebar and the open chat (`home/chat/`). A directory's `mod.rs`
+  holds only the view of that route; the pieces only it uses sit beside it as `name.rs` or
+  `name_component/`. Components used by several views (avatar, badge, empty state) are in
+  `app/line-gui/src/components/`.
+- **Login and onboarding** (`views/auth/login/`). Without a session the window shows one screen chosen
   from the snapshot's session, keyring and latest login step: the first-run notice about LINE's Terms
   of Use and the ban risk (accepted once, remembered in `$XDG_STATE_HOME/line4linux/terms-notice`),
   keyring setup or unlock, the device type with the 「PC版LINEはログアウトされます」 warning, the QR
   code and PIN steps, the reason the last attempt failed, the kicked and upgrade-required states.
   Every login starts from a button; nothing retries one. Logout is confirmed in a dialog.
-- **Chat list** (`views/chat_list.rs`). A `uniform_list`, pinned chats first, then by last
+- **Chat list** (`views/home/chat_list_component/`). A `uniform_list`, pinned chats first, then by last
   activity. The search entry filters chat names at once and sends `Request::Search` after a short
   pause; a message hit selects its chat and scrolls the timeline to it. Up/Down move the selection
   in the list or the search entry, Alt+Up/Down and Ctrl+K work anywhere in the main window.
-- **Timeline** (`views/timeline/`). Rows are built from the store and applied to a bottom-aligned
+- **Timeline** (`views/home/chat/timeline_component/`). Rows are built from the store and applied to a bottom-aligned
   `ListState` with one `splice` per change, so loading an older page (when the oldest row is
   visible) keeps the view in place ([gpui-ce.md §5.3](../prepare/gpui-ce.md#53-long-chat-histories-list--liststate)).
   Missed calls, key changes and membership changes are local notice rows. `MarkRead` is sent when
@@ -212,7 +217,7 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   it; videos, voice messages and files show their duration and size and open in the system
   application (`xdg-open`). 「名前を付けて保存」 copies the original where the portal's save
   dialog says. Each image has a loading, failed (a click asks again) and expired state.
-- **Composer** (`views/composer/`). The kit's `Textarea` (1–6 rows) with atomic tokens for
+- **Composer** (`views/home/chat/composer_component/`). The kit's `Textarea` (1–6 rows) with atomic tokens for
   mentions and LINE emoji ([gpui-ce.md §5.4](../prepare/gpui-ce.md#54-text-input-composer)).
   Enter sends and Shift+Enter inserts a newline; with `Settings::enter_key = Newline` Enter
   inserts a newline and Ctrl+Enter sends. Nothing is sent while the input method composes, and a

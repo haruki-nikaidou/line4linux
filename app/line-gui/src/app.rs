@@ -14,7 +14,7 @@ use crate::system::keymap;
 use crate::system::store::Store;
 use crate::system::terms::TermsNotice;
 use crate::system::{images, media};
-use crate::{assets::Assets, strings, theme, views::root::RootView};
+use crate::{assets::Assets, strings, theme, views::RootView};
 
 /// Runs the gpui event loop until the last window closes. The daemon keeps running.
 pub fn run(bridge: Bridge) {

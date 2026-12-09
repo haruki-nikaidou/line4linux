@@ -11,7 +11,7 @@
 //!   `@name` token, sent as a `MENTION` range in UTF-16 built through `line-core`.
 //! - **Stickers and emoji** come from the daemon (`picker`), in one panel with a tab for each;
 //!   an emoji is an atomic `$` token.
-//! - **Attachments** come from the portal file picker, a drop on the timeline, or a paste;
+//! - **Attachments** come from the portal file picker, a drop on the chat, or a paste;
 //!   they wait in a tray and are sent with the text, each as its own message.
 //! - **Replies** start from a bubble's context menu (`Store::reply`) and show a bar above the
 //!   input.
@@ -22,63 +22,57 @@
 //! Drafts (text, tokens and attachments) are kept per chat while the GUI runs.
 
 mod attach;
+mod consent;
 mod draft;
+mod mention;
 mod picker;
+mod reply_bar;
+mod token;
+mod tray;
 
 use std::{
     collections::{HashMap, HashSet},
     mem,
-    ops::Range,
     path::PathBuf,
 };
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EntityInputHandler as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels, Rems,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    img, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, EntityInputHandler as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Rems, Render, Styled as _, Subscription, Window, div,
+    px,
 };
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _, Size, WindowExt as _,
+    Disableable as _, IconName, Selectable as _, Sizable as _, Size, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{
-        Enter, Escape, IndentInline, InlineTokenContext, InputContent, InputEvent, InputToken,
-        MoveDown, MoveUp, Textarea, TextareaState,
+        Enter, Escape, IndentInline, InputContent, InputEvent, MoveDown, MoveUp, Textarea,
+        TextareaState,
     },
     menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     v_flex,
 };
-use line_core::{
-    ChatId, ChatKind, ClientMsgId, EnterKey, MentionTarget, Mid, Outgoing, OutgoingContent,
-    PlaintextConsent, SendState, Settings,
-};
-use line_ipc::{Request, RequestError, Response};
+use line_core::{ChatId, ClientMsgId, EnterKey, Mid, Outgoing, OutgoingContent, Settings};
+use line_ipc::{Request, Response};
 use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
-use crate::system::media::{self, Fetch};
+use crate::system::media;
 use crate::system::store::{Connection, ReplyRequested, Store};
-use crate::{
-    strings,
-    theme::{ActiveTokens as _, Tokens},
-    views::format,
-};
+use crate::{strings, theme::ActiveTokens as _};
 
-use attach::{Attachment, Pasted};
-use draft::{AttachmentKind, Candidate, TokenRef};
+use attach::Attachment;
+use mention::MentionPick;
 use picker::Picker;
+use token::token_element;
 
 /// Rows the text area starts with.
 const MIN_ROWS: usize = 1;
 
 /// Rows the text area grows to before it scrolls.
 const MAX_ROWS: usize = 6;
-
-/// Mention candidates listed at once.
-const MENTION_LIMIT: usize = 8;
 
 /// Key context of the composer.
 const COMPOSER_CONTEXT: &str = "Composer";
@@ -99,16 +93,6 @@ struct Draft {
     attachments: Vec<Attachment>,
 }
 
-/// The open mention list.
-struct MentionPick {
-    /// `@query` in the text (bytes).
-    range: Range<usize>,
-    /// The text after the `@`.
-    query: String,
-    /// Highlighted row.
-    selected: usize,
-}
-
 /// A pasted image that was sent; removed once its outbox entry is gone.
 struct SentPaste {
     path: PathBuf,
@@ -116,7 +100,7 @@ struct SentPaste {
     queued: bool,
 }
 
-/// The composer at the bottom of the timeline pane.
+/// The composer at the bottom of the chat pane.
 pub struct ComposerView {
     store: Entity<Store>,
     input: Entity<TextareaState>,
@@ -375,108 +359,6 @@ impl ComposerView {
         }
     }
 
-    fn update_mention(&mut self, cx: &mut Context<Self>) {
-        let group = self
-            .chat
-            .as_ref()
-            .is_some_and(|chat| chat.kind() != ChatKind::Peer);
-        let input = self.input.read(cx);
-        let text = input.value();
-        let range = group
-            .then(|| draft::mention_query(&text, input.cursor(), input.tokens()))
-            .flatten();
-        self.mention = range.map(|range| {
-            let selected = self
-                .mention
-                .as_ref()
-                .filter(|m| m.range.start == range.start)
-                .map_or(0, |m| m.selected);
-            MentionPick {
-                query: text[range.start + 1..range.end].to_owned(),
-                range,
-                selected,
-            }
-        });
-    }
-
-    /// Everyone this chat can mention, by name: everyone at once first, then members.
-    fn people(&self, cx: &App) -> Vec<Candidate> {
-        let store = self.store.read(cx);
-        let (Some(chat), Some(entry)) = (self.chat.as_ref(), store.selected()) else {
-            return Vec::new();
-        };
-        let me = store.me();
-        let mut mids: Vec<&Mid> = self
-            .members
-            .get(chat)
-            .map(|members| members.iter().collect())
-            .unwrap_or_default();
-        // Rooms and members not loaded yet: whoever wrote in the loaded history.
-        if let Some(timeline) = store.timeline(chat) {
-            for message in timeline.messages() {
-                if !mids.contains(&&message.from) {
-                    mids.push(&message.from);
-                }
-            }
-        }
-        let mut people: Vec<Candidate> = mids
-            .into_iter()
-            .filter(|mid| Some(*mid) != me)
-            .filter_map(|mid| {
-                Some(Candidate {
-                    target: MentionTarget::User(mid.clone()),
-                    name: store.name_of(mid, entry)?.to_owned(),
-                })
-            })
-            .collect();
-        people.sort_by(|a, b| a.name.cmp(&b.name));
-        people.insert(
-            0,
-            Candidate {
-                target: MentionTarget::All,
-                name: strings::MENTION_ALL.to_owned(),
-            },
-        );
-        people
-    }
-
-    /// The listed candidates while the mention list is open and has any.
-    fn mention_candidates(&self, cx: &App) -> Option<Vec<Candidate>> {
-        let mention = self.mention.as_ref()?;
-        let people = self.people(cx);
-        let shown: Vec<Candidate> =
-            draft::filter_candidates(&people, &mention.query, MENTION_LIMIT)
-                .into_iter()
-                .cloned()
-                .collect();
-        (!shown.is_empty()).then_some(shown)
-    }
-
-    /// Replaces the `@query` with the highlighted candidate's token and a space.
-    fn accept_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(candidates) = self.mention_candidates(cx) else {
-            return;
-        };
-        let Some(mention) = self.mention.take() else {
-            return;
-        };
-        let Some(token) = candidates
-            .get(mention.selected)
-            .and_then(|c| draft::mention_token(&c.target, &c.name))
-        else {
-            return;
-        };
-        self.input.update(cx, |input, cx| {
-            match input.replace_range_with_token(mention.range, token, window, cx) {
-                Ok(()) => input.insert(" ", window, cx),
-                Err(error) => debug!("mention not inserted: {error}"),
-            }
-            input.focus(window, cx);
-        });
-        self.seen = self.input.read(cx).content();
-        cx.notify();
-    }
-
     /// Puts emoji `sticon_id` of emoji product `package` at the caret.
     fn insert_emoji(
         &mut self,
@@ -643,87 +525,6 @@ impl ComposerView {
         .detach();
     }
 
-    /// Adds the files among `paths` (directories are skipped) to the tray.
-    pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if self.chat.is_none() {
-            return;
-        }
-        for path in paths {
-            if path.is_file() && !self.attachments.iter().any(|a| a.path == path) {
-                self.attachments.push(Attachment::file(path));
-            }
-        }
-        cx.notify();
-    }
-
-    /// Takes the files and images of a paste (its text is left to the input).
-    fn paste(&mut self, pasted: Vec<Pasted>, window: &mut Window, cx: &mut Context<Self>) {
-        for item in pasted {
-            match item {
-                Pasted::Files(paths) => self.attach_paths(paths, cx),
-                Pasted::Image(image) => {
-                    let Some(dir) = self.outgoing_dir.clone() else {
-                        window.push_notification(Notification::error(strings::PASTE_FAILED), cx);
-                        continue;
-                    };
-                    let written =
-                        cx.background_spawn(async move { attach::write_pasted(&dir, &image) });
-                    cx.spawn_in(window, async move |this, cx| {
-                        let written = written.await;
-                        let _ = this.update_in(cx, |this, window, cx| match written {
-                            Ok(attachment) if this.chat.is_some() => {
-                                this.attachments.push(attachment);
-                                cx.notify();
-                            }
-                            Ok(attachment) => {
-                                let _ = std::fs::remove_file(attachment.path);
-                            }
-                            Err(error) => {
-                                warn!("pasted image not saved: {error}");
-                                window.push_notification(
-                                    Notification::error(strings::PASTE_FAILED),
-                                    cx,
-                                );
-                            }
-                        });
-                    })
-                    .detach();
-                }
-            }
-        }
-    }
-
-    fn remove_attachment(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix < self.attachments.len() {
-            let attachment = self.attachments.remove(ix);
-            if attachment.pasted {
-                let _ = std::fs::remove_file(attachment.path);
-            }
-            cx.notify();
-        }
-    }
-
-    fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(strings::FILE_PICKER_TITLE.into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = paths.await;
-            let _ = this.update_in(cx, |this, window, cx| match picked {
-                Ok(Ok(Some(paths))) => this.attach_paths(paths, cx),
-                Ok(Ok(None)) | Err(_) => {}
-                Ok(Err(error)) => {
-                    warn!("file picker failed: {error:#}");
-                    window.push_notification(Notification::error(strings::FILE_PICKER_FAILED), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
     fn set_enter_key(&mut self, enter_key: EnterKey, window: &mut Window, cx: &mut Context<Self>) {
         let settings = Settings {
             enter_key,
@@ -737,140 +538,6 @@ impl ComposerView {
                 debug!("SetSettings failed: {error}");
                 let _ = cx.update(|window, cx| {
                     window.push_notification(Notification::error(strings::SETTINGS_FAILED), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// Asks for the members of a group or room once per connection, and for the contacts
-    /// of members the store cannot name.
-    fn request_members(&mut self, chat: &ChatId, cx: &mut Context<Self>) {
-        if chat.kind() == ChatKind::Peer
-            || !self.online()
-            || !self.members_requested.insert(chat.clone())
-        {
-            return;
-        }
-        let daemon = cx.global::<Daemon>().clone();
-        let chat = chat.clone();
-        cx.spawn(async move |this, cx| {
-            let members: Vec<Mid> = match daemon
-                .request(Request::GetChat { chat: chat.clone() })
-                .await
-            {
-                Ok(Response::Chat(Some(found))) => found
-                    .group
-                    .map(|group| group.members.into_keys().collect())
-                    .unwrap_or_default(),
-                Ok(_) => Vec::new(),
-                Err(error) => {
-                    debug!("GetChat failed: {error}");
-                    if matches!(error, RequestError::Disconnected) {
-                        let _ = this.update(cx, |this, _| this.members_requested.remove(&chat));
-                    }
-                    return;
-                }
-            };
-            let Ok(unknown) = this.update(cx, |this, cx| {
-                let store = this.store.read(cx);
-                let unknown: Vec<Mid> = members
-                    .iter()
-                    .filter(|mid| store.contact(mid).is_none() && store.me() != Some(*mid))
-                    .cloned()
-                    .collect();
-                this.members.insert(chat.clone(), members);
-                cx.notify();
-                unknown
-            }) else {
-                return;
-            };
-            if unknown.is_empty() {
-                return;
-            }
-            match daemon.request(Request::GetContacts { mids: unknown }).await {
-                Ok(Response::Contacts(contacts)) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.store
-                            .update(cx, |store, cx| store.apply_contacts(contacts, cx));
-                    });
-                }
-                Ok(_) => warn!("the daemon answered a contacts request with another kind"),
-                Err(error) => debug!("contacts request failed: {error}"),
-            }
-        })
-        .detach();
-    }
-
-    /// Puts the plaintext question once per chat while a send of the shown chat waits for
-    /// it (owner decision 2026-12-03).
-    fn ask_consent(&mut self, chat: &ChatId, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting = self
-            .store
-            .read(cx)
-            .outbox(chat)
-            .any(|entry| entry.state == SendState::AwaitingConsent);
-        if !waiting || !self.online() || !self.consent_asked.insert(chat.clone()) {
-            return;
-        }
-        let view = cx.entity().downgrade();
-        let chat = chat.clone();
-        // Not while the store notifies observers: the dialog updates the window's root.
-        window.defer(cx, move |window, cx| {
-            window.open_alert_dialog(cx, move |alert, _, _| {
-                let (granted, refused) = (view.clone(), view.clone());
-                let (chat_granted, chat_refused) = (chat.clone(), chat.clone());
-                alert
-                    .confirm()
-                    .keyboard(false)
-                    .title(strings::CONSENT_TITLE)
-                    .description(strings::CONSENT_BODY)
-                    .ok_text(strings::CONSENT_SEND)
-                    .cancel_text(strings::CONSENT_REFUSE)
-                    .on_ok(move |_, window, cx| {
-                        let _ = granted.update(cx, |this, cx| {
-                            this.answer_consent(
-                                chat_granted.clone(),
-                                PlaintextConsent::Granted,
-                                window,
-                                cx,
-                            )
-                        });
-                        true
-                    })
-                    .on_cancel(move |_, window, cx| {
-                        let _ = refused.update(cx, |this, cx| {
-                            this.answer_consent(
-                                chat_refused.clone(),
-                                PlaintextConsent::Refused,
-                                window,
-                                cx,
-                            )
-                        });
-                        true
-                    })
-            });
-        });
-    }
-
-    fn answer_consent(
-        &mut self,
-        chat: ChatId,
-        consent: PlaintextConsent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let reply = cx.global::<Daemon>().request(Request::SetPlaintextConsent {
-            chat: chat.clone(),
-            consent,
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Err(error) = reply.await {
-                debug!("SetPlaintextConsent failed: {error}");
-                let _ = this.update_in(cx, |this, window, cx| {
-                    // Ask again at the next store change.
-                    this.consent_asked.remove(&chat);
-                    window.push_notification(Notification::error(strings::CONSENT_FAILED), cx);
                 });
             }
         })
@@ -925,155 +592,6 @@ impl ComposerView {
             .detach();
         }
     }
-
-    fn reply_bar(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let chat = self.chat.as_ref()?;
-        let store = self.store.read(cx);
-        let target = store.reply_target(chat)?;
-        let entry = store.selected()?;
-        let message = store.timeline(chat).and_then(|t| t.message(target));
-        let name: SharedString = message
-            .and_then(|m| store.name_of(&m.from, entry))
-            .unwrap_or(strings::UNKNOWN_SENDER)
-            .to_owned()
-            .into();
-        let body: SharedString = match message {
-            Some(m) if m.unsent => strings::UNSENT.into(),
-            Some(m) => format::body(m.content_type, m.text.as_ref()).into(),
-            None => strings::REPLY_NOT_LOADED.into(),
-        };
-        let chat = chat.clone();
-        Some(
-            h_flex()
-                .gap_2()
-                .pl_2()
-                .border_l_2()
-                .border_color(t.accent_strong)
-                .child(Icon::new(AppIcon::Reply).small().text_color(t.text_muted))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .truncate()
-                                .child(strings::reply_to(&name)),
-                        )
-                        .child(div().truncate().text_color(t.text_muted).child(body)),
-                )
-                .child(
-                    Button::new("cancel-reply")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Close)
-                        .tooltip(strings::CANCEL_REPLY)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.store
-                                .update(cx, |store, cx| store.cancel_reply(&chat, cx));
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn mention_list(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let candidates = self.mention_candidates(cx)?;
-        let selected = self.mention.as_ref().map_or(0, |m| m.selected);
-        Some(
-            v_flex()
-                .py_1()
-                .rounded_lg()
-                .border_1()
-                .border_color(t.border)
-                .bg(t.surface_raised)
-                .children(candidates.into_iter().enumerate().map(|(ix, candidate)| {
-                    let label = match &candidate.target {
-                        MentionTarget::All => {
-                            format!("{} ({})", candidate.name, draft::MENTION_ALL_TEXT)
-                        }
-                        MentionTarget::User(_) => candidate.name,
-                    };
-                    h_flex()
-                        .id(("mention", ix))
-                        .px_3()
-                        .py_1()
-                        .gap_2()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(ix == selected, |this| this.bg(t.surface_hover))
-                        .hover(|style| style.bg(t.surface_hover))
-                        .child(div().text_color(t.text_muted).child("@"))
-                        .child(div().truncate().child(label))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if let Some(mention) = &mut this.mention {
-                                mention.selected = ix;
-                            }
-                            this.accept_mention(window, cx);
-                        }))
-                }))
-                .into_any_element(),
-        )
-    }
-
-    fn tray(&self, t: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.attachments.is_empty() {
-            return None;
-        }
-        Some(
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .children(self.attachments.iter().enumerate().map(|(ix, attachment)| {
-                    let icon: Icon = match attachment.kind {
-                        AttachmentKind::Image => Icon::new(AppIcon::Image),
-                        AttachmentKind::Video | AttachmentKind::Audio | AttachmentKind::File => {
-                            Icon::new(IconName::File)
-                        }
-                    };
-                    h_flex()
-                        .gap_1()
-                        .pl_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.surface_raised)
-                        .text_xs()
-                        .child(icon.xsmall().text_color(t.text_muted))
-                        .child(div().max_w_48().truncate().child(attachment.name.clone()))
-                        .child(
-                            Button::new(("remove-attachment", ix))
-                                .ghost()
-                                .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip(strings::REMOVE_ATTACHMENT)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.remove_attachment(ix, cx)
-                                })),
-                        )
-                }))
-                .into_any_element(),
-        )
-    }
-}
-
-/// An inline token: an emoji as its image once loaded, anything else as the kit's chip.
-fn token_element(context: &InlineTokenContext, cx: &mut App) -> AnyElement {
-    if let Some(TokenRef::Emoji {
-        product_id,
-        sticon_id,
-        ..
-    }) = draft::parse_token(context.token().id())
-    {
-        let request = picker::thumbnail(picker::sticon_source(&product_id, &sticon_id));
-        if let Fetch::Ready(path) =
-            media::files(cx).update(cx, |files, cx| files.fetch(&request, cx))
-        {
-            return img(path).size(context.line_height()).into_any_element();
-        }
-    }
-    InputToken::new(context).into_any_element()
 }
 
 impl Render for ComposerView {
@@ -1185,7 +703,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use line_core::{
         Chat, ChatEncryption, ChatListEntry, Contact, ContactStatus, DaemonState, GroupExtra,
-        Profile, SessionState, Snapshot, Timestamp, objects::content::utf16_to_byte,
+        MentionTarget, Profile, SessionState, Snapshot, Timestamp, objects::content::utf16_to_byte,
     };
     use tokio::sync::mpsc::UnboundedReceiver;
 

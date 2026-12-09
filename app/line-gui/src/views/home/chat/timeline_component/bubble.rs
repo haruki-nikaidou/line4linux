@@ -29,9 +29,9 @@ use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
 use crate::system::media::{self as media_files, Fetch};
 use crate::{
+    components::avatar,
     strings,
     theme::{ActiveTokens as _, Tokens},
-    views::avatar::avatar,
 };
 
 use super::media;

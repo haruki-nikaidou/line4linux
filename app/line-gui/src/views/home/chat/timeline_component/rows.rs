@@ -17,7 +17,7 @@ use line_core::{
 
 use crate::icons::AppIcon;
 use crate::system::store::{Notice, NoticeKind, Store};
-use crate::{strings, views::format};
+use crate::{format, strings};
 
 use super::text::{self, Span};
 
