@@ -5,6 +5,7 @@
 //! paths), `gpui-ce.md` §8.3 (snapshot on connect), `line-api.md` §3 (QR + PIN login) and
 //! §4.4 (plaintext consent).
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -490,17 +491,86 @@ pub enum EnterKey {
     Newline,
 }
 
-/// User settings the daemon owns.
+/// Which palette the GUI draws with (`ui-oklch.md` §5.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ColorScheme {
+    /// Follow the desktop's colour scheme (the portal's `color-scheme`).
+    #[default]
+    System,
+    /// Always the light palette.
+    Light,
+    /// Always the dark palette.
+    Dark,
+}
+
+/// Values of the identity profile (`line-api.md` §1.1.1) that the user overrides. `None`
+/// keeps the pinned default of the device type, or the machine's own name. The daemon
+/// rejects a value no official client of the device type would send.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct IdentityOverride {
+    /// App version in `x-line-application` and `user-agent`.
+    pub app_version: Option<String>,
+    /// `systemVersion` in `x-line-application`.
+    pub system_version: Option<String>,
+    /// Login `systemName`, the device name shown on the phone (default: the hostname).
+    pub hostname: Option<String>,
+    /// Login `modelName` (default: the DMI product name).
+    pub model: Option<String>,
+}
+
+/// The UI font sizes the GUI offers, in pixels per rem (`ui-oklch.md` §6).
+pub const FONT_SIZES: RangeInclusive<u8> = 14..=20;
+
+/// The default UI font size, gpui's own rem size.
+pub const DEFAULT_FONT_SIZE: u8 = 16;
+
+/// User settings the daemon owns, so they survive GUI restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Settings {
-    /// Desktop notifications on.
+    /// Desktop notifications on; off mutes every notification.
     pub notifications: bool,
     /// Notification content.
     pub notification_preview: NotificationPreview,
     /// Device type for the next login.
     pub device: DeviceKind,
+    /// Identity values that replace the device type's pinned ones (next request or login).
+    pub identity: IdentityOverride,
     /// The composer's Enter key.
     pub enter_key: EnterKey,
+    /// The GUI's rem size in pixels, within [`FONT_SIZES`].
+    pub font_size: u8,
+    /// The GUI's palette.
+    pub color_scheme: ColorScheme,
+    /// Start the daemon with the graphical session (`linux-platform.md` §5.4).
+    pub autostart: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            notifications: true,
+            notification_preview: NotificationPreview::default(),
+            device: DeviceKind::default(),
+            identity: IdentityOverride::default(),
+            enter_key: EnterKey::default(),
+            font_size: DEFAULT_FONT_SIZE,
+            color_scheme: ColorScheme::default(),
+            autostart: true,
+        }
+    }
+}
+
+impl Settings {
+    /// These settings with `device` for the next login. Choosing another device type drops
+    /// the version overrides, whose shape depends on the device type; the names stay.
+    pub fn with_device(mut self, device: DeviceKind) -> Settings {
+        if device != self.device {
+            self.device = device;
+            self.identity.app_version = None;
+            self.identity.system_version = None;
+        }
+        self
+    }
 }
 
 /// The full state the daemon pushes first on every connection (and after a resync).

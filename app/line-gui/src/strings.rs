@@ -175,7 +175,7 @@ pub fn theme_invalid_colour(line: usize, value: &str) -> String {
     format!("theme.toml {line}行目: \"{value}\" の形式が不正です")
 }
 
-/// A colour or `mode` that is not a TOML string.
+/// A colour that is not a TOML string.
 pub fn theme_not_a_string(line: usize, key: &str) -> String {
     format!("theme.toml {line}行目: {key} は文字列で指定してください")
 }
@@ -185,9 +185,9 @@ pub fn theme_not_a_table(line: usize, key: &str) -> String {
     format!("theme.toml {line}行目: [{key}] はテーブルで指定してください")
 }
 
-/// A `mode` other than system, light or dark.
-pub fn theme_invalid_mode(line: usize) -> String {
-    format!("theme.toml {line}行目: mode は \"system\"、\"light\"、\"dark\" のいずれかです")
+/// `mode`, which the settings screen's テーマ replaced; the key is skipped.
+pub fn theme_mode_moved(line: usize) -> String {
+    format!("theme.toml {line}行目: mode は使われなくなりました。テーマは設定画面で選んでください")
 }
 
 /// A `version` this build does not know.
@@ -382,8 +382,122 @@ pub const PC_SLOT_WARNING: &str = "PC版LINEはログアウトされます";
 /// Detail of [`PC_SLOT_WARNING`].
 pub const PC_SLOT_WARNING_DETAIL: &str = "公式の PC 版 LINE（Windows/Mac）とログイン枠を共有するため、ログインすると公式の PC 版 LINE はログアウトされます。あとで公式の PC 版 LINE にログインすると、line4linux がログアウトされます。";
 
-/// Changing the device type failed.
+/// A settings change failed.
 pub const SETTINGS_FAILED: &str = "設定を変更できませんでした";
+
+/// The daemon refused a setting value (an identity value no official client sends).
+pub const SETTINGS_INVALID: &str = "入力された値の形式が正しくありません";
+
+/// Account menu item, settings screen title, and the login screen's settings button.
+pub const SETTINGS: &str = "設定";
+
+/// Button that leaves the settings screen.
+pub const BACK: &str = "戻る";
+
+/// Settings section: device type, identity and logout.
+pub const SETTINGS_ACCOUNT: &str = "アカウント";
+
+/// Settings section: desktop notifications.
+pub const SETTINGS_NOTIFICATIONS: &str = "通知";
+
+/// Settings section: theme and font size.
+pub const SETTINGS_DISPLAY: &str = "表示";
+
+/// Settings section: the composer.
+pub const SETTINGS_INPUT: &str = "入力";
+
+/// Settings section: starting with the desktop session.
+pub const SETTINGS_STARTUP: &str = "起動";
+
+/// Under the device types while logged in: changing it needs a new login.
+pub const DEVICE_CHANGE_HINT: &str =
+    "端末の種類を変えるとログアウトし、次のログインから新しい種類で接続します。";
+
+/// Title of the device type change confirmation.
+pub const DEVICE_CHANGE_TITLE: &str = "端末の種類を変更しますか？";
+
+/// Body of the device type change confirmation.
+pub const DEVICE_CHANGE_DESCRIPTION: &str = "変更するとログアウトします。もう一度使うには、スマートフォンで QR コードを読み取ってログインし直してください。";
+
+/// Confirmation button of the device type change.
+pub const DEVICE_CHANGE_CONFIRM: &str = "変更してログアウト";
+
+/// Heading of the identity override fields (line-api.md §1.1.1).
+pub const IDENTITY_HEADING: &str = "端末情報";
+
+/// Explanation of the identity override fields.
+pub const IDENTITY_HINT: &str = "LINE のサーバーに送る端末情報です。空欄の項目には既定値（公式の LINE と同じ値、またはこのコンピューターの名前）を使います。サーバーが新しいバージョンを求めたときなどに変更してください。";
+
+/// Identity field: app version.
+pub const IDENTITY_APP_VERSION: &str = "アプリのバージョン";
+
+/// Identity field: system version.
+pub const IDENTITY_SYSTEM_VERSION: &str = "OS のバージョン";
+
+/// Identity field: login `systemName`.
+pub const IDENTITY_HOSTNAME: &str = "端末名（スマートフォンの「ログイン中の端末」に表示）";
+
+/// Identity field: login `modelName`.
+pub const IDENTITY_MODEL: &str = "機種名";
+
+/// Placeholder of an empty identity field.
+pub const IDENTITY_DEFAULT: &str = "既定値";
+
+/// Saves the identity fields.
+pub const IDENTITY_SAVE: &str = "保存";
+
+/// Clears every identity override.
+pub const IDENTITY_RESET: &str = "既定値に戻す";
+
+/// Notifications on (off mutes every notification).
+pub const NOTIFICATIONS_ON: &str = "新着メッセージを通知する";
+
+/// Under [`NOTIFICATIONS_ON`].
+pub const NOTIFICATIONS_ON_HINT: &str = "オフにすると、すべての通知をミュートします。";
+
+/// Heading of the notification content choice.
+pub const NOTIFICATION_PREVIEW_HEADING: &str = "通知に表示する内容";
+
+/// Notification content: sender and text.
+pub const NOTIFICATION_PREVIEW_FULL: &str = "送信者とメッセージ本文";
+
+/// Notification content: sender only (linux-platform.md §7.3).
+pub const NOTIFICATION_PREVIEW_SENDER_ONLY: &str = "送信者のみ（通知に本文を表示しない）";
+
+/// Notification content: neither.
+pub const NOTIFICATION_PREVIEW_HIDDEN: &str = "新着メッセージがあることのみ";
+
+/// Why the content can be hidden (linux-platform.md §7.3).
+pub const NOTIFICATION_PRIVACY_HINT: &str = "通知の内容は、ロック画面や、セッションバスを監視している他のアプリからも見えることがあります。";
+
+/// Heading of the colour scheme choice.
+pub const THEME: &str = "テーマ";
+
+/// Colour scheme: follow the desktop.
+pub const THEME_SYSTEM: &str = "システムに合わせる";
+
+/// Colour scheme: light.
+pub const THEME_LIGHT: &str = "ライト";
+
+/// Colour scheme: dark.
+pub const THEME_DARK: &str = "ダーク";
+
+/// Heading of the font size choice.
+pub const FONT_SIZE: &str = "文字サイズ";
+
+/// Under [`FONT_SIZE`]: the default size.
+pub fn font_size_hint(default: u8) -> String {
+    format!("標準は {default} です。")
+}
+
+/// Under [`ENTER_SENDS`] in the settings.
+pub const ENTER_SENDS_HINT: &str = "オフにすると Enter キーで改行し、Ctrl+Enter キーで送信します。";
+
+/// Start the daemon with the desktop session (linux-platform.md §5.4).
+pub const AUTOSTART: &str = "ログイン時に起動";
+
+/// Under [`AUTOSTART`].
+pub const AUTOSTART_HINT: &str = "デスクトップにログインしたときにバックグラウンドで起動し、ウィンドウを閉じていても通知を受け取ります。";
 
 /// While the QR code is being prepared.
 pub const LOGIN_PREPARING: &str = "QR コードを準備しています…";
@@ -444,7 +558,7 @@ pub const LOGIN_RETRY_HINT: &str = "もう一度ログインするには、下�
 pub const UPGRADE_REQUIRED: &str = "LINEのバージョン設定を更新してください";
 
 /// Detail of [`UPGRADE_REQUIRED`]: the daemon stopped and does not retry.
-pub const UPGRADE_REQUIRED_HINT: &str = "LINE のサーバーが新しいバージョンのクライアントを求めています。line4linux を更新するか、LINE のバージョン設定を更新してから、line-daemon を再起動してください。";
+pub const UPGRADE_REQUIRED_HINT: &str = "LINE のサーバーが新しいバージョンのクライアントを求めています。line4linux を更新するか、設定の「端末情報」でアプリのバージョンを更新してから、line-daemon を再起動してください。";
 
 /// No Secret Service provider (owner decision, linux-platform.md §3.8).
 pub const NO_KEYRING: &str = "鍵リング（Secret Service）が見つかりません";

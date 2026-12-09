@@ -11,7 +11,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use line_core::{DeviceKind, Redacted};
+use line_core::{DeviceKind, IdentityOverride, Redacted};
 use serde::{Deserialize, Serialize};
 
 use crate::transport::{THRIFT_CONTENT_TYPE, header};
@@ -161,6 +161,29 @@ impl IdentityProfile {
             hostname: names.hostname,
             model: names.model,
         }
+    }
+
+    /// This profile with the values the user's settings override (line-api.md §1.1.1:
+    /// the profile is a config value the user can override). Check the result with
+    /// [`Self::validate`].
+    pub fn with_override(mut self, identity: &IdentityOverride) -> Self {
+        let IdentityOverride {
+            app_version,
+            system_version,
+            hostname,
+            model,
+        } = identity;
+        for (field, value) in [
+            (&mut self.app_version, app_version),
+            (&mut self.system_version, system_version),
+            (&mut self.hostname, hostname),
+            (&mut self.model, model),
+        ] {
+            if let Some(value) = value {
+                value.clone_into(field);
+            }
+        }
+        self
     }
 
     /// `x-line-application`: `<DEVICE>\t<appVersion>\t<systemName>\t<systemVersion>`,

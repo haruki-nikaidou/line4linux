@@ -405,7 +405,6 @@ lists only what it changes; every token name of §5.1/§5.2 is a key of `[light]
 # L: 0..1 or 0%..100%   C: ≥0 (≈0..0.37 in sRGB; 100% = 0.4)   H: degrees   A: 0..1 or %
 # Out-of-gamut values are accepted and gamut-mapped (CSS Color 4) at load time.
 version = 1
-mode = "system"          # "system" | "light" | "dark"
 
 [light]
 accent        = "oklch(0.62 0.14 250)"
@@ -423,7 +422,9 @@ Parsing rules (`theme/color.rs`, `theme/load.rs`):
 - Accept `%` on L, C and A, per CSS ([§9.4](https://www.w3.org/TR/css-color-4/#specifying-oklab-oklch)). Clamp L and
   A to 0..1 and C to ≥ 0 at parse time, as CSS does. Hex is `#RRGGBB` or `#RRGGBBAA`, converted with §2.4.
 - Reject `none`, since we don't interpolate.
-- `version` must be `1` when present; `mode` defaults to `"system"`.
+- `version` must be `1` when present. A `mode` key (the palette choice of the first version of this file) is
+  skipped with a warning: since 2026-12-09 the settings screen chooses the palette (`Settings::color_scheme`,
+  owned by the daemon, so it survives GUI restarts), and the file holds only colours.
 - Unknown keys produce a warning. A missing key falls back to the default; a missing file is the default theme.
 - Errors and warnings are in Japanese, carry the line number (e.g. `theme.toml 12行目: "oklch(0.5 0.1)" の形式が不正です`),
   and are all reported at once, in file order, because the UI is Japanese-only.
@@ -475,15 +476,15 @@ derivations visually.
 The 「暗号化されていません」 badge (chat list and timeline header) uses `warning` / `on_warning`, not `danger`: it is a
 persistent state, not an error (resolved 2026-12-08, §8 item 6).
 
-With `mode = "system"` the palette follows `window.appearance()` and is updated via
-`window.observe_window_appearance(..)`; `"light"` and `"dark"` ignore it. gpui reads the appearance from the portal's
-`org.freedesktop.appearance color-scheme`
+With `ColorScheme::System` (the settings screen's 「システムに合わせる」, the default) the palette follows
+`window.appearance()` and is updated via `window.observe_window_appearance(..)`; `Light` and `Dark` ignore it. gpui
+reads the appearance from the portal's `org.freedesktop.appearance color-scheme`
 ([xdg_desktop_portal.rs L119-L190](https://docs.rs/crate/gpui_ce_linux/0.3.0/source/src/linux/xdg_desktop_portal.rs#119-190)).
 On the owner's wlroots-style compositor (Hyprland, Sway or niri, with no GNOME/KDE), that setting is present only
 if a portal backend implementing `Settings` is installed. `xdg-desktop-portal-gtk` reads the gsettings
 `color-scheme` **[UNVERIFIED for the owner's setup; see [linux-platform.md](linux-platform.md)]**. Otherwise gpui
-reports `NoPreference`, which it maps to `Light`. Our theme setting therefore also offers explicit
-`mode = "light" | "dark"`, so the owner can pin the dark theme without a portal.
+reports `NoPreference`, which it maps to `Light`. The settings screen therefore also offers explicit ライト and
+ダーク, so the owner can pin the dark theme without a portal.
 
 ---
 

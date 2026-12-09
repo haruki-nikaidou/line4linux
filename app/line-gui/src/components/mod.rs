@@ -2,6 +2,7 @@
 //! text only from [`crate::strings`].
 
 mod avatar;
+pub mod device;
 mod empty_state;
 mod not_sealed_badge;
 

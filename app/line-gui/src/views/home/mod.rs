@@ -4,8 +4,8 @@ pub mod chat;
 mod chat_list_component;
 
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Window,
 };
 use gpui_component::h_flex;
 
@@ -27,6 +27,13 @@ impl HomeView {
         let chat_list = cx.new(|cx| ChatListView::new(store.clone(), window, cx));
         let chat = cx.new(|cx| ChatView::new(store, window, cx));
         Self { chat_list, chat }
+    }
+}
+
+impl Focusable for HomeView {
+    /// The chat list, where the keyboard starts.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.chat_list.focus_handle(cx)
     }
 }
 

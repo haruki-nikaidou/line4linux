@@ -16,6 +16,10 @@ actions!(
         SelectNextChat,
         /// Focuses the chat-list search entry.
         FocusSearch,
+        /// Opens the settings screen.
+        OpenSettings,
+        /// Closes the settings screen.
+        CloseSettings,
     ]
 );
 
@@ -24,6 +28,9 @@ pub const MAIN_CONTEXT: &str = "Main";
 
 /// Key context of the focused chat list.
 pub const CHAT_LIST_CONTEXT: &str = "ChatList";
+
+/// Key context of the settings screen.
+pub const SETTINGS_CONTEXT: &str = "Settings";
 
 /// Registers the app-wide actions and binds the base keymap. Call after
 /// `gpui_component::init`, which installs the kit's own bindings.
@@ -34,6 +41,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("alt-up", SelectPrevChat, Some(MAIN_CONTEXT)),
         KeyBinding::new("alt-down", SelectNextChat, Some(MAIN_CONTEXT)),
         KeyBinding::new("ctrl-k", FocusSearch, Some(MAIN_CONTEXT)),
+        KeyBinding::new("ctrl-,", OpenSettings, Some(MAIN_CONTEXT)),
+        KeyBinding::new("escape", CloseSettings, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("up", SelectPrevChat, Some(CHAT_LIST_CONTEXT)),
         KeyBinding::new("down", SelectNextChat, Some(CHAT_LIST_CONTEXT)),
     ]);

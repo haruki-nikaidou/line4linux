@@ -7,10 +7,11 @@
 //! `docs/src/prepare/linux-platform.md` §6.2).
 
 use line_core::{
-    AppError, AppEvent, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, HistoryPage,
+    AppError, AppEvent, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, FONT_SIZES, HistoryPage,
     HistoryRequest, MediaFile, MediaRequest, MessageId, Mid, Outgoing, PickerCatalog,
     PlaintextConsent, PredefinedReaction, SearchHit, SearchQuery, Settings, Snapshot,
 };
+use line_protocol::identity::{DeviceNames, IdentityProfile};
 use tokio::sync::broadcast;
 
 /// Capacity of the [`Backend::subscribe`] channel used by the implementations in this crate.
@@ -149,7 +150,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Current settings (`Request::GetSettings`).
     fn settings(&self) -> impl Future<Output = Result<Settings, AppError>> + Send;
 
-    /// Replaces the settings (`Request::SetSettings`); emits `AppEvent::Settings`.
+    /// Replaces the settings (`Request::SetSettings`); emits `AppEvent::Settings`. Settings
+    /// that [`validate_settings`] rejects fail with `Invalid` and change nothing.
     fn set_settings(&self, settings: Settings)
     -> impl Future<Output = Result<(), AppError>> + Send;
 
@@ -166,4 +168,91 @@ pub trait Backend: Send + Sync + 'static {
     /// (`Request::GetPicker`). Images come through [`fetch_media`](Backend::fetch_media)
     /// with `MediaSource::Sticker` and `MediaSource::Sticon`.
     fn picker(&self) -> impl Future<Output = Result<PickerCatalog, AppError>> + Send;
+}
+
+/// Checks settings before a [`Backend`] stores them: the font size is within
+/// [`FONT_SIZES`], and the identity overrides give a profile that
+/// [`IdentityProfile::validate`] accepts for the chosen device type, so the client never
+/// claims values no official client sends. `AppError::Invalid` otherwise.
+pub fn validate_settings(settings: &Settings) -> Result<(), AppError> {
+    if !FONT_SIZES.contains(&settings.font_size) {
+        return Err(AppError::Invalid(format!(
+            "font size {} is outside {}..={}",
+            settings.font_size,
+            FONT_SIZES.start(),
+            FONT_SIZES.end()
+        )));
+    }
+    // The machine's names are valid by construction; only the overrides are checked.
+    IdentityProfile::for_device(settings.device.into(), DeviceNames::from_raw(None, None))
+        .with_override(&settings.identity)
+        .validate()
+        .map_err(|error| AppError::Invalid(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use line_core::{DeviceKind, IdentityOverride};
+
+    use super::*;
+
+    fn with_identity(device: DeviceKind, identity: IdentityOverride) -> Settings {
+        Settings {
+            device,
+            identity,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn font_size_must_be_within_the_offered_range() {
+        for (size, ok) in [(13, false), (14, true), (20, true), (21, false)] {
+            let settings = Settings {
+                font_size: size,
+                ..Settings::default()
+            };
+            assert_eq!(validate_settings(&settings).is_ok(), ok, "{size} px");
+        }
+    }
+
+    #[test]
+    fn identity_overrides_must_match_the_device_type() {
+        let windows = IdentityOverride {
+            app_version: Some("26.7.0.4100".to_owned()),
+            system_version: Some("10.0.22631-11NT".to_owned()),
+            hostname: Some("workstation".to_owned()),
+            model: Some("ThinkPad".to_owned()),
+        };
+        let settings = with_identity(DeviceKind::DesktopWin, windows.clone());
+        assert_eq!(validate_settings(&settings), Ok(()));
+        // A Windows version on an iPad profile is refused …
+        assert!(matches!(
+            validate_settings(&with_identity(DeviceKind::IosIpad, windows.clone())),
+            Err(AppError::Invalid(_))
+        ));
+        // … which is why choosing another device type drops the version overrides.
+        let ipad = settings.with_device(DeviceKind::IosIpad);
+        assert_eq!(validate_settings(&ipad), Ok(()));
+        assert_eq!(ipad.identity.hostname, windows.hostname);
+
+        for bad in [
+            IdentityOverride {
+                app_version: Some("26.7.0".to_owned()),
+                ..IdentityOverride::default()
+            },
+            IdentityOverride {
+                system_version: Some("11".to_owned()),
+                ..IdentityOverride::default()
+            },
+            IdentityOverride {
+                hostname: Some(" ".to_owned()),
+                ..IdentityOverride::default()
+            },
+        ] {
+            assert!(matches!(
+                validate_settings(&with_identity(DeviceKind::DesktopWin, bad)),
+                Err(AppError::Invalid(_))
+            ));
+        }
+    }
 }

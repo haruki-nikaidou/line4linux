@@ -195,6 +195,12 @@ impl Picker {
         }
     }
 
+    /// Measures every package again (after a font size change).
+    pub fn remeasure(&self) {
+        self.emoji.list.remeasure();
+        self.stickers.list.remeasure();
+    }
+
     /// The loaded catalogue.
     pub fn catalog(&self) -> Option<&PickerCatalog> {
         match &self.catalog {

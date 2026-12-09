@@ -28,23 +28,10 @@ pub fn path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join(XDG_SUBDIR).join(FILE_NAME))
 }
 
-/// Which palette is in use.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// Follow the system appearance (the portal's `color-scheme`).
-    #[default]
-    System,
-    /// Always the light palette.
-    Light,
-    /// Always the dark palette.
-    Dark,
-}
-
-/// A loaded theme: the mode and both palettes, gamut-mapped.
+/// A loaded theme: both palettes, gamut-mapped. Which one is in use is the user's
+/// `Settings::color_scheme`, owned by the daemon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeConfig {
-    /// Which palette is in use.
-    pub mode: Mode,
     /// The light palette.
     pub light: Tokens,
     /// The dark palette.
@@ -54,7 +41,6 @@ pub struct ThemeConfig {
 impl Default for ThemeConfig {
     fn default() -> Self {
         Self {
-            mode: Mode::System,
             light: LIGHT.resolve(),
             dark: DARK.resolve(),
         }
@@ -127,7 +113,6 @@ pub fn parse(source: &str) -> Result<Loaded, LoadError> {
     })?;
 
     let (mut errors, mut warnings) = (Messages::default(), Messages::default());
-    let mut mode = Mode::System;
     let (mut light, mut dark) = (LIGHT, DARK);
     for (key, value) in document.get_ref() {
         let key_line = line(key.span().start);
@@ -138,13 +123,8 @@ pub fn parse(source: &str) -> Result<Loaded, LoadError> {
             ("version", _) => {
                 errors.push(value_line, strings::theme_unsupported_version(value_line))
             }
-            ("mode", DeValue::String(s)) => match s.as_ref() {
-                "system" => mode = Mode::System,
-                "light" => mode = Mode::Light,
-                "dark" => mode = Mode::Dark,
-                _ => errors.push(value_line, strings::theme_invalid_mode(value_line)),
-            },
-            ("mode", _) => errors.push(value_line, strings::theme_not_a_string(value_line, "mode")),
+            // Before the settings screen the file chose the palette.
+            ("mode", _) => warnings.push(key_line, strings::theme_mode_moved(key_line)),
             (section @ ("light" | "dark"), DeValue::Table(table)) => {
                 let palette = if section == "dark" {
                     &mut dark
@@ -164,7 +144,6 @@ pub fn parse(source: &str) -> Result<Loaded, LoadError> {
     }
 
     let config = ThemeConfig {
-        mode,
         light: light.resolve(),
         dark: dark.resolve(),
     };
@@ -243,7 +222,6 @@ mod tests {
         let loaded = parse(
             r##"
 version = 1
-mode = "dark"
 
 [dark]
 accent = "oklch(0.7 0.12 250)"
@@ -252,7 +230,6 @@ link   = "#79B1F9"
         )
         .unwrap();
         let defaults = ThemeConfig::default();
-        assert_eq!(loaded.config.mode, Mode::Dark);
         assert_eq!(loaded.config.light, defaults.light);
         let expected = Tokens {
             accent: to_rgba(oklch(0.7, 0.12, 250.0)),
@@ -275,12 +252,11 @@ link   = "#79B1F9"
     #[test]
     fn every_error_is_reported_in_file_order() {
         assert_eq!(
-            errors("version = 2\nmode = \"auto\"\n[light]\ntext = 3\nbg = \"red\"\n"),
+            errors("version = 2\n[light]\ntext = 3\nbg = \"red\"\n"),
             [
                 "theme.toml 1行目: この version には対応していません（対応: 1）",
-                "theme.toml 2行目: mode は \"system\"、\"light\"、\"dark\" のいずれかです",
-                "theme.toml 4行目: text は文字列で指定してください",
-                "theme.toml 5行目: \"red\" の形式が不正です",
+                "theme.toml 3行目: text は文字列で指定してください",
+                "theme.toml 4行目: \"red\" の形式が不正です",
             ]
         );
     }

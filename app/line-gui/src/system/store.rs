@@ -132,6 +132,8 @@ pub struct Store {
     outbox: Vec<OutboxEntry>,
     /// The message each chat's composer replies to (local UI state).
     replies: HashMap<ChatId, MessageId>,
+    /// The settings screen is open (local UI state).
+    settings_open: bool,
 }
 
 impl EventEmitter<RaiseWindow> for Store {}
@@ -163,6 +165,27 @@ impl Store {
     /// The daemon's settings.
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// Whether the settings screen replaces the chats or the login screens.
+    pub fn settings_open(&self) -> bool {
+        self.settings_open
+    }
+
+    /// Opens or closes the settings screen (local UI state). The end of a session closes
+    /// it, so a logout shows the login screen.
+    pub fn show_settings(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.settings_open != open {
+            self.settings_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Closes the settings screen when the session ends.
+    fn session_changed(&mut self, session: &SessionState) {
+        if self.logged_in() && !matches!(session, SessionState::LoggedIn { .. }) {
+            self.settings_open = false;
+        }
     }
 
     /// The chat list: pinned chats first, then newest activity first.
@@ -234,6 +257,7 @@ impl Store {
                     self.notices.clear();
                     self.replies.clear();
                 }
+                self.session_changed(&state.session);
                 self.daemon = Some(state);
                 self.settings = settings;
                 self.chats = chats;
@@ -273,6 +297,7 @@ impl Store {
                 ) {
                     self.login = None;
                 }
+                self.session_changed(&session);
                 if let Some(daemon) = &mut self.daemon {
                     daemon.session = session;
                 }

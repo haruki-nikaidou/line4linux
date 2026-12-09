@@ -18,7 +18,7 @@ pub mod sync;
 #[cfg(feature = "demo")]
 pub mod demo;
 
-pub use backend::{Backend, EVENT_CHANNEL_CAPACITY};
+pub use backend::{Backend, EVENT_CHANNEL_CAPACITY, validate_settings};
 pub use secret::{AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore};
 pub use store::{
     AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, Store, StoreError,

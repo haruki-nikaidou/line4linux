@@ -184,17 +184,18 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   Rows outside the timeline's view are not laid out, so their animations pause.
 - **Theme.** Colours come only from the OKLCH tokens in `app/line-gui/src/theme/`: compiled-in light and dark
   palettes, overridden by `$XDG_CONFIG_HOME/line4linux/theme.toml` and hot-reloaded by mtime polling. A file that
-  does not parse keeps the theme in use and shows a toast; `mode = "system"` follows the portal's colour scheme
-  ([ui-oklch.md §5.4–§5.6](../prepare/ui-oklch.md#54-editable-file-format-toml)). `app/line-gui/clippy.toml`
+  does not parse keeps the theme in use and shows a toast. Which palette is in use, and the rem size, come from the
+  daemon's `Settings` (`color_scheme`, `font_size`); `ColorScheme::System` follows the portal's colour scheme
+  ([ui-oklch.md §5.4–§5.6, §6](../prepare/ui-oklch.md#54-editable-file-format-toml)). `app/line-gui/clippy.toml`
   forbids hand-typed colour constructors.
 - **Icons.** Hugeicons free (MIT), vendored in `app/line-gui/assets/icons/` under the paths gpui-component's
   `IconName` asks for, so built-in widgets and our views draw the same set; the kit's Lucide bundle is never
   registered ([gpui-ce.md §6.1](../prepare/gpui-ce.md#61-icons)).
 - **Source layout.** `app/line-gui/src/views/` is laid out like routes: `auth/` holds the screens
-  without a session, `home/` the sidebar and the open chat (`home/chat/`). A directory's `mod.rs`
-  holds only the view of that route; the pieces only it uses sit beside it as `name.rs` or
-  `name_component/`. Components used by several views (avatar, badge, empty state) are in
-  `app/line-gui/src/components/`.
+  without a session, `home/` the sidebar and the open chat (`home/chat/`), `settings/` the
+  settings screen. A directory's `mod.rs` holds only the view of that route; the pieces only it
+  uses sit beside it as `name.rs` or `name_component/`. Components used by several views
+  (avatar, badge, device types, empty state) are in `app/line-gui/src/components/`.
 - **Login and onboarding** (`views/auth/login/`). Without a session the window shows one screen chosen
   from the snapshot's session, keyring and latest login step: the first-run notice about LINE's Terms
   of Use and the ban risk (accepted once, remembered in `$XDG_STATE_HOME/line4linux/terms-notice`),
@@ -234,6 +235,18 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   per chat while the GUI runs. When a send of the shown chat waits in `AwaitingConsent`, a dialog
   asks once per chat whether to send without encryption (`SetPlaintextConsent`); the chat keeps
   its 「暗号化されていません」 badge. The composer is disabled while the daemon is unreachable.
+- **Settings** (`views/settings/`). Opened from the account menu, Ctrl+, or the gear on the login
+  screens (also from the upgrade-required card); Escape or 「戻る」 closes it, and the end of a
+  session does too. Every value lives in the daemon's `Settings` and comes back in each
+  snapshot, so it survives GUI restarts; a control sends `SetSettings` with that one value
+  changed and shows the new value when `AppEvent::Settings` arrives (`system/settings.rs`; a
+  refusal is a toast). Sections: the device type (with the 「PC版LINEはログアウトされます」
+  warning; with a session the change is confirmed and followed by a logout, because it applies
+  from the next login) and the identity override fields (empty means the pinned default; the
+  daemon refuses values no official client sends), logout; notifications on/off and how much
+  they show (「通知に本文を表示しない」); colour scheme and font size (14–20 px rem, applied
+  through the kit theme's `font_size`, which its `Root` turns into `set_rem_size`; the timeline
+  and the picker remeasure their lists); the composer's Enter key; autostart.
 
 ## Contract pages
 

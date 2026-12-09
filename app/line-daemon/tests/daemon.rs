@@ -10,9 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-use line_core::{AppEvent, ClientMsgId, Outgoing, OutgoingContent, Redacted};
+use line_core::{
+    AppError, AppEvent, ClientMsgId, ColorScheme, DeviceKind, EnterKey, IdentityOverride,
+    NotificationPreview, Outgoing, OutgoingContent, Redacted, Settings,
+};
 use line_daemon::{BUILD, EXIT_ALREADY_RUNNING, EXIT_USAGE, logging, strings};
-use line_ipc::{APP_ID, Connection, Event, EventFrame, Request, Response, SOCKET_FILE};
+use line_ipc::{
+    APP_ID, Connection, Event, EventFrame, Request, RequestError, Response, SOCKET_FILE,
+};
 use tempfile::TempDir;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -243,6 +248,85 @@ async fn demo_daemon_serves_a_client_and_stops_on_sigterm() {
         .expect("no log file");
     let log = fs::read_to_string(logs.join(log_file)).unwrap();
     assert!(log.contains("ready"), "{log}");
+}
+
+/// Issue #23: every setting reaches the demo backend over IPC and a new connection (a GUI
+/// restart) gets it back in its snapshot; values the daemon must not use are refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn settings_round_trip_and_survive_a_gui_restart() {
+    let env = Env::new();
+    let _daemon = Daemon::spawn(env.command(&["--demo"]));
+    env.wait_ready();
+
+    let mut first = connect(&env.socket()).await;
+    let Event::Snapshot(snapshot) = next_event(&mut first).await.event else {
+        panic!("the first event is not the snapshot");
+    };
+    // Every field differs from the default.
+    let changed = Settings {
+        notifications: false,
+        notification_preview: NotificationPreview::SenderOnly,
+        device: DeviceKind::IosIpad,
+        identity: IdentityOverride {
+            app_version: Some("26.20.1".to_owned()),
+            system_version: Some("18.2".to_owned()),
+            hostname: Some("synthetic-host".to_owned()),
+            model: Some("synthetic-model".to_owned()),
+        },
+        enter_key: EnterKey::Newline,
+        font_size: 20,
+        color_scheme: ColorScheme::Dark,
+        autostart: false,
+    };
+    assert_eq!(snapshot.settings, Settings::default());
+    assert_ne!(snapshot.settings, changed);
+
+    let done = first
+        .client
+        .request(Request::SetSettings(changed.clone()))
+        .await
+        .unwrap();
+    assert_eq!(done, Response::Done);
+    loop {
+        match next_event(&mut first).await.event {
+            Event::App(AppEvent::Settings(settings)) => {
+                assert_eq!(settings, changed);
+                break;
+            }
+            Event::App(_) => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+
+    let refused = [
+        Settings {
+            font_size: 21,
+            ..changed.clone()
+        },
+        // A Windows version on the iPad profile.
+        Settings {
+            identity: IdentityOverride {
+                app_version: Some("26.6.0.4004".to_owned()),
+                ..changed.identity.clone()
+            },
+            ..changed.clone()
+        },
+    ];
+    for settings in refused {
+        let reply = first.client.request(Request::SetSettings(settings)).await;
+        assert!(
+            matches!(reply, Err(RequestError::Daemon(AppError::Invalid(_)))),
+            "{reply:?}"
+        );
+    }
+    drop(first);
+
+    let mut second = connect(&env.socket()).await;
+    let Event::Snapshot(snapshot) = next_event(&mut second).await.event else {
+        panic!("the first event is not the snapshot");
+    };
+    assert_eq!(snapshot.settings, changed);
+    assert_eq!(second.client.settings().await.unwrap(), changed);
 }
 
 #[tokio::test(flavor = "multi_thread")]

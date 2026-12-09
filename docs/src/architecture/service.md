@@ -86,6 +86,13 @@ Every type comes from [`line_core::app`](core.md#app-facing-view-types-line_core
 - `picker` lists the sticker packages and emoji products the user can send from (a real data
   source is issue #48); their images come through `fetch_media` (`MediaSource::Sticker`,
   `MediaSource::Sticon`).
+- `set_settings` first runs `validate_settings`: `font_size` must lie in `FONT_SIZES`
+  (14–20), and the device type's pinned identity profile with `identity` applied
+  (`IdentityProfile::with_override`) must pass `IdentityProfile::validate`, so the client
+  never claims values no official client sends. Otherwise it fails with `Invalid` and stores
+  nothing. The stored settings outlive GUI connections and sessions. A real engine applies
+  `device` at the next login, `identity` from the next request or login, and maps
+  `autostart` to enabling the daemon unit ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
 
 ## `SecretStore` (`line_service::secret`)
 
@@ -390,3 +397,5 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   stickers, a one-second WAV tone for audio, a short text file for files. A video's full
   file is `Unsupported`; the files of an expired message are `NotFound`, as OBS answers
   404 ([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).
+- Settings are validated and kept in the `FakeStore` for the daemon's lifetime, so they
+  survive GUI restarts. `autostart` is only stored: the demo never touches systemd units.

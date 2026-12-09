@@ -28,7 +28,7 @@ use line_core::{
 use tokio::sync::broadcast;
 use tokio::task::{AbortHandle, JoinHandle};
 
-use crate::backend::{Backend, EVENT_CHANNEL_CAPACITY};
+use crate::backend::{Backend, EVENT_CHANNEL_CAPACITY, validate_settings};
 use crate::secret::{AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore};
 use crate::store::{
     AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, SyncChange, SyncRepo,
@@ -167,12 +167,6 @@ impl DemoBackend {
         // The fake store cannot fail; `expect` documents that.
         let fill = async {
             store.set_profile(fixtures.me.clone()).await?;
-            store
-                .set_settings(Settings {
-                    notifications: true,
-                    ..Settings::default()
-                })
-                .await?;
             for contact in &fixtures.contacts {
                 store.upsert_contact(contact.clone()).await?;
             }
@@ -1300,6 +1294,7 @@ impl Backend for DemoBackend {
     }
 
     async fn set_settings(&self, settings: Settings) -> Result<(), AppError> {
+        validate_settings(&settings)?;
         let s = &self.shared;
         s.store.set_settings(settings.clone()).await?;
         s.emit(AppEvent::Settings(settings));

@@ -118,6 +118,10 @@ config naming `ANDROID`, `IOS` or `DESKTOPMAC` does not deserialize;
 `From<line_core::DeviceKind>` maps the user's setting. `DeviceType::shares_pc_login_slot()`
 tells the UI to warn that the official PC session will be logged out.
 
+`with_override(&line_core::IdentityOverride)` replaces the fields the user's settings set
+(`app_version`, `system_version`, `hostname`, `model`); the result is checked with
+`validate()` like any profile.
+
 `validate()` rejects a profile no official client would send, with `IdentityError`:
 
 - `AppVersion`: not the device type's shape (four dot-separated numbers for `DESKTOPWIN`,

@@ -6,7 +6,6 @@
 //! login is started by the user only, never retried by code (AGENTS.md hard rule 5).
 
 mod card;
-mod device;
 mod qr;
 mod screen;
 
@@ -27,12 +26,13 @@ use gpui_component::{
     spinner::Spinner,
     v_flex,
 };
-use line_core::{DeviceKind, SessionState, Settings};
+use line_core::{DeviceKind, SessionState};
 use line_ipc::Request;
 use tracing::{debug, warn};
 
+use crate::components::device::{DEVICES, device_hint, device_id, device_label};
 use crate::icons::AppIcon;
-use crate::system::{ipc::Daemon, store::Store, terms::TermsNotice};
+use crate::system::{ipc::Daemon, settings, store::Store, terms::TermsNotice};
 use crate::{
     strings,
     theme::{ActiveTokens as _, Tokens},
@@ -42,7 +42,6 @@ use card::{
     actions, card, code_block, error_box, paragraph, paragraphs, status_icon, steps, title,
     warning_box,
 };
-use device::{DEVICES, device_hint, device_id, device_label};
 use qr::{QrMatrix, qr_code};
 use screen::{Local, LoginProblem, Screen, kick_reason, screen};
 
@@ -150,22 +149,8 @@ impl LoginView {
     }
 
     fn set_device(&mut self, device: DeviceKind, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = Settings {
-            device,
-            ..self.store.read(cx).settings().clone()
-        };
-        let reply = cx
-            .global::<Daemon>()
-            .request(Request::SetSettings(settings));
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(error) = reply.await {
-                debug!("SetSettings failed: {error}");
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(Notification::error(strings::SETTINGS_FAILED), cx);
-                });
-            }
-        })
-        .detach();
+        let settings = self.store.read(cx).settings().clone().with_device(device);
+        settings::save(settings, window, cx);
     }
 
     /// The QR code for `url`, encoded once per URL.
@@ -269,6 +254,15 @@ impl LoginView {
                 .child(status_icon(IconName::TriangleAlert, t.danger))
                 .child(title(strings::UPGRADE_REQUIRED))
                 .child(paragraph(strings::UPGRADE_REQUIRED_HINT, t))
+                .child(
+                    actions().child(
+                        Button::new("upgrade-settings")
+                            .primary()
+                            .icon(IconName::Settings)
+                            .label(strings::SETTINGS)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+                    ),
+                )
                 .into_any_element(),
             Screen::Terms => self.terms(t, cx),
             Screen::NoKeyring => card(t)
@@ -371,6 +365,11 @@ impl LoginView {
                 .into_any_element(),
         }
     }
+
+    fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.store
+            .update(cx, |store, cx| store.show_settings(true, cx));
+    }
 }
 
 impl Render for LoginView {
@@ -381,13 +380,26 @@ impl Render for LoginView {
             .daemon()
             .map(|daemon| screen(daemon, store.login(), &self.local));
         let body = screen.map(|screen| self.render_screen(screen, &t, cx));
-        v_flex()
-            .id("login")
+        // The settings (font size, theme, device type, identity) are reachable before a login.
+        let settings = Button::new("login-settings")
+            .ghost()
+            .small()
+            .icon(IconName::Settings)
+            .tooltip(strings::SETTINGS)
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
+        div()
+            .relative()
             .size_full()
-            .overflow_y_scroll()
-            .items_center()
-            .py_8()
-            .children(body)
+            .child(
+                v_flex()
+                    .id("login")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .py_8()
+                    .children(body),
+            )
+            .child(div().absolute().top_2().right_2().child(settings))
     }
 }
 

@@ -9,10 +9,11 @@ use gpui_component::{
 };
 
 use crate::icons::AppIcon;
+use crate::system::keymap::OpenSettings;
 use crate::views::auth::logout::confirm_logout;
 use crate::{strings, theme::Tokens};
 
-/// The heading, with the account menu that offers the logout.
+/// The heading, with the account menu that offers the settings and the logout.
 pub fn header(t: &Tokens) -> impl IntoElement {
     h_flex()
         .px_4()
@@ -33,6 +34,11 @@ pub fn header(t: &Tokens) -> impl IntoElement {
                 .tooltip(strings::MENU)
                 .dropdown_menu(|menu, _, _| {
                     menu.item(
+                        PopupMenuItem::new(strings::SETTINGS)
+                            .icon(IconName::Settings)
+                            .action(Box::new(OpenSettings)),
+                    )
+                    .item(
                         PopupMenuItem::new(strings::LOGOUT)
                             .icon(AppIcon::LogOut)
                             .on_click(|_, window, cx| confirm_logout(window, cx)),

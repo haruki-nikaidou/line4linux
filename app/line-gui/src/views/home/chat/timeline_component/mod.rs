@@ -24,8 +24,8 @@ use gpui::{
 };
 use gpui_component::h_flex;
 use line_core::{
-    ChatId, ChatKind, ChatListEntry, HISTORY_PAGE_SIZE, HistoryCursor, HistoryRequest,
-    MediaRequest, MediaSource, MediaVariant, MessageId, Mid,
+    ChatId, ChatKind, ChatListEntry, DEFAULT_FONT_SIZE, HISTORY_PAGE_SIZE, HistoryCursor,
+    HistoryRequest, MediaRequest, MediaSource, MediaVariant, MessageId, Mid,
 };
 use line_ipc::{Request, RequestError, Response};
 use tracing::{debug, warn};
@@ -60,6 +60,8 @@ pub struct TimelineView {
     /// A search hit to scroll to.
     reveal: Option<RevealMessage>,
     connection: Connection,
+    /// The font size the rows were measured with (ui-oklch.md §6: remeasure after a change).
+    font_size: u8,
     _subscriptions: [Subscription; 4],
 }
 
@@ -104,6 +106,7 @@ impl TimelineView {
             marked: HashMap::new(),
             reveal: None,
             connection: Connection::default(),
+            font_size: DEFAULT_FONT_SIZE,
             _subscriptions,
         }
     }
@@ -119,6 +122,11 @@ impl TimelineView {
                 self.contacts_requested.clear();
                 self.marked.clear();
             }
+        }
+        let font_size = store.read(cx).settings().font_size;
+        if font_size != self.font_size {
+            self.font_size = font_size;
+            self.list.remeasure();
         }
         let Some(entry) = store.read(cx).selected().cloned() else {
             self.rows = Rc::default();

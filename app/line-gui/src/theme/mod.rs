@@ -1,5 +1,6 @@
-//! The OKLCH theme: compiled-in palettes, the editable `theme.toml` with hot reload, and the
-//! projection onto gpui and `gpui_component` (ui-oklch.md §5.4–§5.6).
+//! The OKLCH theme: compiled-in palettes, the editable `theme.toml` with hot reload, the
+//! colour scheme and font size from the daemon's settings, and the projection onto gpui and
+//! `gpui_component` (ui-oklch.md §5.4–§5.6, §6).
 //!
 //! Views read colours only through [`ActiveTokens::tokens`]; nothing else names a colour.
 
@@ -11,12 +12,13 @@ mod watch;
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, Global, SharedString, WindowAppearance, rgb_to_hsla};
+use gpui::{App, Global, Pixels, SharedString, WindowAppearance, px, rgb_to_hsla};
 use gpui_component::{Colorize as _, Theme, ThemeMode, WindowExt as _, notification::Notification};
+use line_core::{ColorScheme, DEFAULT_FONT_SIZE};
 use tracing::{debug, info, warn};
 
 use crate::strings;
-use load::{LoadError, Loaded, Mode, ThemeConfig};
+use load::{LoadError, Loaded, ThemeConfig};
 pub use tokens::Tokens;
 
 /// The resolved theme in use: a gpui global, main thread only.
@@ -25,6 +27,9 @@ pub struct AppTheme {
     pub tokens: Tokens,
     config: ThemeConfig,
     appearance: WindowAppearance,
+    scheme: ColorScheme,
+    /// The rem size; the kit's `Root` applies it to every window.
+    font_size: Pixels,
     font_family: SharedString,
 }
 
@@ -32,10 +37,10 @@ impl Global for AppTheme {}
 
 impl AppTheme {
     fn is_dark(&self) -> bool {
-        match self.config.mode {
-            Mode::System => ThemeMode::from(self.appearance).is_dark(),
-            Mode::Light => false,
-            Mode::Dark => true,
+        match self.scheme {
+            ColorScheme::System => ThemeMode::from(self.appearance).is_dark(),
+            ColorScheme::Light => false,
+            ColorScheme::Dark => true,
         }
     }
 }
@@ -120,6 +125,8 @@ fn start(
         tokens: config.light,
         config,
         appearance,
+        scheme: ColorScheme::default(),
+        font_size: px(f32::from(DEFAULT_FONT_SIZE)),
         font_family,
     };
     cx.set_global(theme);
@@ -139,7 +146,7 @@ pub fn init_for_tests(cx: &mut App) {
     );
 }
 
-/// Follows the system appearance; only `mode = "system"` changes palette.
+/// Follows the system appearance; only [`ColorScheme::System`] changes palette.
 pub fn set_appearance(appearance: WindowAppearance, cx: &mut App) {
     let theme = cx.global_mut::<AppTheme>();
     let was_dark = theme.is_dark();
@@ -147,6 +154,19 @@ pub fn set_appearance(appearance: WindowAppearance, cx: &mut App) {
     if theme.is_dark() != was_dark {
         install(cx);
     }
+}
+
+/// Applies the daemon's `Settings::color_scheme` and `Settings::font_size`; a no-op when
+/// neither changed. Until the first snapshot the defaults are in use.
+pub fn apply_settings(scheme: ColorScheme, font_size: u8, cx: &mut App) {
+    let theme = cx.global_mut::<AppTheme>();
+    let font_size = px(f32::from(font_size));
+    if (theme.scheme, theme.font_size) == (scheme, font_size) {
+        return;
+    }
+    theme.scheme = scheme;
+    theme.font_size = font_size;
+    install(cx);
 }
 
 /// Applies a theme file reloaded from `path`. On error the theme in use stays. Either way,
@@ -188,8 +208,8 @@ fn log_result(path: &Path, result: &Result<Loaded, LoadError>) {
     }
 }
 
-/// Activates the palette that the mode and appearance select, and mirrors it into the
-/// `gpui_component` theme together with the UI font family.
+/// Activates the palette that the scheme and appearance select, and mirrors it into the
+/// `gpui_component` theme together with the UI font family and size.
 fn install(cx: &mut App) {
     let theme = cx.global_mut::<AppTheme>();
     let dark = theme.is_dark();
@@ -198,7 +218,8 @@ fn install(cx: &mut App) {
     } else {
         theme.config.light
     };
-    let (tokens, font_family) = (theme.tokens, theme.font_family.clone());
+    let (tokens, font_family, font_size) =
+        (theme.tokens, theme.font_family.clone(), theme.font_size);
     // `change` loads the kit's registered theme for the mode; our colours go on top in a second
     // edit, as `Theme::update` documents. Both refresh every window.
     let mode = if dark {
@@ -209,6 +230,8 @@ fn install(cx: &mut App) {
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
         theme.font_family = font_family;
+        // The kit's `Root` sets each window's rem size from this before every frame.
+        theme.font_size = font_size;
         mirror(&tokens, theme);
     });
 }
@@ -307,13 +330,6 @@ mod tests {
 
     const PATH: &str = "theme.toml";
 
-    fn with_mode(mode: Mode) -> ThemeConfig {
-        ThemeConfig {
-            mode,
-            ..ThemeConfig::default()
-        }
-    }
-
     fn start_light(config: ThemeConfig, cx: &mut App) {
         gpui_component::init(cx);
         start(
@@ -325,10 +341,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn system_mode_follows_the_appearance(cx: &mut TestAppContext) {
+    fn system_scheme_follows_the_appearance(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let defaults = ThemeConfig::default();
-            start_light(with_mode(Mode::System), cx);
+            start_light(defaults, cx);
             assert_eq!(*cx.tokens(), defaults.light);
             assert!(!cx.theme().mode.is_dark());
 
@@ -341,22 +357,31 @@ mod tests {
     }
 
     #[gpui::test]
-    fn pinned_mode_ignores_the_appearance(cx: &mut TestAppContext) {
+    fn pinned_scheme_ignores_the_appearance(cx: &mut TestAppContext) {
         cx.update(|cx| {
             let defaults = ThemeConfig::default();
-            start_light(with_mode(Mode::Dark), cx);
+            start_light(defaults, cx);
+            apply_settings(ColorScheme::Dark, DEFAULT_FONT_SIZE, cx);
             assert_eq!(*cx.tokens(), defaults.dark);
             set_appearance(WindowAppearance::Light, cx);
             assert_eq!(*cx.tokens(), defaults.dark);
 
-            let light = Loaded {
-                config: with_mode(Mode::Light),
-                warnings: Vec::new(),
-            };
-            reloaded(Path::new(PATH), Ok(light), cx);
+            apply_settings(ColorScheme::Light, DEFAULT_FONT_SIZE, cx);
             set_appearance(WindowAppearance::Dark, cx);
             assert_eq!(*cx.tokens(), defaults.light);
             assert!(!cx.theme().mode.is_dark());
+        });
+    }
+
+    /// ui-oklch.md §6: the font size setting is the rem size, which survives a palette switch.
+    #[gpui::test]
+    fn font_size_sets_the_rem_size_across_scheme_changes(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            start_light(ThemeConfig::default(), cx);
+            apply_settings(ColorScheme::System, 20, cx);
+            assert_eq!(cx.theme().font_size, px(20.));
+            apply_settings(ColorScheme::Dark, 20, cx);
+            assert_eq!(cx.theme().font_size, px(20.));
         });
     }
 

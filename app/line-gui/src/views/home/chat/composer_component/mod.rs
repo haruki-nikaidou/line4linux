@@ -53,14 +53,16 @@ use gpui_component::{
     notification::Notification,
     v_flex,
 };
-use line_core::{ChatId, ClientMsgId, EnterKey, Mid, Outgoing, OutgoingContent, Settings};
+use line_core::{
+    ChatId, ClientMsgId, DEFAULT_FONT_SIZE, EnterKey, Mid, Outgoing, OutgoingContent, Settings,
+};
 use line_ipc::{Request, Response};
 use tracing::{debug, warn};
 
 use crate::icons::AppIcon;
 use crate::system::ipc::Daemon;
-use crate::system::media;
 use crate::system::store::{Connection, ReplyRequested, Store};
+use crate::system::{media, settings};
 use crate::{strings, theme::ActiveTokens as _};
 
 use attach::Attachment;
@@ -124,6 +126,8 @@ pub struct ComposerView {
     /// Pasted images left by an earlier GUI process were removed.
     orphans_removed: bool,
     connection: Connection,
+    /// The font size the picker's lists were measured with.
+    font_size: u8,
     _subscriptions: [Subscription; 4],
 }
 
@@ -181,6 +185,7 @@ impl ComposerView {
             outgoing_dir,
             orphans_removed: false,
             connection: Connection::default(),
+            font_size: DEFAULT_FONT_SIZE,
             _subscriptions,
         };
         this.store_changed(window, cx);
@@ -215,6 +220,11 @@ impl ComposerView {
                 self.consent_asked.clear();
                 self.picker.reconnected();
             }
+        }
+        let font_size = self.store.read(cx).settings().font_size;
+        if font_size != self.font_size {
+            self.font_size = font_size;
+            self.picker.remeasure();
         }
         let selected = self
             .store
@@ -530,18 +540,7 @@ impl ComposerView {
             enter_key,
             ..self.store.read(cx).settings().clone()
         };
-        let reply = cx
-            .global::<Daemon>()
-            .request(Request::SetSettings(settings));
-        cx.spawn_in(window, async move |_, cx| {
-            if let Err(error) = reply.await {
-                debug!("SetSettings failed: {error}");
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(Notification::error(strings::SETTINGS_FAILED), cx);
-                });
-            }
-        })
-        .detach();
+        settings::save(settings, window, cx);
     }
 
     /// Removes sent pasted images once their outbox entry is gone, and once per process the
