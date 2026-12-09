@@ -206,8 +206,11 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   inserts a newline and Ctrl+Enter sends. Nothing is sent while the input method composes, and a
   `"\n"` that fcitx5 commits for Enter counts as Enter ([§4.1](../prepare/gpui-ce.md#41-ime-fcitx5--ibus)).
   `@` in a group or room lists its members (`GetChat`); mentions and emoji are sent as UTF-16
-  ranges built through `line-core`. The sticker and emoji panel shows `Request::GetPicker`; a
-  sticker is sent at once. Files come from the portal file picker, a drop on the timeline or a
+  ranges built through `line-core`. One button opens the emoji and sticker panel (after Telegram
+  Desktop): a 絵文字 and a スタンプ tab, each one scrolling list of its packages from
+  `Request::GetPicker` with a nav row of package thumbnails at the bottom that jumps to a package
+  and marks the one in view; images are fetched for the packages in view. A sticker is sent at
+  once; an emoji goes into the text. Files come from the portal file picker, a drop on the timeline or a
   paste and wait in a tray; a pasted image is written to `$XDG_RUNTIME_DIR/<APP_ID>/outgoing/`
   (0700, tmpfs) because media crosses IPC as paths, and removed once its outbox entry is gone.
   Text and attachments are sent one request after the other to keep their order. Drafts stay

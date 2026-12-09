@@ -9,7 +9,8 @@
 //!   change that only inserts `"\n"` is treated like Enter.
 //! - **Mentions** (groups and rooms): typing `@` lists members; the choice becomes an atomic
 //!   `@name` token, sent as a `MENTION` range in UTF-16 built through `line-core`.
-//! - **Stickers and emoji** come from the daemon (`picker`); an emoji is an atomic `$` token.
+//! - **Stickers and emoji** come from the daemon (`picker`), in one panel with a tab for each;
+//!   an emoji is an atomic `$` token.
 //! - **Attachments** come from the portal file picker, a drop on the timeline, or a paste;
 //!   they wait in a tray and are sent with the text, each as its own message.
 //! - **Replies** start from a bubble's context menu (`Store::reply`) and show a bar above the
@@ -67,7 +68,7 @@ use crate::{
 
 use attach::{Attachment, Pasted};
 use draft::{AttachmentKind, Candidate, TokenRef};
-use picker::{Panel, Picker};
+use picker::Picker;
 
 /// Rows the text area starts with.
 const MIN_ROWS: usize = 1;
@@ -188,7 +189,7 @@ impl ComposerView {
             mention: None,
             members: HashMap::new(),
             members_requested: HashSet::new(),
-            picker: Picker::default(),
+            picker: Picker::new(cx.entity().downgrade()),
             sent_pastes: HashMap::new(),
             consent_asked: HashSet::new(),
             outgoing_dir,
@@ -1127,32 +1128,20 @@ impl Render for ComposerView {
                         }),
                 )
             });
-        let panel_button = |id: &'static str, icon: AppIcon, tooltip: &'static str, panel| {
-            Button::new(id)
-                .ghost()
-                .with_size(control)
-                .icon(icon)
-                .tooltip(tooltip)
-                .disabled(!online)
-                .selected(self.panel_open(panel))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_panel(panel, cx)))
-        };
         let row = h_flex()
             .items_end()
             .gap(ROW_GAP)
             .child(attach_menu)
-            .child(panel_button(
-                "stickers",
-                AppIcon::Sticker,
-                strings::STICKERS,
-                Panel::Stickers,
-            ))
-            .child(panel_button(
-                "emoji",
-                AppIcon::Emoji,
-                strings::EMOJI,
-                Panel::Emoji,
-            ))
+            .child(
+                Button::new("picker")
+                    .ghost()
+                    .with_size(control)
+                    .icon(AppIcon::Emoji)
+                    .tooltip(strings::PICKER)
+                    .disabled(!online)
+                    .selected(self.picker.open)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx))),
+            )
             .child(div().flex_1().min_w_0().child(input))
             .child(
                 Button::new("send")
@@ -1184,7 +1173,7 @@ impl Render for ComposerView {
             .border_color(t.border)
             .children(self.reply_bar(&t, cx))
             .children(self.mention_list(&t, cx))
-            .children(self.panel(&t, cx))
+            .children(self.panel(&t, window, cx))
             .children(self.tray(&t, cx))
             .child(row)
     }

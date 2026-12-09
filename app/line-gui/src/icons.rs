@@ -11,7 +11,7 @@ pub enum AppIcon {
     Attachment,
     /// Notifications off (muted chat).
     BellOff,
-    /// The emoji picker.
+    /// The emoji and sticker panel, and its emoji tab.
     Emoji,
     /// A pasted or picked image in the composer tray.
     Image,
@@ -35,7 +35,7 @@ pub enum AppIcon {
     Send,
     /// The phone in login steps.
     Smartphone,
-    /// The sticker picker.
+    /// The panel's stickers tab.
     Sticker,
 }
 

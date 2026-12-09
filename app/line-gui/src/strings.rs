@@ -508,10 +508,13 @@ pub const FILE_PICKER_FAILED: &str = "ファイル選択ダイアログを開け
 /// Attachment menu: Enter sends (unchecked: Enter inserts a newline, Ctrl+Enter sends).
 pub const ENTER_SENDS: &str = "Enter キーで送信";
 
-/// Sticker picker button and tooltip.
+/// Button and tooltip of the emoji and sticker panel.
+pub const PICKER: &str = "絵文字・スタンプ";
+
+/// Stickers tab of the panel.
 pub const STICKERS: &str = "スタンプ";
 
-/// Emoji picker button tooltip, and the label of an emoji whose image is not loaded.
+/// Emoji tab of the panel, and the label of an emoji whose image is not loaded.
 pub const EMOJI: &str = "絵文字";
 
 /// The daemon could not list stickers and emoji.
