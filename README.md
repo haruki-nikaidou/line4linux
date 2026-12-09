@@ -1,3 +1,5 @@
+<img src="app/line-gui/assets/io.github.haruki_nikaidou.Line4Linux.svg" alt="line4linux logo" width="96">
+
 # line4linux-rs
 
 An unofficial [LINE](https://line.me/) messenger client for Linux, written in Rust.
