@@ -14,7 +14,6 @@ use gpui::{
 };
 use gpui_component::{
     Icon, IconName, Sizable as _, WindowExt as _,
-    avatar::Avatar,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{ContextMenuExt as _, PopupMenuItem},
@@ -30,6 +29,7 @@ use crate::system::ipc::Daemon;
 use crate::{
     strings,
     theme::{ActiveTokens as _, Tokens},
+    views::avatar::avatar,
 };
 
 use super::rows::{
@@ -165,11 +165,9 @@ fn message_row(
         .when(message.own, |this| this.justify_end())
         .when(message.in_group, |this| {
             this.child(match &message.sender {
-                Some((mid, name)) => Avatar::new()
-                    .with_size(px(AVATAR))
-                    .name(name.clone())
-                    .when_some(pictures.get(mid), |avatar, path| avatar.src(path.clone()))
-                    .into_any_element(),
+                Some((mid, name)) => {
+                    avatar(AVATAR, name.clone(), pictures.get(mid)).into_any_element()
+                }
                 None => div().w(px(AVATAR)).flex_shrink_0().into_any_element(),
             })
         })

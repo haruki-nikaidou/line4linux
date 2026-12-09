@@ -45,7 +45,7 @@ use crate::system::store::{Connection, Store};
 use crate::{
     strings,
     theme::{ActiveTokens as _, Tokens},
-    views::{format, login},
+    views::{avatar::avatar, format, login},
 };
 
 /// Width of the sidebar.
@@ -288,12 +288,7 @@ impl ChatListView {
     }
 
     fn avatar(&self, chat: &ChatId, name: &str) -> Avatar {
-        Avatar::new()
-            .with_size(px(AVATAR))
-            .name(name.to_owned())
-            .when_some(self.pictures.get(chat), |avatar, path| {
-                avatar.src(path.clone())
-            })
+        avatar(AVATAR, name, self.pictures.get(chat))
     }
 
     fn row(
