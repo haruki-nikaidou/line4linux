@@ -811,7 +811,86 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
 
 ## Initial sync and history (`line_service::resync`, `line_service::history`)
 
-Contract lands with issue #43.
+```rust,ignore
+pub const FETCH_CHUNK: usize = 100;      // mids or chats per getContactsV2 / getChats
+pub const MESSAGE_BOX_PAGE: i32 = 100;   // boxes per getMessageBoxes page
+
+pub struct Resyncer<A, S, P> { /* me, api, store, Mutex<pipeline> */ }
+impl<A: TalkApi, S: Store, P: ReceivePipeline> Resyncer<A, S, P> {
+    pub fn new(me: Mid, api: A, store: S, pipeline: P) -> Self;
+    pub async fn run(&self, resync: &Resync) -> Result<Vec<DomainEvent>, SyncError>;
+}
+
+pub struct HistoryLoader<A, S, P> { /* me, api, store, Mutex<pipeline>, per-chat state */ }
+impl<A: TalkApi, S: Store, P: ReceivePipeline> HistoryLoader<A, S, P> {
+    pub fn new(me: Mid, api: A, store: S, pipeline: P) -> Self;
+    pub async fn load(&self, request: HistoryRequest) -> Result<HistoryPage, AppError>;
+}
+```
+
+`Resyncer` is what the engine's `SyncHandler::resync` runs
+([line-protocol.md §5.3](../prepare/line-protocol.md)). It returns the events of what changed,
+in order, and the caller publishes them. Pass it the rate-limited api (`Limited`), so every
+chunk call takes one token.
+
+- **Steps.** `Initial`, `Full` and `Partial` with `SyncCategories::ALL` run every step, in
+  this order. Any other `Partial` runs only the steps of its categories (`PROFILE` → 1,
+  `CONTACT` → 2, `GROUP` → 3, `MESSAGE` → 4) and ignores the rest.
+  1. Profile: `get_profile` → `set_profile`, with `ProfileUpdated` when it differs from the
+     stored one. It runs first because the store counts unread messages against our mid.
+  2. Contacts: `get_all_contact_ids`, then one `get_contacts` call per 100 mids →
+     `upsert_contact`, with `ContactUpdated` when the upsert changed something.
+  3. Chats: `get_all_chat_mids` (member, then invited), then one `get_chats` call per 100 →
+     `upsert_chat`, with `ChatUpdated` when changed.
+  4. Message boxes: `get_message_boxes` pages of 100 (`activeOnly`, `withUnreadCount`, one
+     last message each), each page starting after the last box id of the previous one, until
+     `hasNext` is not true or a page does not move the start. Per box with a valid chat id:
+     the last message is decoded (`wire_message`; sealed ones go through the pipeline) and
+     upserted (`MessageUpserted` when changed); `lastSeenMessageId > 0` becomes our read
+     marker (`Read` when it moved); with more than one unread message, the newest
+     `min(unread, HISTORY_PAGE_SIZE)` messages are fetched with `get_recent_messages`.
+     Our own messages between the unread ones can push some off that page, so older pages
+     of the same size follow (`get_previous_messages`) until that many messages from others
+     after `lastSeenMessageId` are stored, LINE returns a short page, the last read message
+     is reached, or 4 pages were read. The chat list's unread count then equals LINE's, up
+     to 50.
+- **Errors.** A call refused with `NotFound`, `InvalidRequest` or `NotCapable` is skipped
+  with a warning (a chunk, a box's messages, or the rest of a step). Any other API or store
+  error ends the run with `Err`; the sync loop runs the whole resync again, and every step
+  is idempotent.
+- **Local data survives.** Contacts and chats the server no longer lists are kept, upserts
+  never clear `unsent`, and consent and TOFU state live in other tables.
+
+`HistoryLoader` serves `Backend::load_history`. Let `limit` be `request.limit`, or
+`HISTORY_PAGE_SIZE` when it is 0.
+
+1. **Newest page.** The first `before: None` request of a chat (per process) calls
+   `get_recent_messages(chat, limit)` and stores the result.
+2. **Local page.** `store.history(&request)`.
+3. **Backfill.** A page shorter than `limit` while LINE may have more calls
+   `get_previous_messages` before the oldest message of the page (else before
+   `request.before`; with neither, nothing is fetched), stores the result and reads the page
+   again. The anchor's `deliveredTime` is the message's `createdTime` **[INFERENCE]**:
+   stored messages carry no delivery time, and mocked-server pages by message id.
+4. **Older cursor.** While LINE may have more, a page without a local `older` cursor gets
+   one before its first message.
+
+LINE has no more for a chat (kept in memory) once a fetch returns fewer than `limit`
+messages or `NotFound`. Fetched messages emit no events, so old messages never notify.
+Concurrent loads of one chat may fetch twice, which the idempotent upserts make harmless.
+API errors map to `AppError` as everywhere else.
+
+The unit tests (`resync`, `history`, on `FakeLineApi` and `FakeStore`) cover the contact
+chunks (250 ids → 100/100/50) and that a contact-only partial sync makes no other call,
+skipped refusals and failing transient errors, message-box paging by `minChatId` with the
+exact request, an unread count of 7 fetching 7 messages and showing 7 with the read marker
+stored, older pages when our own messages hide unread ones, a locally unsent message staying
+unsent, the step order of an initial sync, and history paging: recent once, previous before
+the oldest message, `older` gone after a short page, and no LINE call after that.
+`tests/resync.rs` runs an initial sync of `Account::synthetic_sized(1, 300, 40)` over
+`LineClient` into a SQLCipher store: 300 contacts stored with exactly three
+`getContactsV2` requests, and a chat list with every group and 1:1 box at the mock's unread
+counts.
 
 ## E2EE key store and receive pipeline (`line_service::e2ee`)
 
