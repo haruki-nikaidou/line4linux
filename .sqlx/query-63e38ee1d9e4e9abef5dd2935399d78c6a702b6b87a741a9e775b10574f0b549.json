@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO attachment (message_id, kind, obs_oid, obs_service, size, file_name,\n                     local_path, thumb_path, state)\n                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "63e38ee1d9e4e9abef5dd2935399d78c6a702b6b87a741a9e775b10574f0b549"
+}

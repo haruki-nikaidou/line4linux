@@ -1502,6 +1502,7 @@ mod tests {
     use crate::secret::AccountId;
     use crate::store::DbKey;
     use crate::store::contract::{TestStore, store_contract_tests};
+    use crate::store::contract_media::media_contract_tests;
 
     impl TestStore for SqlStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -1534,4 +1535,5 @@ mod tests {
     }
 
     store_contract_tests!(open);
+    media_contract_tests!(open);
 }

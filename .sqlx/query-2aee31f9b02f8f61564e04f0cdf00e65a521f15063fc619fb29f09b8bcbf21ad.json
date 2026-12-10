@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO media_cache (path, kind, bytes, last_access) VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (path) DO UPDATE SET\n                 kind = excluded.kind, bytes = excluded.bytes, last_access = excluded.last_access",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2aee31f9b02f8f61564e04f0cdf00e65a521f15063fc619fb29f09b8bcbf21ad"
+}

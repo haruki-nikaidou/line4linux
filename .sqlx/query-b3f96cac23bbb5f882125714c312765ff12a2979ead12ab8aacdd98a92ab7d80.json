@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE attachment SET\n                 local_path = CASE WHEN local_path = ?1 THEN NULL ELSE local_path END,\n                 thumb_path = CASE WHEN thumb_path = ?1 THEN NULL ELSE thumb_path END,\n                 state = CASE WHEN COALESCE(local_path, ?1) = ?1 AND COALESCE(thumb_path, ?1) = ?1\n                              THEN 'remote' ELSE state END\n             WHERE local_path = ?1 OR thumb_path = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "b3f96cac23bbb5f882125714c312765ff12a2979ead12ab8aacdd98a92ab7d80"
+}

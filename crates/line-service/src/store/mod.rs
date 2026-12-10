@@ -13,7 +13,10 @@
 
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod contract_media;
 pub mod fake;
+mod media;
 mod media_key;
 pub mod sql;
 
@@ -28,6 +31,7 @@ use thiserror::Error;
 use crate::sync::SyncCursor;
 
 pub use fake::FakeStore;
+pub use media::{AttachmentKind, AttachmentRecord, CacheKind, MediaRepo};
 pub use media_key::MediaKeyRepo;
 pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
 
@@ -388,11 +392,25 @@ pub trait SyncRepo: Send + Sync {
 /// Everything the engine stores. Implemented for every type that implements all
 /// repositories.
 pub trait Store:
-    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
+    AccountRepo
+    + ContactRepo
+    + ChatRepo
+    + MessageRepo
+    + OutboxRepo
+    + SyncRepo
+    + MediaKeyRepo
+    + MediaRepo
 {
 }
 
 impl<T> Store for T where
-    T: AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
+    T: AccountRepo
+        + ContactRepo
+        + ChatRepo
+        + MessageRepo
+        + OutboxRepo
+        + SyncRepo
+        + MediaKeyRepo
+        + MediaRepo
 {
 }

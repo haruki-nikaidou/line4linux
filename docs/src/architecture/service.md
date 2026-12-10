@@ -821,4 +821,131 @@ Contract lands with issue #45.
 
 ## Media pipeline and cache (`line_service::media`)
 
-Contract lands with issue #46.
+```rust,ignore
+pub const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;  // larger files: MediaUnreadable
+pub const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;          // largest body read before verifying
+pub const CACHE_BUDGET_BYTES: u64 = 1 << 30;          // LRU budget of the cache
+pub const DEFAULT_FLOW_TTL: Duration;                 // 1 h
+
+pub struct MediaService<A, O, S, C> { /* Clone shares the caches and the OBS token */ }
+impl<A: TalkApi + ObsTokenSource + Clone, O: ObsClient, S: Store, C: CdnClient> MediaService<A, O, S, C> {
+    pub fn new(api: A, obs: O, cdn_client: C, cdn: Cdn, store: S, limiter: RateLimiter,
+        cache_root: PathBuf) -> Self;
+    pub async fn fetch(&self, request: MediaRequest) -> Result<MediaFile, AppError>;
+    pub async fn wipe(&self) -> std::io::Result<()>;      // logout
+}
+impl MediaSend for MediaService<A, O, S, C>;             // flow, refresh_flow, upload_sealed,
+                                                         // plain_metadata, upload_plain
+
+// line_service::store
+pub enum AttachmentKind { Image, Video, Audio, File }
+pub struct AttachmentRecord { pub message: MessageId, pub kind: AttachmentKind,
+    pub obs_oid: Option<String>, pub obs_service: Option<String>, pub size: Option<u64>,
+    pub file_name: Option<Redacted<String>>, pub local_path: Option<String>, pub thumb_path: Option<String> }
+pub enum CacheKind { Media, Thumb, Sticker, Avatar }    // media/, thumbs/, stickers/, avatars/
+pub trait MediaRepo: Send + Sync {
+    fn attachment(&self, message: MessageId) -> impl Future<Output = Result<Option<AttachmentRecord>, StoreError>> + Send;
+    fn upsert_attachment(&self, record: AttachmentRecord) -> impl Future<Output = Result<(), StoreError>> + Send;
+    fn touch_cache(&self, path: &str, kind: CacheKind, bytes: u64, at: Timestamp) -> impl Future<Output = Result<(), StoreError>> + Send;
+    fn cache_total(&self) -> impl Future<Output = Result<u64, StoreError>> + Send;
+    fn oldest_cache_entry(&self) -> impl Future<Output = Result<Option<(String, u64)>, StoreError>> + Send;
+    fn remove_cache_entry(&self, path: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+```
+
+`MediaService` is the engine's media side: it serves `Backend::fetch_media` and is the
+`MediaSend` the send queue calls. OBS requests go through `ObsSession::new(obs, api)` (the
+plain access token, an encrypted OBS token after a `401`/`403`,
+[api.md](api.md#obssession-line_apiobs)); CDN objects through `CdnClient`
+([transport.md](transport.md#cdnclient-fetching-cdn-objects)). Every OBS upload or download
+and every CDN `GET` takes a `RateLimiter` token first, and `determineMediaMessageFlow` goes
+through `api`, which the engine passes as `Limited`, so media shares the session's budget.
+
+- **Flow.** `flow(chat, content_type)` caches the `flowMap` of `determineMediaMessageFlow`
+  per chat for its `cacheTtlMillis` on the tokio clock; a missing or non-positive TTL means
+  `DEFAULT_FLOW_TTL` (**[INFERENCE]**: no reference names a default). `V2` is `Sealed`; `V1`,
+  another value or a content type missing from the map is `Plain`. `refresh_flow(chat)`
+  forgets the chat's answer (error 122 `REFRESH_MEDIA_FLOW`,
+  [e2ee.md §10.1](../prepare/e2ee.md#101-flow-selection)).
+- **Sealed upload** ([e2ee.md §10.3](../prepare/e2ee.md#103-upload-obs-and-message),
+  [line-protocol.md §7.4](../prepare/line-protocol.md#74-e2ee-media-at-the-transport-level-linejs-uploadmediabye2ee)).
+  `upload_sealed` reads the file (unreadable, or larger than `MAX_UPLOAD_BYTES`:
+  `SendFailure::MediaUnreadable`), draws fresh key material and encrypts it, chunk-tagged
+  for video. The blob goes to `talk/<emi|emv|ema|emf>/reqid-<uuid>` with `type: file`, the
+  file name, `cat: original` for a `.gif`, and `application/octet-stream`, except that a
+  video is sent with its MIME type (`video/mp4` unless the extension says otherwise). Then
+  an image uploads the same blob as `<OID>__ud-preview` (no thumbnail is generated) and a
+  non-empty video its hash list as `<OID>__ud-hash` (named `hash`); each must answer the
+  main OID, else `Network`. The metadata is `SID`, `OID`, `FILE_SIZE` (a video's
+  ciphertext without the tag, the whole blob otherwise), `MEDIA_CONTENT_INFO` for images
+  (`category`, `fileSize`, `extension`, `animated`) and `e2eeMark: "2"` for videos; the send
+  queue adds `e2eeVersion` and `contentType`. `DURATION` is never sent, because nothing
+  probes the media: mocked-server accepts that, but linejs notes that LINE then shows a
+  video as 0:00 (**[INFERENCE]**, unverified live). The `SealedUpload` carries the key
+  material and the file name for the sealed payload. OBS and token failures are `Network`,
+  a limiter or token rate limit is `RateLimited`.
+- **Plain flow** (message first, [line-protocol.md §7.3](../prepare/line-protocol.md#73-upload)).
+  `plain_metadata` gives `FILE_SIZE`, plus `FILE_NAME` for files, for `sendMessage`;
+  `upload_plain(id)` then posts the file to `talk/m/<id>` with the kind's `type`,
+  `cat: original` for images and the MIME type of the extension (`jpg`/`jpeg`, `png`, `gif`,
+  `mp4`, `m4a`; else `application/octet-stream`).
+- **Fetching message media.** In order: the message (`NotFound`), an image, video, audio or
+  file content type (`Invalid`), the cache (a hit makes no request), `FILE_EXPIRE_TIMESTAMP`
+  in seconds ([line-api.md §5.4](../prepare/line-api.md)): past it is `NotFound` with no
+  request. A plain message downloads `talk/m/<id>` (`/preview` for `Thumbnail`). Any other
+  message needs its key from `MediaKeyRepo` (`NotFound` without, so an undecryptable message
+  has no media) and downloads `talk/<SID>/<OID>` with `X-Talk-Meta`
+  ([line-protocol.md §7.4](../prepare/line-protocol.md#74-e2ee-media-at-the-transport-level-linejs-uploadmediabye2ee)):
+  `Thumbnail` is `<OID>__ud-preview`, a full video also fetches `<OID>__ud-hash` and opens
+  through `ChunkedMediaDecryptor` (the tag over the hash list first, then each 128 KiB chunk
+  against its hash, and the list must cover the ciphertext exactly), anything else verifies
+  the tag over the whole blob before decrypting. A body is read up to
+  `MAX_DOWNLOAD_BYTES` (**[INFERENCE]**). OBS `404` is `NotFound` (expired or missing), other
+  OBS failures `Network`, token failures map like `ApiError`, a paused limiter is
+  `RateLimited`, and media that does not verify is `Internal("media did not verify")` with
+  nothing written.
+- **Fetching CDN objects.** `Sticker` is `sticker.png` or `sticker_animation.png`, `Sticon` its
+  emoji image, `Picture(mid)` the `picturePath` of our profile, a contact, or a group or room
+  (`NotFound` when none has one), `/small` for `Thumbnail`. A group's picture on the profile
+  CDN host is **[INFERENCE]**.
+- **Cache layout.** Under `cache_root`: `media/`, `thumbs/`, `stickers/`, `avatars/`, created
+  with mode 0700. Message media is named by the lowercase hex SHA-256 of its plaintext plus
+  the extension of `FILE_NAME` (ASCII letters and digits, at most 8, lowercased) or
+  `jpg`/`mp4`/`m4a`/`bin` by kind (`jpg` for the previews of non-images); CDN objects by the
+  SHA-256 of their URL plus `.png` (stickers, emoji) or `.jpg` (pictures), since a CDN URL is
+  immutable ([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).
+  A file is written as `.tmp-<uuid>` (mode 0600) in its directory, synced, then renamed; when
+  the name exists already the temporary file is deleted instead, so a file is never
+  rewritten and is complete whenever its path is returned. Returned paths are absolute.
+- **Index.** A downloaded message file upserts its `attachment` row (`local_path` or
+  `thumb_path` relative to the root, the OBS sid and oid, the plaintext size of the
+  original, `FILE_NAME`; the key stays in `e2ee_media_key`), and every file touches its
+  `media_cache` entry. A hit is a stored (messages) or computed (CDN) path whose file
+  exists; it moves the entry's last access. Access times are the wall clock made strictly
+  increasing, so the LRU order is total.
+- **Eviction.** After each new file, while the index holds more than `CACHE_BUDGET_BYTES`,
+  the least recently used unpinned file is deleted with its entry, which also clears the
+  attachment paths on it. The new file is never evicted, even when it alone is over budget.
+- **Concurrency.** Two fetches of one object may both download; the rename rule keeps one
+  file. `wipe` deletes everything under the root; index rows left behind point at missing
+  files and count as misses.
+
+`MediaRepo` invariants (`FakeStore` and `SqlStore`, tables `attachment` and `media_cache` of
+`0001_init.sql`): one attachment per message; `upsert_attachment` replaces it and is
+`NotFound` without the message row; it goes with its message when the chat is removed.
+`oldest_cache_entry` is the unpinned entry with the smallest last access, then path;
+`remove_cache_entry` also clears every `local_path` / `thumb_path` equal to the path (the row
+turns `remote` once both are clear).
+
+Tests: the store contract (`contract_media`, both stores) covers attachments needing their
+message, replacement and removal with the chat, cache totals and LRU order, and clearing
+attachment paths. The unit tests (`media`) cover the flow cache's TTL, default TTL and
+refresh on a paused clock; LRU eviction order, a file over budget staying, and a cached
+name never rewritten with the 0700/0600 modes; an expired file making no request (the
+timestamp read as seconds); a sealed file opened once and then served from the cache; a
+file that does not verify writing nothing; and `wipe`. `tests/media.rs` runs against
+mocked-server over TLS: sealed image, video, audio and file round trips are byte-equal (the
+`__ud-preview` and `__ud-hash` uploads present, `FILE_SIZE` per kind), an expired object is
+`NotFound`, a sticker and a picture come from the CDN once each, and the plain flow
+(`flow` is `Plain` after `set_media_flow(IMAGE, V1)`) uploads to `talk/m/<id>` and fetches
+back the same bytes.
