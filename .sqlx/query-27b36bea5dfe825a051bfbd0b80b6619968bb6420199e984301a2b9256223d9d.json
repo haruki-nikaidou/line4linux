@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT key_id AS \"key_id: i32\", public_key FROM e2ee_tofu_key WHERE mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "key_id: i32",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "e2ee_tofu_key",
+            "name": "key_id"
+          }
+        }
+      },
+      {
+        "name": "public_key",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "e2ee_tofu_key",
+            "name": "public_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "27b36bea5dfe825a051bfbd0b80b6619968bb6420199e984301a2b9256223d9d"
+}

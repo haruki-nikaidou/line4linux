@@ -9,11 +9,11 @@ use line_core::{
     MembershipChange, Message, MessageId, Mid, OutboxEntry, PlaintextConsent, Profile, Reaction,
     ReactionKind, ReadMarker, SearchHit, SearchQuery, SendState, Settings, Timestamp,
 };
-use line_protocol::e2ee::Secret32;
+use line_protocol::e2ee::{KeyId, Secret32};
 
 use super::{
-    AccountRepo, ChatRepo, ContactRepo, MediaKeyRepo, MessageRepo, OutboxRepo, StoreError,
-    SyncChange, SyncRepo, Upsert, preview, search_hit,
+    AccountRepo, ChatRepo, ContactRepo, E2eeRepo, MediaKeyRepo, MessageRepo, OutboxRepo,
+    ReplayCheck, StoreError, SyncChange, SyncRepo, Upsert, preview, search_hit,
 };
 use crate::sync::SyncCursor;
 
@@ -33,6 +33,13 @@ struct Inner {
     cursor: SyncCursor,
     req_seq: BTreeMap<String, i64>,
     media_keys: BTreeMap<MessageId, [u8; 32]>,
+    /// `(mid, keyId)` → public key, first seen, fetched.
+    peer_keys: BTreeMap<(Mid, KeyId), ([u8; 32], Timestamp, Timestamp)>,
+    tofu: BTreeMap<Mid, (KeyId, [u8; 32])>,
+    group_keys: BTreeMap<(ChatId, KeyId), [u8; 32]>,
+    nonces: BTreeMap<ChatId, u64>,
+    /// `(chat, from, salt)` → message, seen at.
+    replay: BTreeMap<(ChatId, Mid, Vec<u8>), (MessageId, Timestamp)>,
 }
 
 /// An in-memory store that follows every repository contract of [`Store`](super::Store).
@@ -610,10 +617,120 @@ impl MediaKeyRepo for FakeStore {
     }
 }
 
+impl E2eeRepo for FakeStore {
+    async fn peer_key(&self, mid: &Mid, key_id: KeyId) -> Result<Option<[u8; 32]>, StoreError> {
+        Ok(self
+            .lock()
+            .peer_keys
+            .get(&(mid.clone(), key_id))
+            .map(|(public, ..)| *public))
+    }
+
+    async fn put_peer_key(
+        &self,
+        mid: &Mid,
+        key_id: KeyId,
+        public: &[u8; 32],
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        let entry = inner
+            .peer_keys
+            .entry((mid.clone(), key_id))
+            .or_insert((*public, at, at));
+        entry.0 = *public;
+        entry.2 = at;
+        Ok(())
+    }
+
+    async fn tofu_key(&self, mid: &Mid) -> Result<Option<(KeyId, [u8; 32])>, StoreError> {
+        Ok(self.lock().tofu.get(mid).copied())
+    }
+
+    async fn record_key_change(
+        &self,
+        mid: &Mid,
+        key_id: KeyId,
+        public: &[u8; 32],
+        fingerprint: &KeyFingerprint,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        inner.tofu.insert(mid.clone(), (key_id, *public));
+        inner
+            .fingerprints
+            .insert(mid.clone(), Some(fingerprint.clone()));
+        Ok(())
+    }
+
+    async fn group_key(
+        &self,
+        chat: &ChatId,
+        group_key_id: KeyId,
+    ) -> Result<Option<Secret32>, StoreError> {
+        Ok(self
+            .lock()
+            .group_keys
+            .get(&(chat.clone(), group_key_id))
+            .map(|bytes| Secret32::from_bytes(*bytes)))
+    }
+
+    async fn put_group_key(
+        &self,
+        chat: &ChatId,
+        group_key_id: KeyId,
+        key: &Secret32,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .group_keys
+            .insert((chat.clone(), group_key_id), *key.expose());
+        Ok(())
+    }
+
+    async fn next_nonce(&self, chat: &ChatId) -> Result<u64, StoreError> {
+        let mut inner = self.lock();
+        let next = inner.nonces.entry(chat.clone()).or_insert(1);
+        let value = *next;
+        *next += 1;
+        Ok(value)
+    }
+
+    async fn check_replay(
+        &self,
+        chat: &ChatId,
+        from: &Mid,
+        salt: &[u8],
+        message: MessageId,
+        at: Timestamp,
+    ) -> Result<ReplayCheck, StoreError> {
+        let mut inner = self.lock();
+        Ok(
+            match inner
+                .replay
+                .entry((chat.clone(), from.clone(), salt.to_vec()))
+            {
+                Entry::Vacant(slot) => {
+                    slot.insert((message, at));
+                    ReplayCheck::New
+                }
+                Entry::Occupied(seen) if seen.get().0 == message => ReplayCheck::Same,
+                Entry::Occupied(_) => ReplayCheck::Replay,
+            },
+        )
+    }
+
+    async fn prune_replay(&self, before: Timestamp) -> Result<(), StoreError> {
+        self.lock().replay.retain(|_, (_, seen)| *seen >= before);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::contract::{TestStore, store_contract_tests};
+    use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
 
     impl TestStore for FakeStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -623,9 +740,19 @@ mod tests {
         async fn close(&self) {}
     }
 
+    impl TestE2eeStore for FakeStore {
+        async fn peer_key_first_seen(&self, mid: &Mid, key_id: KeyId) -> Option<Timestamp> {
+            self.lock()
+                .peer_keys
+                .get(&(mid.clone(), key_id))
+                .map(|(_, first_seen, _)| *first_seen)
+        }
+    }
+
     async fn open() -> ((), FakeStore) {
         ((), FakeStore::new())
     }
 
     store_contract_tests!(open);
+    e2ee_contract_tests!(open);
 }

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO e2ee_replay (chat_mid, from_mid, salt, seen_at, message_id)\n                     VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "38e3165192cd63824a84402cee344520b21e22afbd3c79d0d038c94c5b2c948d"
+}
