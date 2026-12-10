@@ -4,6 +4,12 @@
 //! codes); `e2ee.md` §10 (media), §18 (send pipeline). Contract:
 //! `docs/src/architecture/service.md` ("Send pipeline").
 
+mod policy;
+mod queue;
+
+pub use policy::MAX_RETRIES;
+pub use queue::SendQueue;
+
 use std::fmt;
 
 use line_api::ApiError;

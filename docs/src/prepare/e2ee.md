@@ -814,7 +814,7 @@ Steps:
 | Location | sealed (v1/v2), payload in [§8.4](#84-plaintext-payloads-utf-8-json-compact) | AAD contentType 15 |
 | Contact card (13) | **not sealed**: not in the sealable whitelist ([ok-sealable]) | metadata in plaintext |
 | Sticker (7) | **not sealed** ([er2025]) | `STKID`/`STKPKGID` metadata visible to the server; sticker *suggestions* also leak typed keywords ([lb] §4.6) |
-| Emoji (sticon) and mentions in text | `REPLACE` goes **inside** the ciphertext (OkLine/extension, [ok-serialize]) | `MENTION` stays in plaintext `contentMetadata` **[INFERENCE]** (not in the extension's sealed set) |
+| Emoji (sticon) and mentions in text | `REPLACE` goes **inside** the ciphertext (OkLine/extension, [ok-serialize]); `STICON_OWNERSHIP` stays in plaintext `contentMetadata`, because OkLine's port of the extension's `EL` removes only `REPLACE` ([ok-build], checked 2026-12-11) | `MENTION` stays in plaintext `contentMetadata` **[INFERENCE]** (not in the extension's sealed set) |
 | Reactions | transport only ([er2025]) | |
 | Read receipts | transport only. Server timestamps, forgeable ([lb] §4.4). | |
 | Unsend | `unsendMessage(seq, messageId)`, no crypto | |
@@ -1479,6 +1479,7 @@ console.log(Buffer.concat([C, c.createHmac("sha256", okm.subarray(32, 64)).updat
 [ok-crypto-doc]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L1-L23
 [ok-crypto]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L84-L103
 [ok-serialize]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L54-L81
+[ok-build]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L169-L200
 [ok-chunks]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L106-L132
 [ok-chunks-v1]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L135-L157
 [ok-derive]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L233-L251
