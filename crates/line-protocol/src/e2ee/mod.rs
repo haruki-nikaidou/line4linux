@@ -7,11 +7,17 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
+mod payload;
 mod primitives;
+mod sealing;
 #[cfg(test)]
 mod test_vectors;
 
+pub use payload::{LocationPayload, Payload, decode_payload, encode_payload};
 pub use primitives::{fold, kdf_iv, kdf_key, public_key, x25519};
+pub use sealing::{
+    Envelope, SealVersion, SealedChunks, aad_v2, detect_version, open_v1, open_v2, seal_v1, seal_v2,
+};
 
 /// Key id as carried in `E2EEPublicKey.keyId` (Thrift i32).
 pub type KeyId = i32;
