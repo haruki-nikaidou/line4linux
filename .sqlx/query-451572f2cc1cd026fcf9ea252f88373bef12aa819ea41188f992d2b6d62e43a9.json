@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO e2ee_media_key (message_id, key_material) VALUES (?1, ?2)\n             ON CONFLICT (message_id) DO UPDATE SET key_material = excluded.key_material",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "451572f2cc1cd026fcf9ea252f88373bef12aa819ea41188f992d2b6d62e43a9"
+}

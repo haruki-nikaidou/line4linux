@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT key_material FROM e2ee_media_key WHERE message_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "key_material",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "e2ee_media_key",
+            "name": "key_material"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "dcbca26f69b55178fcc8fc1c7aed3252c4a74e1d927dae187112cf71cf1bf358"
+}

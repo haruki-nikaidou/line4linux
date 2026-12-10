@@ -5,6 +5,7 @@
 //! trigram), §4.7 (modes) and §4.8 (raw-key SQLCipher); `e2ee.md` §17.3 (the key lives in the
 //! keyring item `db-key`).
 
+mod media_key;
 mod repos;
 
 use std::fmt;

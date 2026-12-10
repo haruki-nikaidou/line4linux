@@ -37,7 +37,7 @@ const SEARCH_LIKE: &str = "SELECT m.id, m.chat_mid, m.from_mid, m.created_at, m.
        AND (?2 IS NULL OR m.chat_mid = ?2)
      ORDER BY m.created_at DESC, m.id DESC";
 
-fn db(err: sqlx::Error) -> StoreError {
+pub(super) fn db(err: sqlx::Error) -> StoreError {
     StoreError::Backend(err.to_string())
 }
 
@@ -51,27 +51,27 @@ fn json(err: serde_json::Error) -> StoreError {
     ))
 }
 
-fn corrupt(what: &str) -> StoreError {
+pub(super) fn corrupt(what: &str) -> StoreError {
     StoreError::Backend(format!("corrupt {what} in the database"))
 }
 
-fn to_json(value: &impl Serialize) -> Result<String, StoreError> {
+pub(super) fn to_json(value: &impl Serialize) -> Result<String, StoreError> {
     serde_json::to_string(value).map_err(json)
 }
 
-fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
+pub(super) fn from_json<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
     serde_json::from_str(text).map_err(json)
 }
 
-fn mid(text: &str) -> Result<Mid, StoreError> {
+pub(super) fn mid(text: &str) -> Result<Mid, StoreError> {
     Mid::parse(text).map_err(|_| corrupt("mid"))
 }
 
-fn chat_id(text: &str) -> Result<ChatId, StoreError> {
+pub(super) fn chat_id(text: &str) -> Result<ChatId, StoreError> {
     ChatId::parse(text).map_err(|_| corrupt("chat id"))
 }
 
-fn message_id(value: i64) -> Result<MessageId, StoreError> {
+pub(super) fn message_id(value: i64) -> Result<MessageId, StoreError> {
     MessageId::new(value).map_err(|_| corrupt("message id"))
 }
 
@@ -1004,15 +1004,15 @@ fn fts_phrase(needle: &str) -> String {
 }
 
 impl SqlStore {
-    async fn begin_read(&self) -> Result<Transaction<'static, Sqlite>, StoreError> {
+    pub(super) async fn begin_read(&self) -> Result<Transaction<'static, Sqlite>, StoreError> {
         self.reader.begin().await.map_err(db)
     }
 
-    async fn begin_write(&self) -> Result<Transaction<'static, Sqlite>, StoreError> {
+    pub(super) async fn begin_write(&self) -> Result<Transaction<'static, Sqlite>, StoreError> {
         self.writer.begin_with("BEGIN IMMEDIATE").await.map_err(db)
     }
 
-    async fn commit(&self, tx: Transaction<'static, Sqlite>) -> Result<(), StoreError> {
+    pub(super) async fn commit(&self, tx: Transaction<'static, Sqlite>) -> Result<(), StoreError> {
         tx.commit().await.map_err(db)?;
         self.wrote();
         Ok(())

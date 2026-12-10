@@ -14,6 +14,7 @@
 #[cfg(test)]
 mod contract;
 pub mod fake;
+mod media_key;
 pub mod sql;
 
 use line_core::{
@@ -27,6 +28,7 @@ use thiserror::Error;
 use crate::sync::SyncCursor;
 
 pub use fake::FakeStore;
+pub use media_key::MediaKeyRepo;
 pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
 
 /// Characters of text kept in a chat-list preview.
@@ -386,11 +388,11 @@ pub trait SyncRepo: Send + Sync {
 /// Everything the engine stores. Implemented for every type that implements all
 /// repositories.
 pub trait Store:
-    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo
+    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
 {
 }
 
 impl<T> Store for T where
-    T: AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo
+    T: AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
 {
 }

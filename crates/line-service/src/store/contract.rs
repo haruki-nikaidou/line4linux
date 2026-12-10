@@ -40,6 +40,7 @@ macro_rules! store_contract_tests {
             account_settings_and_cursor_round_trip,
             req_seq_is_per_counter_never_reused_and_never_wraps,
             store_req_seq_issues_line_api_values_from_the_store,
+            media_keys_round_trip_and_replace,
         );
     };
     (@tests $open:path, $($name:ident),* $(,)?) => {
@@ -846,4 +847,18 @@ pub(crate) async fn store_req_seq_issues_line_api_values_from_the_store(store: i
         ReqSeq::next(&source).await,
         Err(StoreError::ReqSeqExhausted(TALK_REQ_SEQ_COUNTER.into()))
     );
+}
+
+pub(crate) async fn media_keys_round_trip_and_replace(store: impl TestStore) {
+    use line_protocol::e2ee::Secret32;
+
+    let key = |byte| Secret32::from_bytes([byte; 32]);
+    store.put_media_key(id(7), &key(1)).await.unwrap();
+    let stored = store.media_key(id(7)).await.unwrap().unwrap();
+    assert_eq!(stored.expose(), &[1; 32]);
+
+    store.put_media_key(id(7), &key(2)).await.unwrap();
+    let replaced = store.media_key(id(7)).await.unwrap().unwrap();
+    assert_eq!(replaced.expose(), &[2; 32]);
+    assert!(store.media_key(id(8)).await.unwrap().is_none());
 }

@@ -9,10 +9,11 @@ use line_core::{
     MembershipChange, Message, MessageId, Mid, OutboxEntry, PlaintextConsent, Profile, Reaction,
     ReactionKind, ReadMarker, SearchHit, SearchQuery, SendState, Settings, Timestamp,
 };
+use line_protocol::e2ee::Secret32;
 
 use super::{
-    AccountRepo, ChatRepo, ContactRepo, MessageRepo, OutboxRepo, StoreError, SyncChange, SyncRepo,
-    Upsert, preview, search_hit,
+    AccountRepo, ChatRepo, ContactRepo, MediaKeyRepo, MessageRepo, OutboxRepo, StoreError,
+    SyncChange, SyncRepo, Upsert, preview, search_hit,
 };
 use crate::sync::SyncCursor;
 
@@ -31,6 +32,7 @@ struct Inner {
     outbox: Vec<OutboxEntry>,
     cursor: SyncCursor,
     req_seq: BTreeMap<String, i64>,
+    media_keys: BTreeMap<MessageId, [u8; 32]>,
 }
 
 /// An in-memory store that follows every repository contract of [`Store`](super::Store).
@@ -584,6 +586,27 @@ impl SyncRepo for FakeStore {
             i32::try_from(*next).map_err(|_| StoreError::ReqSeqExhausted(counter.to_owned()))?;
         *next += 1;
         Ok(value)
+    }
+}
+
+impl MediaKeyRepo for FakeStore {
+    async fn put_media_key(
+        &self,
+        message: MessageId,
+        key_material: &Secret32,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .media_keys
+            .insert(message, *key_material.expose());
+        Ok(())
+    }
+
+    async fn media_key(&self, message: MessageId) -> Result<Option<Secret32>, StoreError> {
+        Ok(self
+            .lock()
+            .media_keys
+            .get(&message)
+            .map(|bytes| Secret32::from_bytes(*bytes)))
     }
 }
 
