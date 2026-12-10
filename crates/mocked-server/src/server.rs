@@ -267,6 +267,9 @@ async fn accept_loop(listener: TcpListener, acceptor: TlsAcceptor, shared: Arc<S
 }
 
 async fn serve_connection(tcp: TcpStream, acceptor: TlsAcceptor, shared: Arc<Shared>) {
+    let Ok(peer) = tcp.peer_addr() else {
+        return;
+    };
     let tls = match acceptor.accept(tcp).await {
         Ok(tls) => tls,
         Err(err) => {
@@ -276,7 +279,7 @@ async fn serve_connection(tcp: TcpStream, acceptor: TlsAcceptor, shared: Arc<Sha
     };
     let service = service_fn(move |req| {
         let shared = shared.clone();
-        async move { Ok::<_, Infallible>(handle(&shared, req).await) }
+        async move { Ok::<_, Infallible>(handle(&shared, peer, req).await) }
     });
     if let Err(err) = auto::Builder::new(TokioExecutor::new())
         .serve_connection(TokioIo::new(tls), service)
@@ -286,16 +289,20 @@ async fn serve_connection(tcp: TcpStream, acceptor: TlsAcceptor, shared: Arc<Sha
     }
 }
 
-/// What the pipeline produced: an application response (subject to `x-lpv` wrapping) or a
-/// gateway-level response sent verbatim.
+/// What the pipeline produced.
 enum Reply {
+    /// A service response: token rotation and `x-lpv` wrapping apply.
     App(MockResponse),
+    /// A service response whose body breaks off: token rotation applies, wrapping does not.
+    Broken(Response<Body>),
+    /// A gateway page no service produced, sent verbatim.
     Gateway(Response<Body>),
 }
 
-async fn handle(shared: &Shared, req: Request<Incoming>) -> Response<Body> {
+async fn handle(shared: &Shared, peer: SocketAddr, req: Request<Incoming>) -> Response<Body> {
     let (parts, incoming) = req.into_parts();
     let wrap = headers::wants_lc(&parts.headers);
+    let token = headers::text(&parts.headers, headers::X_LINE_ACCESS).map(str::to_owned);
     let reply = match incoming.collect().await {
         Ok(collected) => {
             let request = MockRequest {
@@ -318,6 +325,7 @@ async fn handle(shared: &Shared, req: Request<Incoming>) -> Response<Body> {
                     version: request.version,
                     headers: request.headers.clone(),
                     body: request.body.clone(),
+                    peer,
                 });
             tracing::debug!(method = %request.method, path = %request.path, "request");
             dispatch(shared, request).await
@@ -325,8 +333,29 @@ async fn handle(shared: &Shared, req: Request<Incoming>) -> Response<Body> {
         Err(_) => Reply::App(MockResponse::empty(StatusCode::BAD_REQUEST)),
     };
     match reply {
-        Reply::App(response) => finish(response, wrap),
+        Reply::App(mut response) => {
+            rotate_token(&shared.tokens, token.as_deref(), &mut response.headers);
+            finish(response, wrap)
+        }
+        Reply::Broken(mut response) => {
+            rotate_token(&shared.tokens, token.as_deref(), response.headers_mut());
+            response
+        }
         Reply::Gateway(response) => response,
+    }
+}
+
+/// Answers a pending [`TokenStore::rotate_on_next_response`] when the request carried a
+/// valid token: the token is replaced and the new one goes into `x-line-next-access`.
+fn rotate_token(tokens: &TokenStore, token: Option<&str>, headers: &mut hyper::HeaderMap) {
+    if let Some(old) = token
+        && tokens.state(old) == Some(TokenState::Valid)
+        && tokens.take_pending_rotation()
+    {
+        let new = tokens.rotate(old);
+        if let Ok(value) = HeaderValue::from_str(&new) {
+            headers.insert(headers::X_LINE_NEXT_ACCESS, value);
+        }
     }
 }
 
@@ -376,24 +405,13 @@ async fn dispatch(shared: &Shared, request: MockRequest) -> Reply {
         };
     }
 
-    let mut response = match (thrift, call) {
-        (Some(service), Some(call)) => service.call(call, request).await,
-        _ => match plain {
+    match (thrift, call) {
+        (Some(service), Some(call)) => Reply::App(service.call(call, request).await),
+        _ => Reply::App(match plain {
             Some(route) => (route.handler)(request).await,
             None => MockResponse::empty(StatusCode::METHOD_NOT_ALLOWED),
-        },
-    };
-
-    if let Some(old) = token
-        && shared.tokens.state(&old) == Some(TokenState::Valid)
-        && shared.tokens.take_pending_rotation()
-    {
-        let new = shared.tokens.rotate(&old);
-        if let Ok(value) = HeaderValue::from_str(&new) {
-            response.headers.insert(headers::X_LINE_NEXT_ACCESS, value);
-        }
+        }),
     }
-    Reply::App(response)
 }
 
 /// Why the header checks rejected a request.
@@ -475,7 +493,7 @@ fn apply_fault(fault: Fault, thrift: Option<(&ThriftService, &ThriftCall)>) -> R
                     "injected reset mid-body",
                 ))
             });
-            Reply::Gateway(
+            Reply::Broken(
                 Response::builder()
                     .status(StatusCode::OK)
                     .header(CONTENT_TYPE, "application/x-thrift")

@@ -552,7 +552,9 @@ than 180 s since idle 410s are observed).
 Clients advertise `accept-encoding: gzip` ([request/mod.ts L278][lj-getheader]); responses
 may be gzip-encoded. Our workspace reqwest already enables `gzip, brotli, zstd, deflate`; let
 reqwest add `Accept-Encoding` itself (do not set it manually) so its transparent decompression
-stays active **[INFERENCE: reqwest behaviour, verify in a test]**.
+stays active. `crates/line-protocol/tests/legy.rs` checks that `LegyTransport` requests carry
+an `accept-encoding` with `gzip` (2026-12-10); that reqwest decompresses a gzip response is
+still **[INFERENCE: reqwest behaviour]**, not exercised by a test.
 
 ---
 

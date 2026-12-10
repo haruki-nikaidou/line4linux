@@ -22,8 +22,10 @@ their own topics onto it ([linux-platform.md §11](../prepare/linux-platform.md#
  line-core depends on no workspace crate.
 ```
 
-`mocked-server` is a binary and an in-process library; `line-service` and `line-daemon` use it as
-a dev-dependency for integration tests only.
+`mocked-server` is a binary and an in-process library; `line-protocol`, `line-service` and
+`line-daemon` use it as a dev-dependency for integration tests only (for `line-protocol` that
+is a dev-dependency cycle, which Cargo allows: the integration tests and `mocked-server` link
+the same `line-protocol` library).
 
 `line-service` depends on `line-protocol` directly for `line_protocol::e2ee`: the engine owns the
 receive, send and media pipelines that call the pure crypto functions

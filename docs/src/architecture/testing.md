@@ -50,11 +50,16 @@ and `line_protocol::e2ee` with synthetic keys, and emulates
   methods; header checks (`x-line-application`, `x-line-access`) and `x-lc` wrapping;
 - token issue and rotation, QR login long-poll, `/SYNC4` long-poll with revisions, push, OBS;
 - fault injection: rate-limit and logout codes, latency, resets mid-body, 503 HTML pages, empty
-  `404 server: legy`.
+  `404 server: legy`. A pending token rotation also applies to fault answers (not to the
+  gateway pages), so tests can check that a broken response keeps its rotated token;
+- a request log with the client address of each request's connection, so tests can tell
+  keep-alive reuse from separate connections.
 
 M3 issues add endpoints as they need them; the engine's end-to-end tests run the real
 `line-service` → `line-api` → `line-protocol` stack against it
-([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)).
+([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)). `LegyTransport` is tested
+against it in `crates/line-protocol/tests/legy.rs`
+([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)).
 
 Desktop integration tests that touch D-Bus run on a private session bus, never the user's. The
 notification tests (`app/line-daemon/tests/notifications.rs`) start their own `dbus-daemon`

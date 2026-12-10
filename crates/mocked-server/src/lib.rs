@@ -24,8 +24,11 @@
 //! The server speaks TLS with a certificate from a CA generated at start ([`MockServer::ca_pem`])
 //! and negotiates HTTP/1.1 or h2 by ALPN. Each request runs through: route lookup → Thrift
 //! `CALL` decoding → [faults](FaultPlan) → [header checks](HeaderRules) → handler →
-//! [token rotation](TokenStore::rotate_on_next_response) → `x-lpv` → `x-lc` wrapping.
-//! Fixtures come from [`fixtures`] and are synthetic (AGENTS.md hard rule 3).
+//! [token rotation](TokenStore::rotate_on_next_response) → `x-lpv` → `x-lc` wrapping. Token
+//! rotation also applies to fault answers (statuses, `TalkException`s, a reset mid-body), not
+//! to the gateway pages (503 HTML, empty 404). [`MockServer::requests`] records every request
+//! with the client address of its connection. Fixtures come from [`fixtures`] and are
+//! synthetic (AGENTS.md hard rule 3).
 
 pub mod fault;
 pub mod fixtures;

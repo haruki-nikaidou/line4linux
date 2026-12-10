@@ -1,5 +1,6 @@
 //! Requests, responses and plain (JSON / GET) routes.
 
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -173,4 +174,7 @@ pub struct RecordedRequest {
     pub headers: HeaderMap,
     /// Request body.
     pub body: Bytes,
+    /// Client address of the connection the request came on: requests with the same `peer`
+    /// shared one connection (HTTP/1.1 keep-alive or one h2 connection).
+    pub peer: SocketAddr,
 }

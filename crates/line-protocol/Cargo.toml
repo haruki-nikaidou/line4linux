@@ -14,10 +14,15 @@ base64.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-tokio.workspace = true
+# Integration tests drive `LegyTransport` against the fake LEGY. A dev-dependency cycle is
+# fine: integration tests link the same `line-protocol` library that `mocked-server` does.
+mocked-server.workspace = true
 
 [lints]
 workspace = true

@@ -29,6 +29,7 @@ line-protocol = { path = "crates/line-protocol" }
 line-api = { path = "crates/line-api" }
 line-service = { path = "crates/line-service" }
 line-ipc = { path = "crates/line-ipc" }
+mocked-server = { path = "crates/mocked-server" }
 
 # GUI (every gpui-ce crate pinned to the same exact version)
 gpui-ce = "=0.3.0"

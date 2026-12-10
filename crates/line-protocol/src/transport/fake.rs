@@ -22,7 +22,8 @@ type Handler = Arc<dyn Fn(RpcRequest) -> BoxedOutcome + Send + Sync>;
 /// 4. otherwise the call gets an empty-body `404`, as for a path LEGY does not serve.
 ///
 /// A response body longer than [`MAX_RESPONSE_BODY`], scripted or from a handler, becomes
-/// [`TransportError::ResponseTooLarge`], as with the real transport.
+/// [`TransportError::ResponseTooLarge`] carrying the response's token, as with the real
+/// transport.
 ///
 /// Handlers are async, so a long-poll handler can wait for a test to publish an event;
 /// dropping the call future drops the handler future.
@@ -108,6 +109,7 @@ impl RpcTransport for FakeTransport {
             Ok(response) if response.body.len() > MAX_RESPONSE_BODY => {
                 Err(TransportError::ResponseTooLarge {
                     limit: MAX_RESPONSE_BODY,
+                    next_access: response.next_access,
                 })
             }
             outcome => outcome,
@@ -143,7 +145,8 @@ mod tests {
         assert_eq!(
             call().await,
             Err(TransportError::ResponseTooLarge {
-                limit: MAX_RESPONSE_BODY
+                limit: MAX_RESPONSE_BODY,
+                next_access: None
             })
         );
         assert_eq!(call().await.unwrap().body.len(), MAX_RESPONSE_BODY);
@@ -159,8 +162,12 @@ mod tests {
 
         let fake = FakeTransport::new();
         fake.route(NoopArgs::ENDPOINT, |request: RpcRequest| async move {
-            let call = decode_call(request.proto(), &request.body)
-                .map_err(|_| TransportError::Unparsable { status: 200 })?;
+            let call = decode_call(request.proto(), &request.body).map_err(|_| {
+                TransportError::Unparsable {
+                    status: 200,
+                    next_access: None,
+                }
+            })?;
             assert_eq!(call.name, NoopArgs::NAME);
             assert_eq!(call.decode_args::<NoopArgs>().unwrap(), NoopArgs::default());
             let authorized = request
@@ -239,6 +246,7 @@ mod tests {
             Endpoint::Sync,
             Err(TransportError::Timeout {
                 after: Duration::from_secs(180),
+                next_access: None,
             }),
         );
         fake.script(
@@ -252,7 +260,8 @@ mod tests {
         assert_eq!(
             sync().await,
             Err(TransportError::Timeout {
-                after: Duration::from_secs(180)
+                after: Duration::from_secs(180),
+                next_access: None
             })
         );
         let rotated = sync().await.unwrap();

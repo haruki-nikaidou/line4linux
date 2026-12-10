@@ -2,7 +2,8 @@
 
 Everything in `line-protocol` that talks HTTP to LINE is a trait plus an in-process fake, so
 `line-api` and `line-service` can be built and tested before the real HTTPS clients exist.
-Code: `crates/line-protocol/src/{transport,identity,obs}.rs` and their `fake` submodules.
+Code: `crates/line-protocol/src/{transport,identity,obs}` and their `fake` submodules; the
+HTTPS transport is `transport/legy.rs`.
 
 Research this page is based on:
 [line-protocol.md §0.1](../prepare/line-protocol.md#01-path--protocol-table),
@@ -18,7 +19,7 @@ Research this page is based on:
 `/acct/lgn/sq/v1`, `/acct/lp/lgn/sq/v1`, `/EXT/auth/tokenrefresh/v1`, `/AS4`, `/RS4`), with
 `path()`, `proto()` (all compact) and `from_path()`. The declared exception per endpoint is
 part of the [Thrift contract](./thrift.md). Hosts: `LEGY_HOST` (`legy.line-apps.com`) with
-failover to `LEGY_BACKUP_HOST`; no `/enc`.
+failover to `LEGY_BACKUP_HOST` ([`LegyTransport`](#legytransport-https)); no `/enc`.
 
 ## `RpcTransport` (`line_protocol::transport`)
 
@@ -56,7 +57,9 @@ Invariants every implementation keeps:
 - **`Ok` for every answer.** A response LEGY answered is `Ok`, whatever its status, so the
   rotated token is never lost: any response on any path may carry `x-line-next-access`, and
   the caller stores it before it looks at the status. `RpcResponse::error_for_status()` then
-  turns a non-200 into `TransportError::Status`.
+  turns a non-200 into `TransportError::Status`. An error raised after the response head
+  arrived (`Timeout`, `Unparsable`, `GatewayRejected`, `ResponseTooLarge`) carries that
+  head's token; `TransportError::next_access()` returns it, and the caller stores it too.
 - **Timeouts** come from the request (`RpcRequest::timeout()`): `x-lst` hold + 5 s
   (`LONG_POLL_GRACE`) for long-polls that send `x-lst`, 180 s (`SYNC_TIMEOUT`) for `/SYNC4`,
   which sends none, and 30 s (`RPC_TIMEOUT`) otherwise.
@@ -65,9 +68,10 @@ Invariants every implementation keeps:
   `ResponseTooLarge`; `FakeTransport` enforces the same limit on scripted and handler
   responses. The size is **[INFERENCE]**: no source gives one; it is far above any MVP reply
   and bounds what a broken or hostile peer can make the daemon buffer.
-- **No retries, no token logic.** Callers (`line-api`, `line-service`) own retries, backoff,
-  refresh on 119 and failover. Dropping the future cancels the call (§9.3: long-polls stop
-  this way).
+- **No retries, no token logic.** A request that may have reached a server is never sent
+  again: callers (`line-api`, `line-service`) own retries, backoff and refresh on 119. The
+  one exception is host failover in `LegyTransport`, for a connection that could not be
+  established. Dropping the future cancels the call (§9.3: long-polls stop this way).
 - **Never logged:** `x-line-access`, `x-line-next-access`, bodies. `Debug` of `RpcRequest` and
   `RpcResponse` is written by hand: it prints the endpoint or status, `body_len` and tokens as
   `<redacted>`, never body bytes (they carry message text, tokens and certificates). Error
@@ -79,14 +83,65 @@ Error classes (`TransportError`, `Clone + PartialEq`):
 | Variant | When |
 |---|---|
 | `Status { status }` | non-200 effective status, from `error_for_status()`. `is_idle_long_poll()` is `410` (idle `/SYNC4`: poll again); `is_unauthorized()` is `400/401/403` (logged out) |
-| `Timeout { after }` | no complete response within `timeout()` |
-| `Connection(String)` | DNS, TCP, TLS or HTTP failure before a response |
-| `Unparsable { status }` | not a LEGY Thrift response: an HTML error page, a bad `x-lc`, a truncated body |
-| `GatewayRejected { status }` | the gateway refused the request before a service saw it (the empty-body `404` from `server: legy`) |
-| `ResponseTooLarge { limit }` | the body exceeded `MAX_RESPONSE_BODY` |
+| `Timeout { after, next_access }` | no complete response within `timeout()` |
+| `Connection(String)` | DNS, TCP, TLS or HTTP failure before a response head |
+| `Unparsable { status, next_access }` | not a LEGY Thrift response: an HTML error page, a bad `x-lc`, a truncated body |
+| `GatewayRejected { status, next_access }` | the gateway refused the request before a service saw it (the empty-body `404` from `server: legy`) |
+| `ResponseTooLarge { limit, next_access }` | the body exceeded `MAX_RESPONSE_BODY` |
+
+`next_access` is the `x-line-next-access` of the response head, `None` when the head never
+arrived or carried none. Display messages carry statuses and limits only; `Debug` prints the
+token as `<redacted>`.
 
 Header names live in `transport::header` (lowercase): request headers, `x-line-next-access`,
 `x-lc` and the OBS headers.
+
+## `LegyTransport` (HTTPS)
+
+`line_protocol::transport::LegyTransport` is the real `RpcTransport`: plain Thrift over TLS,
+`POST https://<active host><endpoint path>`, with the headers `render_headers` gives for the
+profile ([below](#identity-and-headers-line_protocolidentity)).
+
+```rust
+let transport = LegyTransport::builder(profile)   // IdentityProfile, checked with validate()
+    .hosts(["legy.line-apps.com", "legy-backup.line-apps.com"]) // the default; host[:port]
+    .trust_only(ca_pem)                            // tests: trust only mocked-server's CA
+    .build()?;                                     // LegyBuildError
+transport.active_host();                           // primary, or the host it failed over to
+```
+
+- **HTTP stack.** reqwest with native-tls, HTTP/1.1 only, one keep-alive pool for every
+  call, as linejs and line-rs do for RPC
+  ([§3.4](../prepare/line-protocol.md#34-http-version-and-connection-reuse)). The pool opens a
+  new connection whenever every pooled one is busy, so a pending `/SYNC4` never holds up an
+  RPC (§9.3: at least two connections per host). reqwest adds `accept-encoding` and
+  decompresses ([§3.7](../prepare/line-protocol.md#37-compression)).
+- **Deadline.** One deadline per call, `RpcRequest::timeout()` from the start, covers
+  connecting, every host tried and reading the body. Opening a connection to one host is
+  limited to `CONNECT_TIMEOUT` (10 s, **[INFERENCE]**: no reference gives a value).
+- **Failover.** When the connection to the active host cannot be established (DNS, TCP or
+  TLS failure, connect timeout), the call goes to the next host, which stays active for later
+  calls; after the last host it wraps around to the primary. The request never reached a
+  server, so this is not a retry. Every other failure is returned as it is. LINE's embedded
+  conn-info says `failover_threshold: 3` **[UNVERIFIED]**
+  ([line-protocol.md §0](../prepare/line-protocol.md#0-map-of-the-surface)); one failed
+  connection is enough here.
+- **Classification.** With `x-lpv: 1` LEGY's services answer `200` and the real status in
+  `x-lc`; an unwrapped status comes from in front of them:
+
+  | Response | Result |
+  |---|---|
+  | `x-lc` present | `Ok` with that status, or `Unparsable` when it is not a status code |
+  | `200` without `x-lc` | `Ok(200)` |
+  | empty-body `404` with `server: legy` | `GatewayRejected` |
+  | any other empty-body status | `Ok` with that status (e.g. a bare `403` or `502`) |
+  | any other status with a body (the 503 HTML page) | `Unparsable` |
+  | body cut short (connection reset, broken encoding) | `Unparsable` with the HTTP status |
+
+- **Secrets.** `x-line-access` is a sensitive header value, so the HTTP stack neither prints
+  nor HPACK-indexes it. `Connection` messages are built from the error's causes without the
+  URL; no header or body ever reaches a message or a log. `Debug` of the transport shows the
+  device type and hosts only.
 
 ## Identity and headers (`line_protocol::identity`)
 
@@ -209,7 +264,7 @@ let fake = FakeTransport::new();
 fake.route(Endpoint::Talk, |request| async move { Ok(RpcResponse::ok(reply(request.body))) });
 fake.script(Endpoint::Sync, Ok(RpcResponse::with_status(410)));
 fake.script(Endpoint::Talk, Ok(RpcResponse::ok(body).with_next_access(token)));
-fake.script(Endpoint::Talk, Err(TransportError::Timeout { after: RPC_TIMEOUT }));
+fake.script(Endpoint::Talk, Err(TransportError::Timeout { after: RPC_TIMEOUT, next_access: None }));
 let seen: Vec<RpcRequest> = fake.take_calls();
 ```
 

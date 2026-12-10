@@ -114,8 +114,9 @@ impl TokenStore {
         access
     }
 
-    /// Makes the next successfully authenticated response rotate the caller's token: the
+    /// Makes the next response to a request carrying a valid token rotate that token: the
     /// response carries `x-line-next-access` with the new token and the old one is revoked.
+    /// Fault answers rotate too, except the gateway pages (503 HTML, empty 404).
     pub fn rotate_on_next_response(&self) {
         self.lock().rotate_pending = true;
     }

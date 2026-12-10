@@ -3,10 +3,11 @@
 //!
 //! An [`RpcTransport`] posts an already encoded Thrift body to an [`Endpoint`] and hands back
 //! the effective status, the body and a rotated access token. Encoding, decoding and typed
-//! calls live above it (`line-api`); the HTTPS implementation renders its headers with
-//! [`crate::identity::render_headers`].
+//! calls live above it (`line-api`); [`LegyTransport`] is the HTTPS implementation, and it
+//! renders its headers with [`crate::identity::render_headers`].
 
 pub mod fake;
+pub mod legy;
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use crate::endpoint::Endpoint;
 use crate::thrift::Proto;
 
 pub use fake::FakeTransport;
+pub use legy::{LegyBuildError, LegyTransport, LegyTransportBuilder};
 
 /// Header names of the LEGY surface (docs/src/prepare/line-protocol.md §3.1, §3.2, §7).
 /// Names are lowercase, as HTTP/2 requires.
@@ -205,6 +207,10 @@ impl fmt::Debug for RpcResponse {
 
 /// Why a call produced no usable Thrift reply. Messages never contain headers, bodies or
 /// tokens (docs/src/prepare/line-protocol.md §3.3).
+///
+/// Every error raised after the response head arrived carries that head's
+/// `x-line-next-access` ([`Self::next_access`]): any response may rotate the token, and a
+/// broken body must not lose it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TransportError {
     /// LEGY answered with a non-200 effective status ([`RpcResponse::error_for_status`]).
@@ -218,8 +224,10 @@ pub enum TransportError {
     Timeout {
         /// The timeout that elapsed.
         after: Duration,
+        /// Rotated token, when the head arrived before the body timed out.
+        next_access: Option<Redacted<String>>,
     },
-    /// DNS, TCP, TLS or HTTP failure before a complete response arrived.
+    /// DNS, TCP, TLS or HTTP failure before a response head arrived.
     #[error("connection failed: {0}")]
     Connection(String),
     /// A response that is not a LEGY Thrift response: a non-Thrift error page, an
@@ -228,6 +236,8 @@ pub enum TransportError {
     Unparsable {
         /// The HTTP status of that response.
         status: u16,
+        /// Rotated token of that response.
+        next_access: Option<Redacted<String>>,
     },
     /// The gateway refused the request before any service saw it, e.g. the empty-body
     /// `404` from `server: legy` seen on `/enc` since 2026-11-18.
@@ -235,12 +245,16 @@ pub enum TransportError {
     GatewayRejected {
         /// The HTTP status of the rejection.
         status: u16,
+        /// Rotated token of that response.
+        next_access: Option<Redacted<String>>,
     },
     /// The response body exceeded [`MAX_RESPONSE_BODY`].
     #[error("response body exceeds {limit} bytes")]
     ResponseTooLarge {
         /// The limit that was exceeded.
         limit: usize,
+        /// Rotated token of that response.
+        next_access: Option<Redacted<String>>,
     },
 }
 
@@ -265,13 +279,25 @@ impl TransportError {
             }
         )
     }
+
+    /// The `x-line-next-access` token of the response this error came from, if its head
+    /// arrived and carried one. The caller stores it like the token of an `Ok` response.
+    pub fn next_access(&self) -> Option<&Redacted<String>> {
+        match self {
+            TransportError::Timeout { next_access, .. }
+            | TransportError::Unparsable { next_access, .. }
+            | TransportError::GatewayRejected { next_access, .. }
+            | TransportError::ResponseTooLarge { next_access, .. } => next_access.as_ref(),
+            TransportError::Status { .. } | TransportError::Connection(_) => None,
+        }
+    }
 }
 
 /// Effective status of a response to a request sent with `x-lpv: 1`: LEGY answers `200` and
 /// puts the real status in `x-lc` (docs/src/prepare/line-protocol.md §3.3).
 ///
 /// Without `x-lc` the HTTP status stands. An `x-lc` that is not a three-digit status is
-/// [`TransportError::Unparsable`].
+/// [`TransportError::Unparsable`] (without a token: the caller adds the response's).
 pub fn effective_status(http_status: u16, x_lc: Option<&str>) -> Result<u16, TransportError> {
     let Some(raw) = x_lc else {
         return Ok(http_status);
@@ -280,6 +306,7 @@ pub fn effective_status(http_status: u16, x_lc: Option<&str>) -> Result<u16, Tra
         Ok(status) if (100..=599).contains(&status) => Ok(status),
         _ => Err(TransportError::Unparsable {
             status: http_status,
+            next_access: None,
         }),
     }
 }
@@ -293,9 +320,12 @@ pub fn effective_status(http_status: u16, x_lc: Option<&str>) -> Result<u16, Tra
 /// - stop reading a body at [`MAX_RESPONSE_BODY`] bytes and report
 ///   [`TransportError::ResponseTooLarge`] (also when `content-length` announces more);
 /// - return `Ok` for every response LEGY answered, with [`effective_status`] and the
-///   `x-line-next-access` token, whatever the status;
+///   `x-line-next-access` token, whatever the status; errors after the response head carry
+///   that token ([`TransportError::next_access`]);
 /// - never log `x-line-access`, `x-line-next-access` or bodies;
-/// - never retry on their own: callers own retries, backoff and token refresh;
+/// - never resend a request that may have reached a server: callers own retries, backoff
+///   and token refresh (a request whose connection could not be established may go to the
+///   next host, [`LegyTransport`]);
 /// - stop the call when the returned future is dropped (long-poll cancellation,
 ///   docs/src/prepare/line-protocol.md §9.3).
 pub trait RpcTransport: Send + Sync {
@@ -335,11 +365,17 @@ mod tests {
         assert_eq!(effective_status(403, None), Ok(403));
         assert_eq!(
             effective_status(200, Some("legy")),
-            Err(TransportError::Unparsable { status: 200 })
+            Err(TransportError::Unparsable {
+                status: 200,
+                next_access: None
+            })
         );
         assert_eq!(
             effective_status(200, Some("42")),
-            Err(TransportError::Unparsable { status: 200 })
+            Err(TransportError::Unparsable {
+                status: 200,
+                next_access: None
+            })
         );
     }
 
