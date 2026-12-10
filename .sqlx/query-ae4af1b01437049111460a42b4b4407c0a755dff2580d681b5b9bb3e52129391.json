@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM read_marker WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "ae4af1b01437049111460a42b4b4407c0a755dff2580d681b5b9bb3e52129391"
+}

@@ -12,22 +12,27 @@ demo = ["dep:png"]
 
 [dependencies]
 async-trait.workspace = true
+aws-lc-rs.workspace = true
+futures.workspace = true
 line-api.workspace = true
 line-core.workspace = true
 line-protocol.workspace = true
+oo7.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 uuid.workspace = true
+zbus.workspace = true
 zeroize.workspace = true
 png = { workspace = true, optional = true }
+# Not used directly: turns on `bundled-sqlcipher` for sqlx's libsqlite3-sys through feature unification.
+libsqlite3-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-# Only `tests/sqlcipher.rs` uses sqlx until the SQLCipher store lands in M3.
-sqlx.workspace = true
-# Not used directly: turns on `bundled-sqlcipher` for sqlx's libsqlite3-sys through feature unification.
-libsqlite3-sys.workspace = true
 
 [lints]
 workspace = true

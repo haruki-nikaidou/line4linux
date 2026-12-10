@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO outbox (client_msg_id, outgoing, queued_at, state)\n             VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (client_msg_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "d88424773fe0f68db4a097308669df07936ebdc7f3a5aac8e885b5fe45baffd1"
+}

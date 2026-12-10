@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT consent FROM chat_e2ee WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "consent",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_e2ee",
+            "name": "consent"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "53d1a66eaf0c6fe34dbcad991bce9bfec88b1ae98060a31c9a68b323a2f54837"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_state (id, revision, global_revision, individual_revision, updated_at)\n             VALUES (1, ?1, ?2, ?3, ?4)\n             ON CONFLICT (id) DO UPDATE SET\n                 revision = excluded.revision, global_revision = excluded.global_revision,\n                 individual_revision = excluded.individual_revision,\n                 updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2857295151925b25a4017c19ab514afad88648c91eb6d095563866fd84cf5bcc"
+}

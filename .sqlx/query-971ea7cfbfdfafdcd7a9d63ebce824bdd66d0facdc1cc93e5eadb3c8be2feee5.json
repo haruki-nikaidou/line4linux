@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE message SET unsent_at = ?2 WHERE id = ?1 AND unsent_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "971ea7cfbfdfafdcd7a9d63ebce824bdd66d0facdc1cc93e5eadb3c8be2feee5"
+}

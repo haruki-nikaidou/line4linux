@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT revision, global_revision, individual_revision FROM sync_state WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "revision",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "revision"
+          }
+        }
+      },
+      {
+        "name": "global_revision",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "global_revision"
+          }
+        }
+      },
+      {
+        "name": "individual_revision",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "sync_state",
+            "name": "individual_revision"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "217776aa3c0f1e8d6e24b66bcf084a2114393894cb147f9b950a3186f5f54250"
+}

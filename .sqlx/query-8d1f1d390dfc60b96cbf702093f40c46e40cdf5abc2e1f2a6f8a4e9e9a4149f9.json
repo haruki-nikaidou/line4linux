@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT chat_mid AS \"chat_mid!\" FROM chat\n               UNION SELECT chat_mid FROM message",
+  "describe": {
+    "columns": [
+      {
+        "name": "chat_mid!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "chat_mid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8d1f1d390dfc60b96cbf702093f40c46e40cdf5abc2e1f2a6f8a4e9e9a4149f9"
+}

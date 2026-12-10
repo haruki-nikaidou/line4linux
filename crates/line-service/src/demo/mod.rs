@@ -29,7 +29,9 @@ use tokio::sync::broadcast;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use crate::backend::{Backend, EVENT_CHANNEL_CAPACITY, validate_settings};
-use crate::secret::{AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore};
+use crate::secret::{
+    AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore, delete_account,
+};
 use crate::store::{
     AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, SyncChange, SyncRepo,
     Upsert,
@@ -1287,7 +1289,8 @@ impl Backend for DemoBackend {
     async fn logout(&self) -> Result<(), AppError> {
         let s = &self.shared;
         s.require_session()?;
-        s.keyring.delete(&s.account, SecretKind::Session).await?;
+        // The demo keeps its data in memory; a real engine destroys the database first.
+        delete_account(&s.keyring, &s.account).await?;
         {
             let mut st = s.lock();
             st.session = SessionState::LoggedOut;

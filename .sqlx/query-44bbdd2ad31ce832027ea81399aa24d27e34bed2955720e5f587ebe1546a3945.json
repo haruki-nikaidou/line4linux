@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO contact (mid, display_name, display_name_override, status_message,\n                              picture_path, status, relation, favorite)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)\n         ON CONFLICT (mid) DO UPDATE SET\n             display_name = excluded.display_name,\n             display_name_override = excluded.display_name_override,\n             status_message = excluded.status_message, picture_path = excluded.picture_path,\n             status = excluded.status, relation = excluded.relation,\n             favorite = excluded.favorite",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "44bbdd2ad31ce832027ea81399aa24d27e34bed2955720e5f587ebe1546a3945"
+}

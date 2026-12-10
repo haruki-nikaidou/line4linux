@@ -1,0 +1,201 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id, chat_mid, from_mid, to_mid, created_at, content_type, text, metadata, rich,\n                  related_id, relation, e2ee, e2ee_failure, client_msg_id, unsent_at,\n                  NULL AS \"read_count?: i64\"\n           FROM message WHERE chat_mid = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "chat_mid",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "chat_mid"
+          }
+        }
+      },
+      {
+        "name": "from_mid",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "from_mid"
+          }
+        }
+      },
+      {
+        "name": "to_mid",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "to_mid"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "content_type",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "content_type"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "metadata",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "metadata"
+          }
+        }
+      },
+      {
+        "name": "rich",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "rich"
+          }
+        }
+      },
+      {
+        "name": "related_id",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "name": "relation",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "relation"
+          }
+        }
+      },
+      {
+        "name": "e2ee",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "e2ee"
+          }
+        }
+      },
+      {
+        "name": "e2ee_failure",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "e2ee_failure"
+          }
+        }
+      },
+      {
+        "name": "client_msg_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "client_msg_id"
+          }
+        }
+      },
+      {
+        "name": "unsent_at",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "unsent_at"
+          }
+        }
+      },
+      {
+        "name": "read_count?: i64",
+        "ordinal": 15,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "b445d4407cf3a88433523e0cfbcc47448ad3c40ab0571973f3639b608cf3d3da"
+}

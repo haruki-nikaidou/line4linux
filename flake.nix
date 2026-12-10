@@ -69,6 +69,8 @@
               })
               mdbook
               dbus
+              # Secret Service provider for the keyring tests (crates/line-service/tests/keyring.rs).
+              gnome-keyring
             ];
             # openssl: reqwest native-tls and SQLCipher's libcrypto.
             buildInputs = [

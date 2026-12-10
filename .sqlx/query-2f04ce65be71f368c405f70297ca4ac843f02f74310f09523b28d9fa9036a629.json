@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO req_seq (counter, next) VALUES (?1, ?2)\n                 ON CONFLICT (counter) DO UPDATE SET next = excluded.next",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2f04ce65be71f368c405f70297ca4ac843f02f74310f09523b28d9fa9036a629"
+}

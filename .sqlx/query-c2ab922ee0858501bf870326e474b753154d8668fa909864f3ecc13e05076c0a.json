@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE reaction SET kind = ?3, at = ?4 WHERE message_id = ?1 AND actor_mid = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "c2ab922ee0858501bf870326e474b753154d8668fa909864f3ecc13e05076c0a"
+}

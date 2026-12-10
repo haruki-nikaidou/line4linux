@@ -482,6 +482,12 @@ libsqlite3-sys = { version = ">=0.30.1, <0.41.0", features = ["bundled-sqlcipher
   ([CHANGELOG L177-L187](https://github.com/transact-rs/sqlx/blob/30f4eae0793ecaafbf6808623c84ff57e8001222/CHANGELOG.md#L177-L187)).
 - Nix builds have no database, so the derivation must set `SQLX_OFFLINE=true` and include
   `.sqlx/`.
+- **Observed 2026-12-10** in the dev shell (nixpkgs `sqlx-cli` built with `sqlite`): the
+  `cargo-sqlx` binary fails every database command with `no driver found for URL scheme
+  "sqlite"`, while the `sqlx` binary of the same package works. `prepare` only needs the
+  `CARGO` variable that `cargo` sets, so `scripts/sqlx-prepare` runs
+  `CARGO=$(command -v cargo) sqlx prepare --workspace` against a throwaway unencrypted
+  database built from the migrations. The cause in the nixpkgs build is **[UNVERIFIED]**.
 - Use the runtime `sqlx::query_as::<_, T>(...)` for **FTS5 `MATCH` queries** and other
   virtual-table queries. The macro's type inference for virtual tables is unreliable
   **[INFERENCE]**.
@@ -1399,9 +1405,23 @@ cache small, wipe it on logout, or store decrypted media encrypted under a key i
   this ([README L163-L171](https://github.com/iovxw/ksni/blob/334cc0571a2e705d5fc16cedb19226f583dfb0ec/README.md#L163-L171)).
 - For the keyring, start `gnome-keyring-daemon --unlock` with a known password inside the
   session, or use oo7's file backend with `Secret::random()` (the oo7 docs mention
-  isolated tests).
-- For the DB, use `sqlx::test` or an in-memory pool with the same pragmas. Keep a
-  migration test that applies all migrations to an empty DB.
+  isolated tests). **Verified 2026-12-10** with gnome-keyring 50.0 (nixpkgs) on a private
+  `dbus-daemon` (`crates/line-service/tests/keyring.rs`):
+  - `gnome-keyring-daemon --foreground --components=secrets --unlock --control-directory=…`,
+    with the password on stdin and `HOME`/`XDG_DATA_HOME`/`XDG_RUNTIME_DIR` in a temporary
+    directory, creates the `login` collection unlocked and points the `default` alias at it.
+  - Without the provider, calls to `org.freedesktop.secrets` fail with
+    `org.freedesktop.DBus.Error.ServiceUnknown` (§3.8).
+  - `Collection.Lock` needs no prompt; it emits `PropertiesChanged(Locked = true)` on the
+    collection and `CollectionChanged` on the service.
+  - `Unlock` of a locked collection without a prompter on the bus
+    (`org.gnome.keyring.SystemPrompter` is not activatable) completes the prompt as dismissed.
+  - gnome-keyring's `org.gnome.keyring.InternalUnsupportedGuiltRiddenInterface.UnlockWithMasterPassword`
+    unlocks without a prompt, which lets a test unlock "from elsewhere".
+- For the DB, use temporary SQLCipher databases with the same pragmas. Keep a migration test
+  that applies all migrations to an empty DB. Close the pools before the test binary exits:
+  a binary that exited with SQLCipher connections still open on sqlx's worker threads aborted
+  in `free()` (2026-12-10) **[INFERENCE: OpenSSL exit handlers racing the open connections]**.
 - For IPC, connect a `UnixStream::pair()` and run the codec round-trip and the handshake
   version check.
 - `crates/mocked-server` stands in for LINE (see [line-api.md](line-api.md)).

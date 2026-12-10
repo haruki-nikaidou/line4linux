@@ -1,18 +1,19 @@
 # line-service engine contracts
 
-`line-service` is the daemon engine. Until M3 it holds the engine's contracts, an in-memory
-fake for each of them, and `DemoBackend`, a synthetic engine that lets `line-daemon --demo`
-and `line-gui` run end to end before the real engine exists. The real implementations
-(sqlx/SQLCipher storage, the oo7 keyring, the `/SYNC4` long-poll) come in later
-milestones behind the same traits.
+`line-service` is the daemon engine. It holds the engine's contracts, an in-memory fake for
+each of them, the real implementations as they land in M3 (the SQLCipher store
+[`SqlStore`](#sqlstore-the-sqlcipher-store), the Secret Service store
+[`KeyringSecretStore`](#keyringsecretstore-oo7), the `/SYNC4` long-poll), and `DemoBackend`,
+a synthetic engine that lets `line-daemon --demo` and `line-gui` run end to end before the
+real engine exists.
 
 Dependencies: `line-core` (all view and domain types), [`line-api`](api.md) (`ApiError`,
 `ReqSeqSource`, `TalkApi::sync`), `line-protocol` (the generated sync types in
-`line_protocol::idl`), tokio. `line-service` does **not** depend on `line-ipc`: the daemon
-adapts `Backend` to the IPC `Handler`. All async traits use return-position
-`impl Future<Output = …> + Send` and take `&self` (or `&mut self` for the single-owner
-`EventSource`). Until M3 no non-test code uses sqlx, so `sqlx` and `libsqlite3-sys` are
-dev-dependencies that only keep `tests/sqlcipher.rs` building.
+`line_protocol::idl`), tokio, sqlx with SQLCipher (`libsqlite3-sys` feature
+`bundled-sqlcipher`), oo7 and zbus, aws-lc-rs (the database key). `line-service` does **not**
+depend on `line-ipc`: the daemon adapts `Backend` to the IPC `Handler`. All async traits use
+return-position `impl Future<Output = …> + Send` and take `&self` (or `&mut self` for the
+single-owner `EventSource`).
 
 ## `Backend` (`line_service::backend`)
 
@@ -106,14 +107,19 @@ pub struct AccountId(Uuid);                 // random v4, never the mid; Display
 pub enum SecretKind { Session, DbKey, E2eeSelf }   // attribute(): "session" | "db-key" | "e2ee-self"
 pub struct Secret(Redacted<Zeroizing<Vec<u8>>>);   // Debug prints Secret(<redacted>); zeroed on drop
 pub fn attributes(account: &AccountId, kind: SecretKind) -> [(&'static str, String); 5];
+pub fn label(display_name: &str, kind: SecretKind) -> String;
+pub async fn delete_account(secrets: &impl SecretStore, account: &AccountId) -> Result<(), SecretError>;
 pub enum SecretError { NoProvider, Locked, Dismissed, Backend(String) }   // → AppError
 
 pub trait SecretStore: Send + Sync {
     fn state(&self) -> … KeyringState;                       // NoSecretService | NeedsUnlock | Ready
     fn unlock(&self) -> … Result<(), SecretError>;
+    fn wait_unlocked(&self) -> … Result<(), SecretError>;
     fn get(&self, account: &AccountId, kind: SecretKind) -> … Result<Option<Secret>, SecretError>;
     fn put(&self, account: &AccountId, kind: SecretKind, secret: Secret) -> … Result<(), SecretError>;
     fn delete(&self, account: &AccountId, kind: SecretKind) -> … Result<(), SecretError>;
+    fn accounts(&self, kind: SecretKind) -> … Result<Vec<AccountId>, SecretError>;   // sorted
+    fn set_display_name(&self, account: &AccountId, display_name: &str) -> … Result<(), SecretError>;
 }
 ```
 
@@ -125,21 +131,70 @@ pub trait SecretStore: Send + Sync {
 | `kind` | `SecretKind::attribute()` |
 | `version` | `SECRET_PAYLOAD_VERSION` = `1` |
 
+The label (`label`) is `line4linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`;
+until `set_display_name` names the account, `<表示名>` is the account id. Payloads are UTF-8
+JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store));
+the `session` and `e2ee-self` payloads belong to the login and E2EE issues.
+
+**Finding the account at start-up.** The database is encrypted with the account's `db-key`,
+so the account id cannot be read from it. The keyring is the only record of it:
+`accounts(SecretKind::DbKey)` searches by `xdg:schema`, `application`, `kind = db-key` and
+`version` (the attributes without `account`) and returns the `account` attribute of each hit.
+There is no cycle: the lookup needs only the unlocked keyring, then
+`DbKey::load_or_create(account)` and `SqlStore::open` follow. An empty list means first run
+(a fresh `AccountId::new_random()`); choosing among several accounts belongs to the session
+lifecycle.
+
 Invariants:
 
 - Without a provider every operation fails with `NoProvider`; the daemon stays in
   `NoSecretService` and refuses to log in (owner decision,
   [§3.8](../prepare/linux-platform.md#38-no-provider-headless-bare-wm-ci)). There is no
   fallback file.
-- While the collection is locked, `get`/`put`/`delete` fail with `Locked` and never
-  prompt. Only `unlock` prompts (the provider shows its own dialog); a dismissed prompt is
-  `Dismissed` and the state stays `NeedsUnlock`
-  ([§3.7](../prepare/linux-platform.md#37-locked-collection-daemon-flow)).
+- While the collection is locked, `get`/`put`/`delete`/`accounts`/`set_display_name` fail with
+  `Locked` and never prompt. Only `unlock` prompts (the provider shows its own dialog); a
+  dismissed prompt is `Dismissed` and the state stays `NeedsUnlock`
+  ([§3.7](../prepare/linux-platform.md#37-locked-collection-daemon-flow)). `wait_unlocked`
+  resolves once the collection is unlocked by anyone, so the daemon retries on the user's
+  request (`unlock`) or on the provider's signal.
 - `put` replaces the item of the same (account, kind); `delete` of a missing item
   succeeds. Payloads never reach logs or disk outside the provider.
+- A store may answer `get` from an in-memory copy of an item it read or wrote before, also
+  while the collection is locked again, so a re-locking provider causes no prompt storms;
+  `delete` (logout) forgets that copy.
+- `set_display_name` keeps the name for later `put`s even when relabelling the stored items
+  fails.
 
 `SecretError` maps to `AppError::NoSecretService`, `KeyringLocked` (locked or dismissed)
 and `Internal`.
+
+### `KeyringSecretStore` (oo7)
+
+```rust,ignore
+impl KeyringSecretStore {
+    pub fn new() -> Self;                                 // the session bus
+    pub fn with_address(address: impl Into<String>) -> Self;   // e.g. a private test bus
+}
+impl SecretStore for KeyringSecretStore { /* … */ }
+```
+
+Items live in the provider's default collection (alias `default`), with the attributes
+above and content type `text/plain`.
+
+- **No provider.** A missing session bus, or `ServiceUnknown` / `NameHasNoOwner` for
+  `org.freedesktop.secrets`, is `NoProvider`, and `state()` is `NoSecretService`. `state()`
+  logs any other provider failure and also reports `NoSecretService`.
+- **Locked.** Item operations check the default collection first and answer `Locked`
+  rather than let the provider prompt; a missing default collection counts as locked.
+  `unlock` creates the default collection when there is none and unlocks it from the
+  daemon's own connection (prompts are bound to the caller's connection). `wait_unlocked`
+  subscribes to every signal of the provider (the collection's `PropertiesChanged`,
+  `CollectionChanged`, …) and to its `NameOwnerChanged`, and re-checks on each.
+- **Memory.** Every item read or written stays in zeroizing memory for the process; `get`
+  answers from there first; `delete` forgets it.
+- **Reconnects.** The connection is opened on first use and dropped after any failure
+  other than `Locked` or `Dismissed`, so a provider that restarted or appeared later is
+  picked up by the next call.
 
 ## Storage repositories (`line_service::store`)
 
@@ -180,9 +235,7 @@ Invariants:
 - **History** pages are oldest first, strictly before the cursor by `(created_at, id)`;
   `limit == 0` means `HISTORY_PAGE_SIZE`; `older` is the first message's cursor while
   older messages exist.
-- **Search** is a substring match, ASCII-case-insensitive, so Japanese needs no tokenizer
-  (the SQL implementation will use FTS5 `trigram` with a `LIKE` fallback,
-  [§4.5](../prepare/linux-platform.md#45-full-text-search-for-japanese-fts5-trigram)).
+- **Search** is a substring match, ASCII-case-insensitive, so Japanese needs no tokenizer.
   Unsent and undecryptable messages are skipped; hits are newest first with a snippet of
   up to 20 characters on each side of the first match and byte ranges of every match in
   it.
@@ -221,8 +274,80 @@ api.send_message(seq, message).await?;
 
 Each value comes from `next_req_seq`, so it is persisted before `line-api` sees it and
 never issued twice; values allocated before a restart are skipped. A test drives it with
-`FakeStore` (values continue from the store's counter, counters are independent,
+each store (values continue from the store's counter, counters are independent,
 exhaustion surfaces as `StoreError::ReqSeqExhausted`).
+
+### `SqlStore`: the SQLCipher store
+
+```rust,ignore
+pub const DB_FILE_NAME: &str = "line4linux.db";       // in $XDG_DATA_HOME/line4linux/
+pub static MIGRATOR: sqlx::migrate::Migrator;          // crates/line-service/migrations
+
+pub struct DbKey(Zeroizing<[u8; 32]>);                 // Debug prints DbKey(<redacted>)
+impl DbKey {
+    pub fn generate() -> Self;                         // aws-lc-rs CSPRNG
+    pub async fn load_or_create(secrets: &impl SecretStore, account: &AccountId) -> Result<DbKey, SecretError>;
+    pub fn to_secret(&self) -> Secret;                 // {"key":"<64 hex>"}
+    pub fn from_secret(secret: &Secret) -> Result<DbKey, SecretError>;
+}
+
+pub enum OpenError { Io(String), NotADatabase, OtherAccount, Migration(String), Database(String) }
+
+impl SqlStore {                                        // Clone shares the pools
+    pub async fn open(path: &Path, key: &DbKey, account: &AccountId) -> Result<SqlStore, OpenError>;
+    pub async fn close(&self);
+    pub async fn destroy(self) -> std::io::Result<()>;   // close, delete the files (logout)
+}
+impl AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo for SqlStore
+```
+
+One database belongs to one local account
+([linux-platform.md §4](../prepare/linux-platform.md#4-sqlite-with-sqlx-09)): SQLCipher
+opens it with the raw 256-bit key of that account's `db-key` item
+(`PRAGMA key = "x'<64 hex>'"`, no PBKDF2), which `DbKey::load_or_create` generates and stores
+on first run. The `account` table records the account; opening it for another account is
+`OtherAccount`, and a key that does not decrypt it is `NotADatabase` (SQLite code 26). Losing
+the `db-key` item outside a logout makes the history unreadable; recovery is a fresh login
+and re-sync.
+
+- **Files.** `open` creates the parent directory with mode 0700 and the file with 0600
+  before sqlx touches it, and restricts both if they exist
+  ([§4.7](../prepare/linux-platform.md#47-location-and-permissions)); `-wal` and `-shm`
+  inherit the file's mode.
+- **Pools.** A writer pool of one connection (WAL, `synchronous = NORMAL`, foreign keys, a
+  5 s busy timeout, `PRAGMA optimize` on close) and a read-only reader pool of four. Every
+  write runs in a `BEGIN IMMEDIATE` transaction on the writer; reads that take several
+  statements run in one read transaction, so they see one snapshot. After 30 s without
+  writes, `PRAGMA wal_checkpoint(TRUNCATE)` keeps the `-wal` file small.
+- **Migrations.** `open` runs every pending migration before it returns
+  ([§4.3](../prepare/linux-platform.md#43-migrations)). `0001_init.sql` is the
+  [§4.6](../prepare/linux-platform.md#46-schema-sketch-migration-0001_initsql-proposal) sketch
+  for one account, plus the tables later issues fill: TOFU first-seen keys
+  (`e2ee_peer_key.first_seen_at`, `e2ee_tofu_key`), the per-chat v2 nonce counter
+  (`e2ee_nonce_counter`, never removed with its chat), per-chat capability and plaintext
+  consent (`chat_e2ee`), the replay set (`e2ee_replay`), sticker packages and settings
+  (`kv`). Unsent messages keep their row with `unsent_at`. Applied migrations are never
+  edited.
+- **Queries** are compile-time checked (`query!`), with the offline data committed in
+  `.sqlx/`; `scripts/sqlx-prepare` regenerates it from a throwaway unencrypted database
+  built from the migrations, and `scripts/sqlx-prepare --check` verifies it. The two search
+  queries over the FTS5 table run at run time.
+- **Search** uses the FTS5 `trigram` index (`MATCH` on the quoted query) for queries of three
+  or more characters and `LIKE` (with `%`, `_` and `\` escaped) for shorter ones, which
+  the trigram index cannot answer
+  ([§4.5](../prepare/linux-platform.md#45-full-text-search-for-japanese-fts5-trigram)).
+  Both only propose candidates; the match itself, the snippet and the ranges are computed as
+  in `FakeStore`, so both stores answer the same.
+- **Shutdown.** Call `close` before the process exits: a test binary that exited with open
+  connections aborted in `free()` (2026-12-10), consistent with OpenSSL's exit handlers
+  freeing state the SQLCipher connections still use **[INFERENCE]**.
+- **Logout** forgets the account: `destroy` closes the store and deletes the database with its
+  `-wal`, `-shm` and `-journal` files, then `delete_account` deletes the `session`,
+  `e2ee-self` and `db-key` items, in that order. Deleting the files first matters: the next
+  login finds no `db-key` (`accounts(DbKey)` is empty), starts a new account with a new key,
+  and must not meet a file that key cannot open. If deleting an item fails (a locked
+  keyring), calling `delete_account` again finishes the job; a leftover `db-key` only means
+  the next login reuses that account id and key on a fresh database.
 
 ## `EventSource` (`line_service::sync`)
 
@@ -346,22 +471,31 @@ show is `Empty`. On any error `Message::rich` stays `None` and the GUI shows `AL
 
 | Fake | Behaviour |
 |---|---|
-| `FakeSecretStore` | In-memory keyring with a scripted state: `new(state)`, `set_state` (provider appears, collection re-locks; items survive), `dismiss_unlock(bool)`, `item_count()`. `unlock` moves `NeedsUnlock` to `Ready`. Clones share the keyring. |
+| `FakeSecretStore` | In-memory keyring with a scripted state: `new(state)`, `set_state` (provider appears, collection re-locks; items survive), `dismiss_unlock(bool)`, `item_count()`, `display_name(account)`. `unlock` moves `NeedsUnlock` to `Ready` and wakes `wait_unlocked`. It keeps no in-memory copies, so a locked keyring refuses every `get`. Clones share the keyring. |
 | `FakeStore` | Implements all six repositories with the invariants above; one lock per call, so `apply_sync` is trivially atomic. Clones share data. |
 | `FakeEventSource` | `FakeEventSource::new() -> (source, FakeEventFeed)`. The feed `push`es answers (`Result<SyncBatch, ApiError>`); `next_batch` waits for the next one, records the cursor it was asked with (`requested_cursors()`), and returns `feed_dropped()` (an `ApiError::Transport` connection error, like `FakeLineApi`'s unscripted calls) once the feed is dropped and drained. |
 
 `LongPollSource` needs no fake of its own: its test runs it over `line_api::fake::FakeLineApi`.
 
 Unit tests next to each fake cover: keyring isolation per (account, kind), replacement,
-the no-provider and locked/dismissed flows and the attribute schema; history paging with
-equal timestamps, the derived chat list (names, unread, badge, consent, sort), derived
-read counts and forward-only markers, sticky unsent and reactions, search with Japanese
-and ASCII text and snippet boundaries, outbox idempotency, `apply_sync` replays,
-`reqSeq` per counter up to exhaustion and `StoreReqSeq` issuing `line_api::ReqSeq` values
-from the store; `SyncBatch::from_response` for operations, replays, idle polls, full and
-partial resyncs; and `LongPollSource` over a scripted `FakeLineApi` (idle 410 and 408 as
-empty batches, the advanced cursor in the next request, `RateLimited` and `LoggedOut`
-passed through unchanged).
+the no-provider and locked/dismissed flows and the attribute schema; `SyncBatch::from_response`
+for operations, replays, idle polls, full and partial resyncs; and `LongPollSource` over a
+scripted `FakeLineApi` (idle 410 and 408 as empty batches, the advanced cursor in the next
+request, `RateLimited` and `LoggedOut` passed through unchanged).
+
+The storage contract is one set of tests (`store::contract`, `store_contract_tests!`) run
+against both `FakeStore` and `SqlStore`: history paging with equal timestamps, the derived
+chat list (names, unread, badge, consent, sort), derived read counts and forward-only
+markers, sticky unsent and reactions, what each upsert reports, search with Japanese (2 and
+5 characters) and ASCII text, snippet boundaries, search after edits and removals, outbox
+order and idempotency, `apply_sync` replays and membership changes, `reqSeq` per counter up
+to exhaustion and `StoreReqSeq` issuing `line_api::ReqSeq` values from the store.
+Integration tests run the real stores: `tests/storage.rs` migrates an empty database
+(modes 0700/0600, every migration recorded, the key read back from the `db-key` item) and
+shows that a wrong or missing key fails with SQLite code 26; `tests/keyring.rs` runs
+`KeyringSecretStore` against gnome-keyring on a private session bus (schema, label,
+replacement, deletion, the `ServiceUnknown` path, a locked collection, a dismissed prompt and
+`wait_unlocked` waking on an unlock by someone else).
 
 ## `DemoBackend` (feature `demo`)
 
@@ -444,8 +578,8 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
   the next one unlocks. With `kick_after` set, every session (the start-up one and each later
   login) ends `kick_after` after it began with
   `SessionState::Kicked { reason: OtherDevice }` and the session secret is deleted. Logging
-  out deletes the session secret; session-bound requests then return `NotLoggedIn` and the
-  snapshot has no chats.
+  out deletes every keyring item of the account (`delete_account`; the fixtures stay in
+  memory); session-bound requests then return `NotLoggedIn` and the snapshot has no chats.
 - Every `incoming_interval` while logged in, the next step of a seeded script runs through
   `apply_sync`: an incoming 1:1 text, a group message (sometimes mentioning us), a peer
   read receipt (with republished read counts), a peer reaction to our message, an incoming

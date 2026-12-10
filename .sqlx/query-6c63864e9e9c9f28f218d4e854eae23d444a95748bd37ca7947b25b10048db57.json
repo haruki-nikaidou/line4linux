@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reaction (message_id, actor_mid, kind, at, seq)\n                 VALUES (?1, ?2, ?3, ?4,\n                         (SELECT COALESCE(MAX(seq), 0) + 1 FROM reaction WHERE message_id = ?1))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6c63864e9e9c9f28f218d4e854eae23d444a95748bd37ca7947b25b10048db57"
+}

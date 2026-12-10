@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE outbox SET state = ?2 WHERE client_msg_id = ?1\n             RETURNING outgoing, queued_at, state",
+  "describe": {
+    "columns": [
+      {
+        "name": "outgoing",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "outgoing"
+          }
+        }
+      },
+      {
+        "name": "queued_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "queued_at"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1e4677baa281502e3e6c4d9682c0eb284bd75ebdedf6945fe2d773f8119861bd"
+}

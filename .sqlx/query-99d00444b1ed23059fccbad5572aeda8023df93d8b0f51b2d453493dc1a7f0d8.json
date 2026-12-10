@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE chat SET has_group = 1 WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "99d00444b1ed23059fccbad5572aeda8023df93d8b0f51b2d453493dc1a7f0d8"
+}

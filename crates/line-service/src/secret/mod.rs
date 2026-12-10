@@ -1,11 +1,13 @@
 //! Credentials in the Secret Service.
 //!
 //! Research: `docs/src/prepare/linux-platform.md` §3.5 (what goes into the keyring), §3.6
-//! (one item per account and kind, attribute schema), §3.7 (locked collection) and §3.8
-//! (no provider: the daemon refuses to log in; owner decision 2026-12-08). The real
-//! implementation (oo7) comes with the engine; [`FakeSecretStore`] is the in-memory fake.
+//! (one item per account and kind, attribute schema, label), §3.7 (locked collection) and
+//! §3.8 (no provider: the daemon refuses to log in; owner decision 2026-12-08).
+//! [`KeyringSecretStore`] is the implementation on the Secret Service D-Bus API (oo7);
+//! [`FakeSecretStore`] is the in-memory fake.
 
 pub mod fake;
+pub mod keyring;
 
 use std::fmt;
 
@@ -15,6 +17,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 pub use fake::FakeSecretStore;
+pub use keyring::KeyringSecretStore;
 
 /// `xdg:schema` attribute of every item (§3.6).
 pub const SECRET_SCHEMA: &str = "io.github.haruki_nikaidou.Line4Linux.Secret";
@@ -22,6 +25,15 @@ pub const SECRET_SCHEMA: &str = "io.github.haruki_nikaidou.Line4Linux.Secret";
 pub const SECRET_APPLICATION: &str = "io.github.haruki_nikaidou.Line4Linux";
 /// `version` attribute: the payload schema version (§3.6).
 pub const SECRET_PAYLOAD_VERSION: &str = "1";
+
+/// The item label shown in keyring UIs (§3.6):
+/// `line4linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`.
+pub fn label(display_name: &str, kind: SecretKind) -> String {
+    format!(
+        "line4linux ({display_name}) – {} [{SECRET_APPLICATION}]",
+        kind.attribute()
+    )
+}
 
 /// The local account id used as the keyring `account` attribute (§3.6).
 ///
@@ -91,6 +103,33 @@ pub fn attributes(account: &AccountId, kind: SecretKind) -> [(&'static str, Stri
     ]
 }
 
+/// The lookup attributes of every account's item of `kind` (§3.6): [`attributes`] without
+/// `account`.
+pub fn kind_attributes(kind: SecretKind) -> [(&'static str, String); 4] {
+    [
+        ("xdg:schema", SECRET_SCHEMA.to_owned()),
+        ("application", SECRET_APPLICATION.to_owned()),
+        ("kind", kind.attribute().to_owned()),
+        ("version", SECRET_PAYLOAD_VERSION.to_owned()),
+    ]
+}
+
+/// Deletes every item of `account`, on logout: `session`, `e2ee-self`, then `db-key`.
+///
+/// Without its `db-key` the account's database cannot be opened again, so the caller removes
+/// the database first ([`SqlStore::destroy`](crate::store::SqlStore::destroy)); otherwise the
+/// next login, which starts a new account with a new key, would find an unreadable file.
+/// Stops at the first failure; deleting is idempotent, so calling it again finishes the job.
+pub async fn delete_account(
+    secrets: &impl SecretStore,
+    account: &AccountId,
+) -> Result<(), SecretError> {
+    for kind in [SecretKind::Session, SecretKind::E2eeSelf, SecretKind::DbKey] {
+        secrets.delete(account, kind).await?;
+    }
+    Ok(())
+}
+
 /// A secret payload (UTF-8 JSON in practice, §3.6). Zeroed on drop and never printed.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(Redacted<Zeroizing<Vec<u8>>>);
@@ -144,20 +183,31 @@ impl From<SecretError> for AppError {
 ///
 /// Invariants:
 ///
-/// - `get`, `put` and `delete` fail with [`SecretError::NoProvider`] without a provider and
-///   with [`SecretError::Locked`] while the collection is locked; they never prompt.
+/// - `get`, `put`, `delete`, `accounts` and `set_display_name` fail with
+///   [`SecretError::NoProvider`] without a provider and with [`SecretError::Locked`] while the
+///   collection is locked; they never prompt.
 /// - Only [`unlock`](SecretStore::unlock) prompts (the provider shows its own dialog).
 /// - `put` replaces the item of the same (account, kind); there is never more than one.
+///   Payloads are UTF-8 (JSON in practice, §3.6).
 /// - `delete` of a missing item succeeds.
+/// - An implementation may keep an item in memory after reading or writing it and answer
+///   `get` from there, also while the collection is locked again, so a re-locking provider
+///   does not cause prompt storms (§3.7); `delete` forgets the in-memory copy too.
 /// - Payloads are never logged ([`Secret`] prints `<redacted>`) and never written to disk
 ///   outside the provider.
 pub trait SecretStore: Send + Sync {
     /// Current availability (`NoSecretService`, `NeedsUnlock`, `Ready`).
     fn state(&self) -> impl Future<Output = KeyringState> + Send;
 
-    /// Asks the provider to unlock the collection. `Ok` when it is unlocked (or already
-    /// was); [`SecretError::Dismissed`] when the user dismissed the prompt.
+    /// Asks the provider to unlock the collection (creating it if the provider has none).
+    /// `Ok` when it is unlocked (or already was); [`SecretError::Dismissed`] when the user
+    /// dismissed the prompt.
     fn unlock(&self) -> impl Future<Output = Result<(), SecretError>> + Send;
+
+    /// Resolves once the collection is unlocked, by [`unlock`](SecretStore::unlock) or by
+    /// anyone else (the provider's `PropertiesChanged`, §3.7); at once when it already is.
+    /// Never prompts. Fails with [`SecretError::NoProvider`] when there is no provider.
+    fn wait_unlocked(&self) -> impl Future<Output = Result<(), SecretError>> + Send;
 
     /// The secret of `(account, kind)`, if stored.
     fn get(
@@ -166,7 +216,8 @@ pub trait SecretStore: Send + Sync {
         kind: SecretKind,
     ) -> impl Future<Output = Result<Option<Secret>, SecretError>> + Send;
 
-    /// Stores or replaces the secret of `(account, kind)`.
+    /// Stores or replaces the secret of `(account, kind)`, labelled with the account's
+    /// display name ([`label`]).
     fn put(
         &self,
         account: &AccountId,
@@ -179,5 +230,23 @@ pub trait SecretStore: Send + Sync {
         &self,
         account: &AccountId,
         kind: SecretKind,
+    ) -> impl Future<Output = Result<(), SecretError>> + Send;
+
+    /// The accounts that have an item of `kind`, sorted. With [`SecretKind::DbKey`] these
+    /// are the local accounts whose database can be opened: the daemon finds its account
+    /// here before the (encrypted) database is readable, so the keyring is the only place
+    /// the account id must be known from.
+    fn accounts(
+        &self,
+        kind: SecretKind,
+    ) -> impl Future<Output = Result<Vec<AccountId>, SecretError>> + Send;
+
+    /// Sets the display name in the labels of `account`'s items (until set, the label shows
+    /// the account id) and relabels the stored ones. The name is kept for later `put`s even
+    /// when relabelling fails.
+    fn set_display_name(
+        &self,
+        account: &AccountId,
+        display_name: &str,
     ) -> impl Future<Output = Result<(), SecretError>> + Send;
 }

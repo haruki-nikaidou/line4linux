@@ -4,25 +4,106 @@
 //! (what lives in SQLite rather than the keyring); `line-protocol.md` §5.4 (persist the
 //! cursor with the applied operations) and §9.3 (`reqSeq` allocation through the store);
 //! `line-api.md` §1.4 (`reqSeq` is a persistent counter that is never reused).
-//! The SQLCipher implementation (sqlx) comes with the engine; [`FakeStore`] is the
-//! in-memory fake. [`StoreReqSeq`] turns a store into `line-api`'s
+//! [`SqlStore`] is the SQLCipher implementation (sqlx); [`FakeStore`] is the in-memory
+//! fake. [`StoreReqSeq`] turns a store into `line-api`'s
 //! [`ReqSeqSource`](line_api::ReqSeqSource).
 //!
 //! A store value is bound to one local account. Every method may run concurrently with the
 //! others; each one is atomic.
 
+#[cfg(test)]
+mod contract;
 pub mod fake;
+pub mod sql;
 
 use line_core::{
-    AppError, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, DomainEvent, HistoryPage,
-    HistoryRequest, Message, MessageId, Mid, OutboxEntry, PlaintextConsent, Profile, ReactionKind,
-    ReadMarker, SearchHit, SearchQuery, SendState, Settings, Timestamp,
+    AppError, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, ContentType, DomainEvent,
+    HistoryPage, HistoryRequest, Message, MessageId, MessagePreview, Mid, OutboxEntry,
+    PlaintextConsent, Profile, ReactionKind, ReadMarker, Redacted, SearchHit, SearchQuery,
+    SendState, Settings, TextRange, Timestamp, objects::content::keys,
 };
 use thiserror::Error;
 
 use crate::sync::SyncCursor;
 
 pub use fake::FakeStore;
+pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
+
+/// Characters of text kept in a chat-list preview.
+const PREVIEW_CHARS: usize = 100;
+/// Characters of context on each side of the first match in a search snippet.
+const SNIPPET_CONTEXT_CHARS: usize = 20;
+
+/// The chat-list preview of a message: its text, or the alternative text of a Flex, rich or
+/// HTML message.
+fn preview(message: &Message) -> MessagePreview {
+    let text = match (&message.text, message.content_type) {
+        (Some(text), _) => Some(text.expose().as_str()),
+        (None, ContentType::Flex | ContentType::Rich | ContentType::Html) => {
+            message.metadata.get(keys::ALT_TEXT)
+        }
+        (None, _) => None,
+    };
+    MessagePreview {
+        id: message.id,
+        from: message.from.clone(),
+        at: message.created_at,
+        content_type: message.content_type,
+        text: text.map(|text| {
+            Redacted::new(match text.char_indices().nth(PREVIEW_CHARS) {
+                Some((cut, _)) => text[..cut].to_owned(),
+                None => text.to_owned(),
+            })
+        }),
+        e2ee: message.e2ee,
+        unsent: message.unsent,
+    }
+}
+
+/// The snippet around the first ASCII-case-insensitive match of `needle` (already
+/// lowercase) and the byte ranges of all matches inside it.
+fn snippet(text: &str, needle: &str) -> Option<(String, Vec<TextRange>)> {
+    let haystack = text.to_ascii_lowercase();
+    let first = haystack.find(needle)?;
+    let start = text[..first]
+        .char_indices()
+        .rev()
+        .nth(SNIPPET_CONTEXT_CHARS - 1)
+        .map_or(0, |(i, _)| i);
+    let after = first + needle.len();
+    let end = text[after..]
+        .char_indices()
+        .nth(SNIPPET_CONTEXT_CHARS)
+        .map_or(text.len(), |(i, _)| after + i);
+    let matches = haystack[start..end]
+        .match_indices(needle)
+        .map(|(i, m)| TextRange {
+            start: i as u32,
+            end: (i + m.len()) as u32,
+        })
+        .collect();
+    Some((text[start..end].to_owned(), matches))
+}
+
+/// The search hit for `text` of a message, if it contains `needle` (already lowercase).
+fn search_hit(
+    chat: ChatId,
+    message: MessageId,
+    from: Mid,
+    at: Timestamp,
+    text: &str,
+    needle: &str,
+) -> Option<SearchHit> {
+    let (snippet, matches) = snippet(text, needle)?;
+    Some(SearchHit {
+        chat,
+        message,
+        from,
+        at,
+        snippet: Redacted::new(snippet),
+        matches,
+    })
+}
 
 /// Why a storage operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

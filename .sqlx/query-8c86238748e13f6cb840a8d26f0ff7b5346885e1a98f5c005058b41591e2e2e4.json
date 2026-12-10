@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO read_marker (chat_mid, reader_mid, up_to) VALUES (?1, ?2, ?3)\n         ON CONFLICT (chat_mid, reader_mid) DO UPDATE SET up_to = excluded.up_to\n         WHERE excluded.up_to > read_marker.up_to",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "8c86238748e13f6cb840a8d26f0ff7b5346885e1a98f5c005058b41591e2e2e4"
+}

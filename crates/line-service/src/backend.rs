@@ -139,8 +139,8 @@ pub trait Backend: Send + Sync + 'static {
     /// Cancels the running login (`Request::CancelLogin`); `LoginState` if none runs.
     fn cancel_login(&self) -> impl Future<Output = Result<(), AppError>> + Send;
 
-    /// Logs out and forgets the session and its credentials (`Request::Logout`); emits
-    /// `AppEvent::Session(LoggedOut)`.
+    /// Logs out and forgets the account (`Request::Logout`): its database and every keyring
+    /// item (`session`, `e2ee-self`, `db-key`). Emits `AppEvent::Session(LoggedOut)`.
     fn logout(&self) -> impl Future<Output = Result<(), AppError>> + Send;
 
     /// Asks the Secret Service to unlock the collection (`Request::UnlockKeyring`); emits

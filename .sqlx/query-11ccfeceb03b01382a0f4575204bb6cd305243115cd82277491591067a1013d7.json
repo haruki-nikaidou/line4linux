@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT up_to FROM read_marker WHERE chat_mid = ?1 AND reader_mid = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "up_to",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "read_marker",
+            "name": "up_to"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "11ccfeceb03b01382a0f4575204bb6cd305243115cd82277491591067a1013d7"
+}

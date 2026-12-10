@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT actor_mid, kind, at FROM reaction WHERE message_id = ?1 ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "actor_mid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reaction",
+            "name": "actor_mid"
+          }
+        }
+      },
+      {
+        "name": "kind",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "reaction",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "reaction",
+            "name": "at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "65c29865b17df6190a089efe52f8405b59d79cfb41e177d51298cedaf5079153"
+}

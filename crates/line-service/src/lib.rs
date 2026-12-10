@@ -1,8 +1,10 @@
 //! The daemon engine's contracts and their in-memory fakes.
 //!
 //! - [`backend`]: [`Backend`], what `line-daemon` serves over IPC.
-//! - [`secret`]: [`SecretStore`], credentials in the Secret Service, and [`FakeSecretStore`].
-//! - [`store`]: storage repository traits ([`Store`]) and [`FakeStore`].
+//! - [`secret`]: [`SecretStore`], credentials in the Secret Service: [`KeyringSecretStore`]
+//!   (oo7) and [`FakeSecretStore`].
+//! - [`store`]: storage repository traits ([`Store`]): [`SqlStore`] (SQLCipher through sqlx,
+//!   migrations in `migrations/`) and [`FakeStore`].
 //! - [`rich`]: Flex, rich and HTML messages parsed into the `line_core::RichContent` tree the
 //!   GUI draws, within fixed limits.
 //! - [`sync`]: [`EventSource`], one batch of sync operations plus the new cursor,
@@ -22,10 +24,13 @@ pub mod sync;
 pub mod demo;
 
 pub use backend::{Backend, EVENT_CHANNEL_CAPACITY, validate_settings};
-pub use secret::{AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore};
+pub use secret::{
+    AccountId, FakeSecretStore, KeyringSecretStore, Secret, SecretError, SecretKind, SecretStore,
+};
 pub use store::{
-    AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, Store, StoreError,
-    StoreReqSeq, SyncChange, SyncRepo, TALK_REQ_SEQ_COUNTER, Upsert,
+    AccountRepo, ChatRepo, ContactRepo, DB_FILE_NAME, DbKey, FakeStore, MessageRepo, OpenError,
+    OutboxRepo, SqlStore, Store, StoreError, StoreReqSeq, SyncChange, SyncRepo,
+    TALK_REQ_SEQ_COUNTER, Upsert,
 };
 pub use sync::{
     EventSource, FakeEventFeed, FakeEventSource, LongPollSource, Resync, SYNC_BATCH_COUNT,

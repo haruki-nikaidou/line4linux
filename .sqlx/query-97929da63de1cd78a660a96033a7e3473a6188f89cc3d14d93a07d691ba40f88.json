@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO chat_e2ee (chat_mid, consent) VALUES (?1, ?2)\n             ON CONFLICT (chat_mid) DO UPDATE SET consent = excluded.consent",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "97929da63de1cd78a660a96033a7e3473a6188f89cc3d14d93a07d691ba40f88"
+}

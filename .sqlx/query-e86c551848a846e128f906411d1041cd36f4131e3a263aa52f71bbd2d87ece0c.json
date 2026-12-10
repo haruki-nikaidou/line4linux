@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mid, display_name, status_message, picture_path FROM profile WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "mid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile",
+            "name": "mid"
+          }
+        }
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "status_message",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile",
+            "name": "status_message"
+          }
+        }
+      },
+      {
+        "name": "picture_path",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile",
+            "name": "picture_path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "e86c551848a846e128f906411d1041cd36f4131e3a263aa52f71bbd2d87ece0c"
+}

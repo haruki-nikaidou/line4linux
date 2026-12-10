@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Regenerates the committed offline query data (`.sqlx/`) of the compile-time checked sqlx
+# queries, or checks it with `--check`. The queries are checked against a throwaway,
+# unencrypted database built from crates/line-service/migrations
+# (docs/src/prepare/linux-platform.md §4.2, §4.8). Use inside the dev shell:
+#   nix develop -c scripts/sqlx-prepare [--check]
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export DATABASE_URL="sqlite:$tmp/dev.db"
+export SQLX_OFFLINE=false
+
+sqlx database create
+sqlx migrate run --source crates/line-service/migrations
+# `prepare` must run under cargo (it reads `CARGO`). The dev shell's `cargo-sqlx` binary finds no
+# SQLite driver ("no driver found for URL scheme \"sqlite\"", sqlx-cli 0.9.0, 2026-12-10) while
+# `sqlx` does, so call `sqlx` with `CARGO` set instead of `cargo sqlx`.
+CARGO=$(command -v cargo) sqlx prepare --workspace "$@" -- --all-targets --all-features

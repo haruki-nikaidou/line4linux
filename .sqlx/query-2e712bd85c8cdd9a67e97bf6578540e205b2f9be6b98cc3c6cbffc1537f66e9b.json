@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO req_seq (counter, next) VALUES (?1, 1)\n               ON CONFLICT (counter) DO UPDATE SET next = next + 1 WHERE next <= 2147483647\n               RETURNING next - 1 AS \"value!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "value!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e712bd85c8cdd9a67e97bf6578540e205b2f9be6b98cc3c6cbffc1537f66e9b"
+}

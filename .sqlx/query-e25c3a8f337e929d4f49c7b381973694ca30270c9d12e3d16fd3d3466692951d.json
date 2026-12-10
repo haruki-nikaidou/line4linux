@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO reaction (message_id, actor_mid, kind, at, seq) VALUES (?1, ?2, ?3, ?4, ?5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "e25c3a8f337e929d4f49c7b381973694ca30270c9d12e3d16fd3d3466692951d"
+}

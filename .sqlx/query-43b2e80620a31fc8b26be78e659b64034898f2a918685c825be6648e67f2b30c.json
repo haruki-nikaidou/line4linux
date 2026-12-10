@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM chat_e2ee WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "43b2e80620a31fc8b26be78e659b64034898f2a918685c825be6648e67f2b30c"
+}

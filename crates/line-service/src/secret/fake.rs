@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use line_core::KeyringState;
+use tokio::sync::watch;
 
 use super::{AccountId, Secret, SecretError, SecretKind, SecretStore};
 
 #[derive(Debug, Default)]
 struct Inner {
-    state: KeyringState,
     dismiss_unlock: bool,
     items: BTreeMap<(AccountId, SecretKind), Secret>,
+    names: BTreeMap<AccountId, String>,
 }
 
 /// An in-memory keyring whose availability tests can script.
@@ -19,25 +20,35 @@ struct Inner {
 /// It follows every [`SecretStore`] invariant: item operations fail with
 /// [`SecretError::NoProvider`] in `NoSecretService` and with [`SecretError::Locked`] in
 /// `NeedsUnlock`; [`unlock`](SecretStore::unlock) moves `NeedsUnlock` to `Ready` unless
-/// [`dismiss_unlock`](FakeSecretStore::dismiss_unlock) is set. Clones share the same
-/// keyring. Items survive [`set_state`](FakeSecretStore::set_state) changes, as a real
-/// collection survives locking.
-#[derive(Debug, Clone, Default)]
+/// [`dismiss_unlock`](FakeSecretStore::dismiss_unlock) is set, and
+/// [`wait_unlocked`](SecretStore::wait_unlocked) resolves on every move to `Ready`. It keeps
+/// no in-memory copies beyond the keyring itself, so a locked keyring refuses every `get`.
+/// Clones share the same keyring. Items survive [`set_state`](FakeSecretStore::set_state)
+/// changes, as a real collection survives locking.
+#[derive(Debug, Clone)]
 pub struct FakeSecretStore {
     inner: Arc<Mutex<Inner>>,
+    state: Arc<watch::Sender<KeyringState>>,
+}
+
+impl Default for FakeSecretStore {
+    fn default() -> Self {
+        FakeSecretStore::new(KeyringState::default())
+    }
 }
 
 impl FakeSecretStore {
     /// An empty keyring in `state`.
     pub fn new(state: KeyringState) -> Self {
-        let store = FakeSecretStore::default();
-        store.lock().state = state;
-        store
+        FakeSecretStore {
+            inner: Arc::default(),
+            state: Arc::new(watch::Sender::new(state)),
+        }
     }
 
     /// Changes the availability (a provider appears or goes away, the collection re-locks).
     pub fn set_state(&self, state: KeyringState) {
-        self.lock().state = state;
+        self.state.send_replace(state);
     }
 
     /// When `true`, [`unlock`](SecretStore::unlock) behaves as if the user dismissed the
@@ -51,37 +62,58 @@ impl FakeSecretStore {
         self.lock().items.len()
     }
 
+    /// The display name set for `account` (for assertions).
+    pub fn display_name(&self, account: &AccountId) -> Option<String> {
+        self.lock().names.get(account).cloned()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ready(&self) -> Result<(), SecretError> {
+        match *self.state.borrow() {
+            KeyringState::NoSecretService => Err(SecretError::NoProvider),
+            KeyringState::NeedsUnlock => Err(SecretError::Locked),
+            KeyringState::Ready => Ok(()),
+        }
     }
 
     fn with_items<T>(
         &self,
         f: impl FnOnce(&mut BTreeMap<(AccountId, SecretKind), Secret>) -> T,
     ) -> Result<T, SecretError> {
-        let mut inner = self.lock();
-        match inner.state {
-            KeyringState::NoSecretService => Err(SecretError::NoProvider),
-            KeyringState::NeedsUnlock => Err(SecretError::Locked),
-            KeyringState::Ready => Ok(f(&mut inner.items)),
-        }
+        self.ready()?;
+        Ok(f(&mut self.lock().items))
     }
 }
 
 impl SecretStore for FakeSecretStore {
     async fn state(&self) -> KeyringState {
-        self.lock().state
+        *self.state.borrow()
     }
 
     async fn unlock(&self) -> Result<(), SecretError> {
-        let mut inner = self.lock();
-        match inner.state {
-            KeyringState::NoSecretService => Err(SecretError::NoProvider),
-            KeyringState::NeedsUnlock if inner.dismiss_unlock => Err(SecretError::Dismissed),
-            KeyringState::NeedsUnlock | KeyringState::Ready => {
-                inner.state = KeyringState::Ready;
-                Ok(())
+        match *self.state.borrow() {
+            KeyringState::NoSecretService => return Err(SecretError::NoProvider),
+            KeyringState::NeedsUnlock if self.lock().dismiss_unlock => {
+                return Err(SecretError::Dismissed);
             }
+            KeyringState::NeedsUnlock | KeyringState::Ready => {}
+        }
+        self.state.send_replace(KeyringState::Ready);
+        Ok(())
+    }
+
+    async fn wait_unlocked(&self) -> Result<(), SecretError> {
+        let mut state = self.state.subscribe();
+        let state = state
+            .wait_for(|state| *state != KeyringState::NeedsUnlock)
+            .await
+            .map_err(|_| SecretError::NoProvider)?;
+        match *state {
+            KeyringState::Ready => Ok(()),
+            _ => Err(SecretError::NoProvider),
         }
     }
 
@@ -108,6 +140,25 @@ impl SecretStore for FakeSecretStore {
         self.with_items(|items| {
             items.remove(&(*account, kind));
         })
+    }
+
+    async fn accounts(&self, kind: SecretKind) -> Result<Vec<AccountId>, SecretError> {
+        self.with_items(|items| {
+            items
+                .keys()
+                .filter(|(_, k)| *k == kind)
+                .map(|(account, _)| *account)
+                .collect()
+        })
+    }
+
+    async fn set_display_name(
+        &self,
+        account: &AccountId,
+        display_name: &str,
+    ) -> Result<(), SecretError> {
+        self.lock().names.insert(*account, display_name.to_owned());
+        self.ready()
     }
 }
 
@@ -149,6 +200,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(store.item_count(), 3);
+        assert_eq!(store.accounts(SecretKind::Session).await.unwrap(), [a, b]);
+        assert_eq!(store.accounts(SecretKind::DbKey).await.unwrap(), [a]);
         let got = store.get(&a, SecretKind::Session).await.unwrap().unwrap();
         assert_eq!(got.expose(), b"two");
         assert_eq!(
@@ -182,6 +235,12 @@ mod tests {
             store.get(&a, SecretKind::Session).await,
             Err(SecretError::NoProvider)
         );
+        assert_eq!(store.wait_unlocked().await, Err(SecretError::NoProvider));
+        assert_eq!(
+            store.set_display_name(&a, "デモ").await,
+            Err(SecretError::NoProvider)
+        );
+        assert_eq!(store.display_name(&a).as_deref(), Some("デモ"));
         assert_eq!(
             AppError::from(SecretError::NoProvider),
             AppError::NoSecretService
@@ -215,9 +274,15 @@ mod tests {
             AppError::KeyringLocked
         );
 
+        let waiter = {
+            let store = store.clone();
+            tokio::spawn(async move { store.wait_unlocked().await })
+        };
         store.dismiss_unlock(false);
         store.unlock().await.unwrap();
+        assert_eq!(waiter.await.unwrap(), Ok(()));
         assert_eq!(store.state().await, KeyringState::Ready);
+        assert_eq!(store.wait_unlocked().await, Ok(()));
         assert_eq!(
             store
                 .get(&a, SecretKind::E2eeSelf)

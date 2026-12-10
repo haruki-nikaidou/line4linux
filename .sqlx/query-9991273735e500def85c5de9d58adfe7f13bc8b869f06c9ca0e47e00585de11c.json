@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT 1 AS one FROM chat_member WHERE chat_mid = ?1 AND state = ?2 AND member_mid = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "one",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "9991273735e500def85c5de9d58adfe7f13bc8b869f06c9ca0e47e00585de11c"
+}

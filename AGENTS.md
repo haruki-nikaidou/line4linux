@@ -204,8 +204,9 @@ the system browser.
 
 Everything runs inside the Nix dev shell (`flake.nix`: the toolchain from `rust-toolchain.toml`,
 pkg-config, OpenSSL for native-tls and SQLCipher, gpui-ce's Wayland/X11/Vulkan/font libraries on
-`LD_LIBRARY_PATH`, SQLite-only `sqlx-cli`, `dbus`, `mdbook`). With direnv, `direnv allow` once and
-`.envrc` loads the shell on `cd` (nix-direnv caches it in `.direnv/`). `scripts/check.sh` runs all checks:
+`LD_LIBRARY_PATH`, SQLite-only `sqlx-cli`, `dbus`, `gnome-keyring` for the keyring tests, `mdbook`).
+With direnv, `direnv allow` once and `.envrc` loads the shell on `cd` (nix-direnv caches it in
+`.direnv/`). `scripts/check.sh` runs all checks:
 
 ```sh
 nix develop -c scripts/check.sh
@@ -217,9 +218,13 @@ It runs, in order:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo sqlx prepare --check --workspace   # once .sqlx/ exists
+scripts/sqlx-prepare --check   # the committed .sqlx/ matches the queries
 mdbook build docs        # fails on any WARN; new pages must be listed in docs/src/SUMMARY.md
 ```
+
+After changing a `query!` or a migration, run `nix develop -c scripts/sqlx-prepare` and commit
+`.sqlx/`. The script builds a throwaway database from `crates/line-service/migrations`; builds
+use `SQLX_OFFLINE=true` and never need a database.
 
 The native build dependencies are explained in
 [`linux-platform.md` §8](docs/src/prepare/linux-platform.md) and

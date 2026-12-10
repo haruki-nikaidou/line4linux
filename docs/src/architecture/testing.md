@@ -67,9 +67,13 @@ notification tests (`app/line-daemon/tests/notifications.rs`) start their own `d
 `dbus-run-session` does, and register a fake `org.freedesktop.Notifications` server on it that
 records `Notify` and `CloseNotification` calls and emits `ActivationToken`, `ActionInvoked`,
 `NotificationReplied` and `NotificationClosed`. The daemon's own integration tests remove
-`DBUS_SESSION_BUS_ADDRESS`, so a demo daemon under test never notifies the desktop. Keyring tests
-will use an unlocked gnome-keyring or oo7-daemon on such a bus, and storage tests an in-memory or
-temporary SQLCipher database. The migration test applies every migration to an empty database
+`DBUS_SESSION_BUS_ADDRESS`, so a demo daemon under test never notifies the desktop. The keyring
+tests (`crates/line-service/tests/keyring.rs`) start `gnome-keyring-daemon --unlock` (from the dev
+shell) on such a bus, with `HOME` and every XDG directory inside the test's temporary directory,
+so its login keyring is created and unlocked with a synthetic password; the bus without it is the
+`ServiceUnknown` case. Storage tests use temporary SQLCipher databases: the repository contract
+runs against `SqlStore` as against `FakeStore`, and `crates/line-service/tests/storage.rs` applies
+every migration to an empty database
 ([linux-platform.md §10](../prepare/linux-platform.md#10-testing-hooks-linux-specific)).
 
 ## Manual desktop checks
@@ -98,7 +102,8 @@ names replaced, E2EE chunks dropped or replaced with synthetic ones
 ## Running the checks
 
 The dev shell provides the toolchain, native libraries (OpenSSL for native-tls and SQLCipher,
-gpui-ce's Wayland/X11/Vulkan/font libraries) and `mdbook`. Run everything inside it:
+gpui-ce's Wayland/X11/Vulkan/font libraries), `sqlx-cli`, `dbus`, `gnome-keyring` and `mdbook`.
+Run everything inside it:
 
 ```sh
 nix develop -c scripts/check.sh
@@ -109,7 +114,8 @@ nix develop -c scripts/check.sh
 1. `cargo fmt --all --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
-4. `cargo sqlx prepare --check --workspace` (once `.sqlx/` exists)
+4. `scripts/sqlx-prepare --check`: the committed `.sqlx/` matches the queries (after changing a
+   query or a migration, run `scripts/sqlx-prepare` and commit `.sqlx/`)
 5. `mdbook build docs`, failing if it prints any `WARN` line
 
 While working on one crate, check only that crate:

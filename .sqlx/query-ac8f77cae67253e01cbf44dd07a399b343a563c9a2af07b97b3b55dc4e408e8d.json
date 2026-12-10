@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sync_partial_full (category, revision) VALUES (?1, ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "ac8f77cae67253e01cbf44dd07a399b343a563c9a2af07b97b3b55dc4e408e8d"
+}

@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT mid, display_name, display_name_override, status_message, picture_path, status,\n                relation, favorite\n         FROM contact WHERE mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "mid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "mid"
+          }
+        }
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "display_name_override",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "display_name_override"
+          }
+        }
+      },
+      {
+        "name": "status_message",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "status_message"
+          }
+        }
+      },
+      {
+        "name": "picture_path",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "picture_path"
+          }
+        }
+      },
+      {
+        "name": "status",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "relation",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "relation"
+          }
+        }
+      },
+      {
+        "name": "favorite",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "contact",
+            "name": "favorite"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e9e0aeb41a880c8ed71bbdd6c3ee9f5bfd0838e7487afb21b1636fd4d3f6e618"
+}

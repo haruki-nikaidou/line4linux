@@ -13,9 +13,7 @@ run() {
 run cargo fmt --all --check
 run cargo clippy --workspace --all-targets -- -D warnings
 run cargo test --workspace
-if [[ -d .sqlx ]]; then
-    run cargo sqlx prepare --check --workspace
-fi
+run scripts/sqlx-prepare --check
 printf '\n==> mdbook build docs\n'
 mdbook_log=$(mdbook build docs 2>&1) || { printf '%s\n' "$mdbook_log"; exit 1; }
 printf '%s\n' "$mdbook_log"

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sync_partial_full",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "7303ed6c8c69e6a4eb39c88ac4fdcf4f9c368dd3030a3bc4961c93db5355db0e"
+}

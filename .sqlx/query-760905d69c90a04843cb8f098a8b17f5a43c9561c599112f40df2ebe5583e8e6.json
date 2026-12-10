@@ -1,0 +1,201 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT m.id, m.chat_mid, m.from_mid, m.to_mid, m.created_at, m.content_type,\n                      m.text, m.metadata, m.rich, m.related_id, m.relation, m.e2ee,\n                      m.e2ee_failure, m.client_msg_id, m.unsent_at,\n                      CASE WHEN m.from_mid = (SELECT mid FROM profile WHERE id = 1) THEN\n                          (SELECT COUNT(*) FROM read_marker r\n                           WHERE r.chat_mid = m.chat_mid AND r.reader_mid <> m.from_mid\n                             AND r.up_to >= m.id)\n                      END AS \"read_count?: i64\"\n               FROM message m\n               WHERE m.chat_mid = ?1\n                 AND (?2 IS NULL OR m.created_at < ?2 OR (m.created_at = ?2 AND m.id < ?3))\n               ORDER BY m.created_at DESC, m.id DESC\n               LIMIT ?4",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "chat_mid",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "chat_mid"
+          }
+        }
+      },
+      {
+        "name": "from_mid",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "from_mid"
+          }
+        }
+      },
+      {
+        "name": "to_mid",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "to_mid"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "content_type",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "content_type"
+          }
+        }
+      },
+      {
+        "name": "text",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "metadata",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "metadata"
+          }
+        }
+      },
+      {
+        "name": "rich",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "rich"
+          }
+        }
+      },
+      {
+        "name": "related_id",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "related_id"
+          }
+        }
+      },
+      {
+        "name": "relation",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "relation"
+          }
+        }
+      },
+      {
+        "name": "e2ee",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "e2ee"
+          }
+        }
+      },
+      {
+        "name": "e2ee_failure",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "e2ee_failure"
+          }
+        }
+      },
+      {
+        "name": "client_msg_id",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "client_msg_id"
+          }
+        }
+      },
+      {
+        "name": "unsent_at",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "unsent_at"
+          }
+        }
+      },
+      {
+        "name": "read_count?: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "760905d69c90a04843cb8f098a8b17f5a43c9561c599112f40df2ebe5583e8e6"
+}

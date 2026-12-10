@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT local_uuid FROM account WHERE id = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "local_uuid",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "account",
+            "name": "local_uuid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "37759d308990edc425c94747334118038f587382f79a2e97fa0254c25bfb8cfb"
+}

@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT name, picture_path, created_at, notifications_disabled, favorite_at, has_group,\n                creator, prevented_join_by_ticket, auto_name\n         FROM chat WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "name",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "picture_path",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "picture_path"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "notifications_disabled",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "notifications_disabled"
+          }
+        }
+      },
+      {
+        "name": "favorite_at",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "favorite_at"
+          }
+        }
+      },
+      {
+        "name": "has_group",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "has_group"
+          }
+        }
+      },
+      {
+        "name": "creator",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "creator"
+          }
+        }
+      },
+      {
+        "name": "prevented_join_by_ticket",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "prevented_join_by_ticket"
+          }
+        }
+      },
+      {
+        "name": "auto_name",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat",
+            "name": "auto_name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "4b807f3df43226b5fb5db1849c4b57fbb44f313ab0185585217f60f6c16d8b0d"
+}

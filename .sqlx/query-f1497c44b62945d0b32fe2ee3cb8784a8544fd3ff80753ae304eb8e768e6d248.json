@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT state, member_mid, since FROM chat_member WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "state",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_member",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "name": "member_mid",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_member",
+            "name": "member_mid"
+          }
+        }
+      },
+      {
+        "name": "since",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_member",
+            "name": "since"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f1497c44b62945d0b32fe2ee3cb8784a8544fd3ff80753ae304eb8e768e6d248"
+}

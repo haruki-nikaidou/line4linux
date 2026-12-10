@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sealable, consent FROM chat_e2ee WHERE chat_mid = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "sealable",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "chat_e2ee",
+            "name": "sealable"
+          }
+        }
+      },
+      {
+        "name": "consent",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "chat_e2ee",
+            "name": "consent"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "34d6c15e53357d18124ce117cf4d9e8ad56b337fe9c533ddfedd552ef4fd0b92"
+}

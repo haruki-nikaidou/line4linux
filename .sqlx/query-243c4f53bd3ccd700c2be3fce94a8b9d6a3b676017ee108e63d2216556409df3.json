@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO chat_e2ee (chat_mid, sealable) VALUES (?1, ?2)\n             ON CONFLICT (chat_mid) DO UPDATE SET sealable = excluded.sealable",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "243c4f53bd3ccd700c2be3fce94a8b9d6a3b676017ee108e63d2216556409df3"
+}

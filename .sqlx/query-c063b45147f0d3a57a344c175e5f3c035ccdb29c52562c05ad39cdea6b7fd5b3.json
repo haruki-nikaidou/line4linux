@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT outgoing, queued_at, state FROM outbox WHERE client_msg_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "outgoing",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "outgoing"
+          }
+        }
+      },
+      {
+        "name": "queued_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "queued_at"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c063b45147f0d3a57a344c175e5f3c035ccdb29c52562c05ad39cdea6b7fd5b3"
+}

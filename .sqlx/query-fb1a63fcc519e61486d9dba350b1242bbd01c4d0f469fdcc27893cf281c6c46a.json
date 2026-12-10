@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM reaction WHERE message_id = ?1 AND actor_mid = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "fb1a63fcc519e61486d9dba350b1242bbd01c4d0f469fdcc27893cf281c6c46a"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO message (id, chat_mid, from_mid, to_mid, created_at, content_type, text,\n                              metadata, rich, related_id, relation, e2ee, e2ee_failure,\n                              client_msg_id, unsent_at)\n         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)\n         ON CONFLICT (id) DO UPDATE SET\n             chat_mid = excluded.chat_mid, from_mid = excluded.from_mid,\n             to_mid = excluded.to_mid, created_at = excluded.created_at,\n             content_type = excluded.content_type, text = excluded.text,\n             metadata = excluded.metadata, rich = excluded.rich,\n             related_id = excluded.related_id, relation = excluded.relation,\n             e2ee = excluded.e2ee, e2ee_failure = excluded.e2ee_failure,\n             client_msg_id = excluded.client_msg_id, unsent_at = excluded.unsent_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 15
+    },
+    "nullable": []
+  },
+  "hash": "6b4e663e29b1861c40a2be6841079cc2170506c74f51eaec6111c4f6834fa175"
+}

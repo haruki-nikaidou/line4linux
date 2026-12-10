@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT outgoing, queued_at, state FROM outbox ORDER BY seq",
+  "describe": {
+    "columns": [
+      {
+        "name": "outgoing",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "outgoing"
+          }
+        }
+      },
+      {
+        "name": "queued_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "queued_at"
+          }
+        }
+      },
+      {
+        "name": "state",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "outbox",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "932aac10a1af1e48fd3ad5211037074266f273a71d6ff25cabae799717c61e28"
+}

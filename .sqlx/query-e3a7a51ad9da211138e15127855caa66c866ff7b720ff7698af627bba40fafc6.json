@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO chat_member (chat_mid, state, member_mid, since) VALUES (?1, ?2, ?3, ?4)\n         ON CONFLICT (chat_mid, state, member_mid) DO UPDATE SET since = excluded.since",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e3a7a51ad9da211138e15127855caa66c866ff7b720ff7698af627bba40fafc6"
+}
