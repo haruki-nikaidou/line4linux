@@ -23,6 +23,7 @@ use reqwest::header::{CONTENT_LENGTH, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Body, Certificate, Client};
 use tokio::time::timeout;
 
+use super::cdn::CdnClient;
 use super::{
     DownloadRequest, OBS_HOST, ObjectInfo, ObjectPath, ObsClient, ObsDownload, ObsError, TalkMeta,
     UploadParams, UploadResult,
@@ -39,6 +40,10 @@ pub const OBS_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest `object_info.obs` body read, in bytes. **[INFERENCE]**: the JSON is a few hundred
 /// bytes; the cap bounds what a broken peer can make the client buffer.
 const MAX_OBJECT_INFO: usize = 64 * 1024;
+
+/// Largest CDN body read, in bytes. **[INFERENCE]**: stickers, emoji and profile pictures are
+/// images of at most a few MiB; the cap bounds what a broken peer can make the client buffer.
+const MAX_CDN_BODY: usize = 16 * 1024 * 1024;
 
 /// [`ObsClient`] over HTTPS.
 ///
@@ -271,27 +276,55 @@ impl ObsClient for HttpObsClient {
         access: Redacted<String>,
         path: ObjectPath,
     ) -> Result<ObjectInfo, ObsError> {
-        let too_large = || ObsError::Unparsable("object_info.obs too large".to_owned());
-        let mut response = self
+        let response = self
             .get(&access, &path, Some("object_info.obs"), None)
             .await?;
-        if response
-            .content_length()
-            .is_some_and(|len| len > MAX_OBJECT_INFO as u64)
-        {
-            return Err(too_large());
-        }
-        let mut body = BytesMut::new();
-        while let Some(chunk) = response.chunk().await.map_err(request_error)? {
-            if body.len() + chunk.len() > MAX_OBJECT_INFO {
-                return Err(too_large());
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body = read_capped(response, MAX_OBJECT_INFO, "object_info.obs").await?;
         serde_json::from_slice(&body).map_err(|_| {
             ObsError::Unparsable("object_info.obs is not the expected JSON".to_owned())
         })
     }
+}
+
+impl CdnClient for HttpObsClient {
+    /// A plain `GET` on the same client (TLS trust, timeouts) without LINE headers: the CDN
+    /// hosts are public (docs/src/prepare/line-protocol.md §7.6).
+    async fn get(&self, url: &str) -> Result<Bytes, ObsError> {
+        let response = timeout(RPC_TIMEOUT, self.client.get(url).send())
+            .await
+            .map_err(|_| ObsError::Timeout)?
+            .map_err(request_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(ObsError::Status {
+                status: status.as_u16(),
+            });
+        }
+        read_capped(response, MAX_CDN_BODY, "CDN body").await
+    }
+}
+
+/// The whole body of `response`, failing as `Unparsable` once it passes `max` bytes.
+async fn read_capped(
+    mut response: reqwest::Response,
+    max: usize,
+    what: &str,
+) -> Result<Bytes, ObsError> {
+    let too_large = || ObsError::Unparsable(format!("{what} too large"));
+    if response
+        .content_length()
+        .is_some_and(|len| len > max as u64)
+    {
+        return Err(too_large());
+    }
+    let mut body = BytesMut::new();
+    while let Some(chunk) = response.chunk().await.map_err(request_error)? {
+        if body.len() + chunk.len() > max {
+            return Err(too_large());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body.freeze())
 }
 
 fn invalid_header(name: &'static str) -> ObsError {

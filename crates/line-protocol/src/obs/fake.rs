@@ -1,38 +1,45 @@
-//! In-memory [`ObsClient`] for tests and the demo daemon.
+//! In-memory [`ObsClient`] and [`CdnClient`] for tests and the demo daemon.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bytes::{Bytes, BytesMut};
 use futures::{Stream, StreamExt, stream};
 use line_core::Redacted;
 
+use super::cdn::CdnClient;
 use super::{
     DownloadRequest, MediaType, ObjectInfo, ObjectPath, ObsClient, ObsDownload, ObsError,
     UploadParams, UploadResult, UploadTarget,
 };
 
-/// Stores objects in memory, keyed by their OBS path.
+/// Stores objects in memory, keyed by their OBS path, and CDN objects keyed by URL. Clones
+/// share the state.
 ///
 /// - Uploads to `reqseq` ([`UploadTarget::Send`]) and to `reqid-…` oids get a fresh
 ///   synthetic OID, as OBS assigns one (docs/src/prepare/line-protocol.md §7.3, §7.4);
-///   other uploads keep their oid. Re-uploading identical bytes answers "not created".
+///   other uploads keep their oid, except that a `<OID>__ud-preview` / `<OID>__ud-hash`
+///   companion answers `<OID>`, as OBS does (§7.4). Re-uploading identical bytes answers
+///   "not created".
 /// - The hash is a fake digest of the bytes, not LINE's algorithm.
 /// - Downloads stream in [`FakeObs::CHUNK_SIZE`] pieces; a missing object is `404`.
+/// - CDN `get`s answer what [`FakeObs::insert_url`] stored, else `404`.
 /// - [`FakeObs::fail_next`] queues errors that the next operations return instead.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FakeObs {
-    state: Mutex<State>,
+    state: Arc<Mutex<State>>,
 }
 
 #[derive(Default)]
 struct State {
     objects: HashMap<String, Stored>,
+    cdn: HashMap<String, Bytes>,
     next_oid: u64,
     failures: VecDeque<ObsError>,
     uploads: Vec<UploadParams>,
     downloads: Vec<DownloadRequest>,
+    cdn_requests: Vec<String>,
 }
 
 struct Stored {
@@ -79,6 +86,11 @@ impl FakeObs {
             .map(|stored| stored.data.clone())
     }
 
+    /// Seeds a public CDN object at `url`.
+    pub fn insert_url(&self, url: &str, data: impl Into<Bytes>) {
+        self.lock().cdn.insert(url.to_owned(), data.into());
+    }
+
     /// Makes the next operation (of any kind) fail with `error`.
     pub fn fail_next(&self, error: ObsError) {
         self.lock().failures.push_back(error);
@@ -92,6 +104,11 @@ impl FakeObs {
     /// Every download request received since the last call, oldest first.
     pub fn take_downloads(&self) -> Vec<DownloadRequest> {
         std::mem::take(&mut self.lock().downloads)
+    }
+
+    /// Every CDN URL requested since the last call, oldest first.
+    pub fn take_cdn_requests(&self) -> Vec<String> {
+        std::mem::take(&mut self.lock().cdn_requests)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -155,8 +172,13 @@ impl ObsClient for FakeObs {
                 hash: hash.clone(),
             },
         );
+        // A companion answers the object it belongs to (§7.4).
+        let answered = ["__ud-preview", "__ud-hash"]
+            .iter()
+            .find_map(|suffix| path.oid.strip_suffix(suffix))
+            .map(str::to_owned);
         Ok(UploadResult {
-            oid: path.oid,
+            oid: answered.unwrap_or(path.oid),
             hash: Some(hash),
             created,
             gid: None,
@@ -214,6 +236,21 @@ impl ObsClient for FakeObs {
             oid: Some(path.oid),
             ..ObjectInfo::default()
         })
+    }
+}
+
+impl CdnClient for FakeObs {
+    async fn get(&self, url: &str) -> Result<Bytes, ObsError> {
+        let mut state = self.lock();
+        state.cdn_requests.push(url.to_owned());
+        if let Some(error) = state.failures.pop_front() {
+            return Err(error);
+        }
+        state
+            .cdn
+            .get(url)
+            .cloned()
+            .ok_or(ObsError::Status { status: 404 })
     }
 }
 
@@ -286,7 +323,7 @@ mod tests {
             .await
             .unwrap()
             .oid;
-        assert_eq!(preview_oid, format!("{}__ud-preview", uploaded.oid));
+        assert_eq!(preview_oid, uploaded.oid);
 
         let download = obs
             .download(
