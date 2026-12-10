@@ -4510,6 +4510,7 @@ version = "0.0.1-alpha1"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
+ "bytes",
  "futures",
  "libsqlite3-sys",
  "line-api",

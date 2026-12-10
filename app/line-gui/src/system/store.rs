@@ -136,6 +136,9 @@ pub struct Store {
     replies: HashMap<ChatId, MessageId>,
     /// The settings screen is open (local UI state).
     settings_open: bool,
+    /// Our E2EE key changed on another device during this session (`OwnKeyChanged`): the
+    /// banner asks the user to log in again.
+    own_key_changed: bool,
 }
 
 impl EventEmitter<RaiseWindow> for Store {}
@@ -183,10 +186,19 @@ impl Store {
         }
     }
 
-    /// Closes the settings screen when the session ends.
+    /// Whether our E2EE key changed on another device since this session began, so new
+    /// sealed messages cannot be opened until the user logs in again.
+    pub fn own_key_changed(&self) -> bool {
+        self.own_key_changed
+    }
+
+    /// Closes the settings screen and drops the re-login notice when the session ends.
     fn session_changed(&mut self, session: &SessionState) {
-        if self.logged_in() && !matches!(session, SessionState::LoggedIn { .. }) {
-            self.settings_open = false;
+        if !matches!(session, SessionState::LoggedIn { .. }) {
+            self.own_key_changed = false;
+            if self.logged_in() {
+                self.settings_open = false;
+            }
         }
     }
 
@@ -389,6 +401,7 @@ impl Store {
             DomainEvent::MissedCall { chat, caller, at } => {
                 self.notice(chat, at, NoticeKind::MissedCall { caller });
             }
+            DomainEvent::OwnKeyChanged => self.own_key_changed = true,
             DomainEvent::Membership {
                 chat,
                 member,

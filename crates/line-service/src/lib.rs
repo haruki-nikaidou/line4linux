@@ -10,8 +10,10 @@
 //! - [`sync`]: [`EventSource`], one batch of sync operations plus the new cursor,
 //!   [`LongPollSource`] over `line_api::TalkApi::sync`, and [`FakeEventSource`];
 //!   [`SyncLoop`], the task that applies batches through a [`SyncHandler`] and stores the
-//!   cursor, with [`FakeSyncHandler`]. Errors are `line_api::ApiError`; `reqSeq` values reach
-//!   `line-api` through [`StoreReqSeq`].
+//!   cursor, with [`FakeSyncHandler`]; [`OperationDecoder`], the `OpType` mapping, with the
+//!   [`ReceivePipeline`] seam for sealed messages and [`SentEchoes`] for our own sends.
+//!   Errors are `line_api::ApiError`; `reqSeq` values reach `line-api` through
+//!   [`StoreReqSeq`].
 //! - `demo` (feature `demo`): `DemoBackend`, a deterministic synthetic [`Backend`].
 //!
 //! Contract: `docs/src/architecture/service.md`.
@@ -35,9 +37,10 @@ pub use store::{
     TALK_REQ_SEQ_COUNTER, Upsert,
 };
 pub use sync::{
-    EventSource, FakeEventFeed, FakeEventSource, FakeSyncHandler, LongPollSource, RATE_LIMIT_PAUSE,
-    Resync, SYNC_BACKOFF, SYNC_BATCH_COUNT, SyncBatch, SyncCursor, SyncError, SyncExit,
-    SyncHandler, SyncLog, SyncLoop,
+    EventSource, FakeEventFeed, FakeEventSource, FakeSyncHandler, LongPollSource, Opened,
+    OperationDecoder, RATE_LIMIT_PAUSE, ReceivePipeline, Resync, SYNC_BACKOFF, SYNC_BATCH_COUNT,
+    SentEchoes, SyncBatch, SyncCursor, SyncError, SyncExit, SyncHandler, SyncLog, SyncLoop,
+    is_sealed,
 };
 
 #[cfg(feature = "demo")]

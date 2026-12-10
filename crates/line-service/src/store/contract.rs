@@ -691,6 +691,7 @@ pub(crate) async fn apply_sync_persists_changes_with_the_cursor_and_drops_replay
             caller: peer.clone(),
             at,
         }),
+        change(DomainEvent::OwnKeyChanged),
     ];
     let cursor = SyncCursor {
         revision: 42,
@@ -702,7 +703,7 @@ pub(crate) async fn apply_sync_persists_changes_with_the_cursor_and_drops_replay
         .apply_sync(changes.clone(), cursor.clone())
         .await
         .unwrap();
-    assert_eq!(applied.len(), 5);
+    assert_eq!(applied.len(), 6);
     assert_eq!(store.cursor().await.unwrap(), cursor);
     let members = store
         .chat(&g)
@@ -716,7 +717,7 @@ pub(crate) async fn apply_sync_persists_changes_with_the_cursor_and_drops_replay
     let reactions = store.message(id(1)).await.unwrap().unwrap().reactions;
     assert_eq!(reactions[0].at, at);
 
-    // Replaying the same batch changes nothing; only the stateless missed call remains.
+    // Replaying the same batch changes nothing; only the stateless notices remain.
     let next = SyncCursor {
         revision: 43,
         ..SyncCursor::default()
@@ -724,7 +725,7 @@ pub(crate) async fn apply_sync_persists_changes_with_the_cursor_and_drops_replay
     let replayed = store.apply_sync(changes, next.clone()).await.unwrap();
     assert!(matches!(
         replayed.as_slice(),
-        [DomainEvent::MissedCall { .. }]
+        [DomainEvent::MissedCall { .. }, DomainEvent::OwnKeyChanged]
     ));
     assert_eq!(store.cursor().await.unwrap(), next);
 

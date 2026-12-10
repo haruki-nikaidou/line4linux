@@ -1044,7 +1044,7 @@ Operation struct is the same on native, so we assume the same meaning
 | 40 | `SEND_CHAT_CHECKED` | chatMid | lastMessageId | | we read the chat (on another device) |
 | 41 | `SEND_CHAT_REMOVED` | chatMid | lastMessageId | | chat deleted locally elsewhere |
 | 49 | `UPDATE_CONTACT` | mid | | | refresh contact |
-| 50 / 51 | `NOTIFIED_RECEIVED_CALL` / `CANCEL_CALL` | call mid | | | §4.9 |
+| 50 / 51 | `NOTIFIED_RECEIVED_CALL` / `CANCEL_CALL` | caller mid, or call id | token, or caller mid | JSON or kind | §4.9. linejs reads 50 both ways: its audio-call parser takes `param1` as the caller (a user mid that is not ours) and `param2` as a token ([incoming.ts L59-L74][lj-call-audio]); its generic parser takes `param1` as the call id and `param2` as the caller ([call/mod.ts L380-L395][lj-call-ops]) **[UNVERIFIED]** (2026-12-11) |
 | 54 | `FAILED_SEND_MESSAGE` | | | | mark as failed **[INFERENCE]** |
 | **55** | `NOTIFIED_READ_MESSAGE` | chatMid | reader mid | messageId | read receipt from someone else |
 | 60 / 61 | `NOTIFIED_JOIN_CHAT` / `NOTIFIED_LEAVE_CHAT` | chatMid (61: either order, check the prefix) | member mid | | membership |
@@ -1053,14 +1053,14 @@ Operation struct is the same on native, so we assume the same meaning
 | 73–77 | `NOTIFIED_E2EE_KEY_EXCHANGE_REQ/RESP`, `…_MESSAGE_RESEND_REQ/RESP`, `NOTIFIED_E2EE_KEY_UPDATE` | | | | see e2ee.md |
 | 121 / 122 | `UPDATE_CHAT` / `NOTIFIED_UPDATE_CHAT` | chatMid | | | re-fetch the chat |
 | 120 | `CREATE_CHAT` | chatMid | | | |
-| 123 / 124 | `INVITE_INTO_CHAT` / `NOTIFIED_INVITE_INTO_CHAT` | chatMid | | | pending invitation |
+| 123 / 124 | `INVITE_INTO_CHAT` / `NOTIFIED_INVITE_INTO_CHAT` | chatMid | inviter **[UNVERIFIED]** | invitees, `\x1e`-separated **[UNVERIFIED]** | pending invitation. line-rs reads `param2`/`param3` from LINE macOS RE ([listen.rs L198-L335][lr-listen], 2026-12-11) |
 | 125 / 126 | `CANCEL_CHAT_INVITATION` / `NOTIFIED_…` | chatMid | | invitee | |
-| 127 / 128 | `DELETE_SELF_FROM_CHAT` / `NOTIFIED_…` | chatMid | | | we (or someone) left |
-| 129 / 130 | `ACCEPT_CHAT_INVITATION` / `NOTIFIED_…` | chatMid | | | |
+| 127 / 128 | `DELETE_SELF_FROM_CHAT` / `NOTIFIED_…` | chatMid | 128: who left **[UNVERIFIED]** | | we (or someone) left. line-rs reads `param2` of 128 as the member ([listen.rs][lr-listen]) |
+| 129 / 130 | `ACCEPT_CHAT_INVITATION` / `NOTIFIED_…` | chatMid | 130: who joined **[UNVERIFIED]** | | line-rs reads `param2` of 130 as the member ([listen.rs][lr-listen]) |
 | 131 | `REJECT_CHAT_INVITATION` | chatMid | | | |
-| 132 / 133 | `DELETE_OTHER_FROM_CHAT` / `NOTIFIED_…` | chatMid | actor | removed mid | kick |
-| **139 / 140** | `SEND_REACTION` / `NOTIFIED_SEND_REACTION` | messageId | JSON `{"chatMid", "curr": {"predefinedReactionType": n} \| {"paidReactionType": {...}} \| null}` | actor mid (140) | `curr == null` means the reaction was removed ([beeper reaction.go L18-L62][bl-reaction]) |
-| 158 / 159 | `EDIT_MESSAGE` / `NOTIFIED_EDIT_MESSAGE` | | | | message edited; `message` has `EDITED`/`UPDATED_TIME` metadata ([talk.ts L409-L430][lj-msg-edited]) **[UNVERIFIED params]** |
+| 132 / 133 | `DELETE_OTHER_FROM_CHAT` / `NOTIFIED_…` | chatMid | actor | removed mid(s) | kick. line-rs splits `param3` of 133 on `\x1e` ([listen.rs][lr-listen]); beeper takes the removed member of 132 from `param2` ([sync.go][bl-sync-ops]) **[UNVERIFIED]** |
+| **139 / 140** | `SEND_REACTION` / `NOTIFIED_SEND_REACTION` | messageId | JSON `{"chatMid", "curr": {"predefinedReactionType": n} \| {"paidReactionType": {...}} \| null}` | actor mid (140) | `curr == null` means the reaction was removed ([beeper reaction.go L18-L62][bl-reaction]). 139 is always our own; a 140 without `param3` is attributed to `chatMid` only when that is a user ([sync.go L1624-L1641][bl-reaction-sender]) |
+| 158 / 159 | `EDIT_MESSAGE` / `NOTIFIED_EDIT_MESSAGE` | | | | message edited; `message` is set, with `EDITED`/`UPDATED_TIME` metadata, and is decrypted like a received one ([client.ts L183-L197][lj-client-edit], [talk.ts L409-L430][lj-msg-edited]) **[UNVERIFIED params]** |
 
 ---
 
@@ -1450,6 +1450,8 @@ All repository links are pinned to the commits listed in the status note.
 [lj-msg-types]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/client/features/message/internal-types.ts#L1-L47
 [lj-chat-fetch]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/client/features/chat/mod.ts#L158-L180
 [lj-call-ops]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/client/features/call/mod.ts#L380-L395
+[lj-call-audio]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/client/features/call/incoming.ts#L59-L74
+[lj-client-edit]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/client/client.ts#L183-L197
 [lj-skill-roadmap]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/skills/linejs/SKILL.md#L60-L78
 [lj-skill-constraints]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/skills/linejs/SKILL.md#L80-L87
 [lj-thrift-ts]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts
@@ -1584,6 +1586,7 @@ All repository links are pinned to the commits listed in the status note.
 [bl-sync-dedupe]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/sync.go#L2253-L2262
 [bl-sync-ops]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/sync.go#L2264-L2505
 [bl-reaction]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/line/reaction.go#L18-L123
+[bl-reaction-sender]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/sync.go#L1624-L1641
 
 [ok-tree]: https://github.com/NiceDayZc/OkLine/tree/2e3437977368802edcc2219798b9d5333665ebca
 [ok-endpoints]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/endpoints.py#L21-L47
@@ -1607,6 +1610,7 @@ All repository links are pinned to the commits listed in the status note.
 [lr-config]: https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/base/mod.rs#L47-L103
 [lr-auth]: https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/service/auth.rs#L13-L136
 [lr-service-mod]: https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/service/mod.rs#L143
+[lr-listen]: https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/client/listen.rs#L198-L335
 
 [help-main-sub]: https://help.line.me/line/smartphone?contentId=20000132&lang=en
 [help-sub-logout]: https://help.line.me/line/smartphone/sp?contentId=50001462&lang=ja

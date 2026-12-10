@@ -146,6 +146,9 @@ pub const VERSION_MISMATCH: &str = "デーモンのバージョンが一致し�
 pub const VERSION_MISMATCH_HINT: &str =
     "line4linux のデーモンと GUI を同じバージョンに揃えてから再起動してください。";
 
+/// Banner when our E2EE key was replaced on the phone (`DomainEvent::OwnKeyChanged`).
+pub const OWN_KEY_CHANGED: &str = "スマートフォンで暗号化キーが変更されたため、新しいメッセージを復号できません。設定からログアウトし、もう一度ログインしてください。";
+
 /// One-time notice when the system font "Noto Sans CJK JP" is missing (gpui-ce.md §4.2).
 pub const FONT_MISSING: &str = "Noto Sans CJK JP が見つかりません";
 

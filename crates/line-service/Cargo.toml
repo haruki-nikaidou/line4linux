@@ -33,6 +33,8 @@ png = { workspace = true, optional = true }
 libsqlite3-sys.workspace = true
 
 [dev-dependencies]
+# `idl::Message.chunks` of synthetic sealed messages in the operation-decoding tests.
+bytes.workspace = true
 tempfile.workspace = true
 # The sync loop's end-to-end tests run `LineClient` over `LegyTransport` against the fake LEGY.
 mocked-server.workspace = true

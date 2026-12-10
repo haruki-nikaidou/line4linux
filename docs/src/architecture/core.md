@@ -161,6 +161,7 @@ persists each change before it emits the event.
 | `ContactUpdated`, `ProfileUpdated`, `ChatUpdated`, `ChatRemoved` | entity changes |
 | `KeyChanged { mid, fingerprint }` | a peer's E2EE key changed |
 | `MissedCall { chat, caller, at }` | a call we did not answer |
+| `OwnKeyChanged` | our own E2EE key was replaced on another device; the user must log in again to open messages sealed to the new key ([e2ee.md §4.4](../prepare/e2ee.md#44-rotation-and-what-a-secondary-device-must-not-do)). The GUI shows a banner until the session ends |
 
 ## App-facing view types (`line_core::app`)
 

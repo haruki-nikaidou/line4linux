@@ -245,7 +245,7 @@ impl Inner {
                 self.fingerprints.insert(mid.clone(), fingerprint.clone())
                     != Some(fingerprint.clone())
             }
-            DomainEvent::MissedCall { .. } => true,
+            DomainEvent::MissedCall { .. } | DomainEvent::OwnKeyChanged => true,
         }
     }
 

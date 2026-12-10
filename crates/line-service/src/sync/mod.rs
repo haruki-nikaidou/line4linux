@@ -6,14 +6,16 @@
 //! only writer of the cursor). [`LongPollSource`] (long-poll `/SYNC4` over
 //! [`TalkApi::sync`]) is the first [`EventSource`]; HTTP/2 push fits the same trait later.
 //! [`SyncLoop`] is that task: it applies each batch through a [`SyncHandler`] (the engine) and
-//! [`SyncRepo::apply_sync`](crate::SyncRepo::apply_sync). [`FakeEventSource`] and
-//! [`FakeSyncHandler`] are the in-memory fakes.
+//! [`SyncRepo::apply_sync`](crate::SyncRepo::apply_sync). [`OperationDecoder`] is the
+//! `OpType` mapping the engine's [`SyncHandler::decode`] runs, handing sealed messages to a
+//! [`ReceivePipeline`]. [`FakeEventSource`] and [`FakeSyncHandler`] are the in-memory fakes.
 //!
 //! Errors are `line-api`'s [`ApiError`] unchanged: it already carries everything the sync
 //! loop needs (the logout reason for `SessionState::Kicked`, the rate-limit signal, must
 //! upgrade, retry classes), and the engine handles it with the same table as every other
 //! call (`docs/src/architecture/api.md`). [`SyncError`] adds the store's errors.
 
+mod decode;
 pub mod fake;
 mod task;
 
@@ -25,6 +27,7 @@ use line_protocol::idl::{Operation, SyncCategories, SyncRequest, SyncResponse, S
 
 use crate::store::{StoreError, SyncChange};
 
+pub use decode::{Opened, OperationDecoder, ReceivePipeline, SentEchoes, is_sealed};
 pub use fake::{FakeEventFeed, FakeEventSource, FakeSyncHandler, SyncLog, feed_dropped};
 pub use task::{RATE_LIMIT_PAUSE, SYNC_BACKOFF, SyncExit, SyncLoop};
 

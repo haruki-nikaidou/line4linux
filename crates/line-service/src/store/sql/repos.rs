@@ -841,7 +841,8 @@ async fn key_changed(
     Ok(true)
 }
 
-/// Applies one sync change; `true` if it changed stored state (always for `MissedCall`).
+/// Applies one sync change; `true` if it changed stored state (always for the stateless
+/// `MissedCall` and `OwnKeyChanged`).
 async fn apply(conn: &mut SqliteConnection, change: &SyncChange) -> Result<bool, StoreError> {
     let at = change.at;
     match &change.event {
@@ -874,7 +875,7 @@ async fn apply(conn: &mut SqliteConnection, change: &SyncChange) -> Result<bool,
         DomainEvent::KeyChanged { mid, fingerprint } => {
             key_changed(conn, mid, fingerprint.as_ref()).await
         }
-        DomainEvent::MissedCall { .. } => Ok(true),
+        DomainEvent::MissedCall { .. } | DomainEvent::OwnKeyChanged => Ok(true),
     }
 }
 

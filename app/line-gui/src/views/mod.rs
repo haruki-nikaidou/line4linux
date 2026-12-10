@@ -131,8 +131,17 @@ impl RootView {
 
     fn banner(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let t = cx.tokens();
-        match self.store.read(cx).connection() {
-            Connection::Connecting | Connection::Online => None,
+        let store = self.store.read(cx);
+        match store.connection() {
+            Connection::Connecting => None,
+            Connection::Online => (store.logged_in() && store.own_key_changed()).then(|| {
+                Alert::warning("own-key-banner", strings::OWN_KEY_CHANGED)
+                    .banner()
+                    .bg(t.warning)
+                    .border_color(t.warning)
+                    .text_color(t.on_warning)
+                    .into_any_element()
+            }),
             Connection::Reconnecting => Some(
                 Alert::warning("connection-banner", strings::RECONNECTING)
                     .banner()

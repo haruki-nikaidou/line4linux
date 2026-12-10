@@ -245,9 +245,9 @@ Invariants:
   transaction ([line-protocol.md §5.4](../prepare/line-protocol.md#54-what-to-persist-sqlite-same-transaction-as-the-applied-ops)).
   A `SyncChange` is a `DomainEvent` with `at` (the operation's `createdTime`, used for
   reaction and membership times). Applying is idempotent; it returns the events that
-  changed stored state, so a replayed operation is not notified twice. `MissedCall` has
-  no stored state and is always returned; `KeyChanged` stores the peer's latest
-  fingerprint; `Membership` updates members and invitees.
+  changed stored state, so a replayed operation is not notified twice. `MissedCall` and
+  `OwnKeyChanged` have no stored state and are always returned; `KeyChanged` stores the
+  peer's latest fingerprint; `Membership` updates members and invitees.
 - **`next_req_seq`** hands out 0, 1, 2, … per named counter (e.g. `"talk"`). Allocation is
   serialized and persisted before it returns, so a value is never reused, even when the
   request that used it fails; at `i32::MAX` the counter is exhausted rather than wrapping
@@ -443,9 +443,11 @@ impl<E: EventSource, S: SyncRepo, H: SyncHandler, A: TalkApi> SyncLoop<E, S, H, 
 
 One `SyncLoop` per account runs as its own task
 ([§9.3](../prepare/line-protocol.md#93-concurrency-design-line-service-engine-inside-line-daemon)).
-The engine implements `SyncHandler`: `decode` is the `OpType` mapping and the E2EE receive
-pipeline, `resync` rebuilds local state, `publish` emits the events (and the chat-list rows
-they touch) on the `Backend` channel, `set_state` emits `AppEvent::Sync`. Each step:
+The engine implements `SyncHandler`: `decode` runs the
+[`OperationDecoder`](#operationdecoder-optype-to-domain-changes) (the `OpType` mapping and,
+through it, the E2EE receive pipeline), `resync` rebuilds local state, `publish` emits the
+events (and the chat-list rows they touch) on the `Backend` channel, `set_state` emits
+`AppEvent::Sync`. Each step:
 
 1. Resume from the stored cursor (read again after every error, so nothing unstored is
    skipped). With an all-zero cursor (a fresh account), bootstrap first: `getLastOpRevision`,
@@ -475,6 +477,84 @@ back-off is dropped, which loses nothing because the cursor only moves inside `a
 The loop never shares a connection with RPCs while it polls: `LegyTransport` opens another
 pooled connection whenever every pooled one is busy, so a held `/SYNC4` request never delays a
 send ([transport.md](transport.md)).
+
+### `OperationDecoder`: `OpType` to domain changes
+
+```rust,ignore
+pub struct Opened { pub e2ee: E2eeState, pub text: Option<Redacted<String>>, pub metadata: ContentMetadata }
+pub trait ReceivePipeline: Send {                   // E2EE receive pipeline (e2ee.md §18)
+    fn open(&mut self, message: &idl::Message) -> impl Future<Output = Result<Opened, SyncError>> + Send;
+}
+pub fn is_sealed(message: &idl::Message) -> bool;   // five or more `chunks`
+
+pub struct SentEchoes { /* reqSeq → chat; Clone shares */ }
+impl SentEchoes {
+    pub fn new() -> Self;
+    pub fn expect(&self, seq: ReqSeq, chat: ChatId); // before our sendMessage goes out
+    pub fn forget(&self, seq: ReqSeq);               // the send was given up
+}
+
+impl<A: TalkApi, S: MessageRepo, P: ReceivePipeline> OperationDecoder<A, S, P> {
+    pub fn new(me: Mid, api: A, store: S, pipeline: P, echoes: SentEchoes) -> Self;
+    pub async fn decode(&mut self, operations: Vec<idl::Operation>) -> Result<Vec<SyncChange>, SyncError>;
+}
+```
+
+`decode` maps each operation of a batch, in server order, to `SyncChange`s with `at` = its
+`createdTime` ([line-api.md §5.7](../prepare/line-api.md#57-operation-and-optype)). Params
+that do not parse (a missing or invalid mid or message id, reaction JSON that does not
+decode, an OpenChat mid) skip the operation; unknown and unhandled types are skipped too.
+Only the type is logged, never a param or a message.
+
+| OpType | Change |
+|---|---|
+| 25 `SEND_MESSAGE`, 26 `RECEIVE_MESSAGE` | `MessageUpserted`, in the chat given by the chat-id rule. A 25 whose `reqSeq` and `to` match a `SentEchoes` entry is dropped (once): the send pipeline stores that message itself. A missing `from` on 25 is our mid |
+| 158 `EDIT_MESSAGE`, 159 `NOTIFIED_EDIT_MESSAGE` | `MessageUpserted` of the operation's `message` (its `EDITED` / `UPDATED_TIME` metadata included), replacing the stored copy |
+| 40 `SEND_CHAT_CHECKED` | `Read` with our mid as reader (`param1` chat, `param2` message) |
+| 55 `NOTIFIED_READ_MESSAGE` | `Read` (`param2` reader, `param3` message); a 1:1 chat is the reader's, whichever mid `param1` holds |
+| 64 `DESTROY_MESSAGE`, 65 `NOTIFIED_DESTROY_MESSAGE` | `MessageUnsent` (`param2` message); the local copy is kept, marked 送信取消 |
+| 139 `SEND_REACTION`, 140 `NOTIFIED_SEND_REACTION` | `ReactionChanged` (`param1` message, `param2` JSON, `curr: null` = `None`). The actor is us on 139, `param3` on 140; a 140 without `param3` is the peer's only when `chatMid` is a user |
+| 60 `NOTIFIED_JOIN_CHAT`, 130 `NOTIFIED_ACCEPT_CHAT_INVITATION` | `Membership { Joined }` for `param2` |
+| 61 `NOTIFIED_LEAVE_CHAT`, 128 `NOTIFIED_DELETE_SELF_FROM_CHAT` | `Membership { Left }`; on 61 chat and member come in either order |
+| 123 `INVITE_INTO_CHAT`, 124 `NOTIFIED_INVITE_INTO_CHAT` | `Membership { Invited }` for each mid of `param3`; the chat is re-fetched when there is none or one is ours |
+| 125 / 126 `(NOTIFIED_)CANCEL_CHAT_INVITATION` | `Membership { InvitationCancelled }` for `param3` |
+| 127 `DELETE_SELF_FROM_CHAT`, 131 `REJECT_CHAT_INVITATION` | `Membership { Left }` / `{ InvitationRejected }` for us |
+| 129 `ACCEPT_CHAT_INVITATION` | `Membership { Joined }` for us, and the chat is re-fetched |
+| 132 `DELETE_OTHER_FROM_CHAT` | `Membership { Removed { by: us } }` for `param3`, or `param2` when `param3` is empty |
+| 133 `NOTIFIED_DELETE_OTHER_FROM_CHAT` | `Membership { Removed { by: param2 } }` for `param3` |
+| 120 `CREATE_CHAT`, 121 `UPDATE_CHAT`, 122 `NOTIFIED_UPDATE_CHAT` | the chat is re-fetched (`ChatUpdated`) |
+| 41 `SEND_CHAT_REMOVED` | `ChatRemoved` |
+| 2, 4, 5, 6, 7, 49 (contact ops) | the contact (`param1`) is re-fetched (`ContactUpdated`); our own mid re-fetches our profile |
+| 1 `UPDATE_PROFILE` | our profile is re-fetched (`ProfileUpdated`) |
+| 50 `NOTIFIED_RECEIVED_CALL` | `MissedCall` from the first user mid of `param1`/`param2` that is not ours: this client cannot answer calls ([line-api.md §4.9](../prepare/line-api.md#49-calls-post-mvp-reference-only)) |
+| 51 `CANCEL_CALL` | nothing (the call is already a missed call) |
+| 72 `REGISTER_E2EE_PUBLICKEY`, 77 `NOTIFIED_E2EE_KEY_UPDATE` | `OwnKeyChanged` when a param is our mid (re-login notice); a peer's new key is left to the receive pipeline's TOFU check |
+| anything else (0, 54, 62, 73–76, …) | nothing |
+
+Membership params are lists separated by `\x1e`; mids other than users and bots are ignored.
+Where an operation names no member, the chat is re-fetched instead.
+
+- **Sealed messages.** A message with five or more `chunks` goes to the `ReceivePipeline`
+  before it is stored. Its `Opened` gives the E2EE state and text and adds the payload's
+  metadata over the envelope's. A message that cannot be opened is still stored, as
+  `CannotDecrypt { reason }`; an `Err` (a key fetch that may work later) fails the batch.
+  Plain messages are `E2eeState::Plain` with their `text` (text content only).
+- **Chats of unsends and reactions** come from the message itself when it is known (decoded
+  earlier in the batch, or stored), else from the operation's params; our own mid is never a
+  chat.
+- **Re-fetches** are collected over the batch: one `getProfile`, one `getContacts` and one
+  `getChats` at most, whose results are appended after the other changes, so a membership
+  change of the same batch is still reported. A refusal that will not change on a retry
+  (`NotFound`, `InvalidRequest`, `NotCapable`) skips the re-fetch; any other error fails the
+  batch, which the sync loop polls again after its back-off.
+- **`SentEchoes`** is in memory only: the send pipeline adds each `sendMessage` before it goes
+  out and forgets it when the send is given up. An echo matches only when its `to` is the chat
+  we sent to, since another device numbers its requests on its own. After a restart an echo is
+  stored like a message sent from another device.
+
+The unit tests (`sync::decode`) cover each operation type above with synthetic operations over
+`FakeLineApi`, `FakeStore` and a scripted pipeline, plus the echo dedupe, a reused `reqSeq`
+from another device, a pipeline error, one re-fetch per batch and a refused or failed re-fetch.
 
 ## Rich content (`line_service::rich`)
 

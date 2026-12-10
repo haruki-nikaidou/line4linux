@@ -95,4 +95,8 @@ pub enum DomainEvent {
         /// When the call came in.
         at: Timestamp,
     },
+    /// Our own E2EE identity key was replaced on another device (the phone re-registered
+    /// it): messages sealed to the new key cannot be opened until the user logs in again,
+    /// which hands the new keychain over (`e2ee.md` §4.4).
+    OwnKeyChanged,
 }
