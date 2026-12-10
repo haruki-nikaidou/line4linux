@@ -817,7 +817,119 @@ Contract lands with issue #44.
 
 ## Send pipeline (`line_service::send`)
 
-Contract lands with issue #45.
+```rust,ignore
+pub const MAX_RETRIES: u32 = 3;                     // per attempt, all with the same reqSeq
+
+pub struct SendQueue<A, S, K, M> { /* Clone shares the queue */ }
+impl<A: TalkApi + 'static, S: Store + Clone + 'static, K: SealKeys + 'static, M: MediaSend + 'static>
+    SendQueue<A, S, K, M>
+{
+    pub fn new(me: Mid, api: A, store: S, keys: K, media: M, limiter: RateLimiter,
+               echoes: SentEchoes, events: broadcast::Sender<AppEvent>) -> Self;
+    pub async fn start(&self) -> Result<(), AppError>;      // recovery, then the workers
+    pub async fn send(&self, outgoing: Outgoing) -> Result<(), AppError>;
+    pub async fn retry(&self, id: ClientMsgId) -> Result<(), AppError>;
+    pub async fn discard(&self, id: ClientMsgId) -> Result<(), AppError>;
+    pub async fn set_consent(&self, chat: ChatId, consent: PlaintextConsent) -> Result<(), AppError>;
+    pub async fn shutdown(&self);
+}
+```
+
+The outbox state machine behind `Backend::send`, `retry_send`, `discard_send` and
+`set_plaintext_consent`. The engine passes its `Limited` client as `api` with the same
+`RateLimiter`, the key store as `keys` and the media service as `media`
+([e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs),
+[line-api.md §4.4](../prepare/line-api.md#44-messages)).
+
+- **Commands.** `send` rejects an empty text (`Invalid`) and a group or room the store does
+  not know (`NotFound`); a peer chat is always accepted. A `client_msg_id` still in the outbox
+  is accepted again without effect. Otherwise the entry is stored `Queued`, published
+  (`AppEvent::Outbox`) and its chat's worker is woken. `retry` queues a `Failed` entry again
+  (`Invalid` otherwise); `discard` removes any entry that is not `Sending` (`OutboxRemoved`).
+  `set_consent` stores the answer and publishes the chat's row: `Granted` queues the chat's
+  `AwaitingConsent` entries again, `Refused` fails them with `PlaintextRefused`. These state
+  changes and the workers' are serialized, so a discarded entry is never sent and a consent
+  answer is never missed.
+- **`start`** runs once, before the first command: an entry still `Sending` becomes
+  `Failed { Network }` (it may or may not have reached LINE, so resending is the user's call),
+  `Queued` entries are sent, `AwaitingConsent` and `Failed` entries stay, and an entry left
+  `Sent` (stored, not yet removed) is removed.
+- **Workers.** One task per chat with pending entries; it ends when none is left. It takes the
+  chat's entries in outbox order, stops at an `AwaitingConsent` entry (later ones wait behind
+  it) and passes over failed ones. Before each entry it waits for `RateLimiter::wait_ready`, so
+  after a rate-limit signal the next entry goes out once the pause is over; when the limiter
+  is blocked (`ABUSE_BLOCK`) every queued entry of the chat fails with `RateLimited`.
+  `shutdown` lets each worker finish its current entry (a worker waiting for a pause stops at
+  once) and waits for them; `Queued` entries go out after the next `start`.
+- **Route.** Text is `NONE` (0), a sticker `STICKER` (7), image, video, audio and file 1, 2, 3
+  and 14, a location `LOCATION` (15). A type outside `SEALABLE_CONTENT_TYPES` (the sticker) is
+  always sent plain, without consent ([e2ee.md §11](../prepare/e2ee.md#11-other-content-types-what-is-and-is-not-sealed)).
+  Otherwise `SealKeys::seal_plan` decides, and for media `MediaSend::flow` too (asked only
+  when the plan would seal the type): the message is sealed iff the plan is `Sealed`, its
+  `allowed_types` holds the type and media takes the `Sealed` flow. `set_sealable(chat, plan is
+  Sealed)` stores the badge. A message that is not sealed takes the consent path: `Granted`
+  sends plain, `Refused` fails (`PlaintextRefused`), `NotAsked` parks the entry in
+  `AwaitingConsent`, which is the GUI's cue to ask once for the chat. Plaintext is never
+  automatic.
+- **Attempt.** The entry becomes `Sending`; a fresh `reqSeq` comes from
+  `StoreReqSeq::talk` and goes to `SentEchoes::expect` before the request. `sendMessage`
+  carries `to`, `contentType` and `contentMetadata`; a reply sets `relatedMessageId`,
+  `messageRelationType = REPLY` and `relatedMessageServiceCode = TALK`; mentions (`MENTION`)
+  and sticker keys are plaintext metadata in both modes.
+  - *Plain:* `from` = us, `text` for text, `REPLACE` and `STICON_OWNERSHIP` for inline emoji,
+    `location` with degrees = micro-degrees / 10⁶.
+  - *Sealed:* no `from`, `text` or `location`; the payload is the text with its `REPLACE`
+    object, the location, or (media) the key material and file name of
+    `MediaSend::upload_sealed`, whose `SID`/`OID`/… metadata is merged. `STICON_OWNERSHIP`
+    stays plaintext, as OkLine's port of the extension's `EL` leaves it
+    ([e2ee.md §11](../prepare/e2ee.md#11-other-content-types-what-is-and-is-not-sealed)).
+    `seal` uses `SealKeys::next_nonce` for v2 (v1 has no counter); `contentMetadata` gains
+    `e2eeVersion` (`"1"`/`"2"`) and `contentType` (decimal)
+    ([e2ee.md §8.3](../prepare/e2ee.md#83-contentmetadata-flags)).
+  - *Plain media:* `MediaSend::plain_metadata` before `sendMessage`, `upload_plain(server id)`
+    after it, tried once more on failure; a second failure fails the entry (`Network`, logged;
+    the server message exists without its file).
+- **Success.** The local copy is built from the outgoing message (text, metadata including
+  `REPLACE` and, for sealed media, `FILE_NAME`, the reply, `e2ee` = `Sealed(V1|V2)` or `Plain`,
+  `client_msg_id`) with the server's `id` and `createdTime` (now when absent). For sealed media
+  `put_media_key(id, key material)` runs first, then `upsert_message`. Events, in order:
+  `Outbox(Sent { id })`, `Domain(MessageUpserted)`, `OutboxRemoved`, `ChatListUpdated`.
+- **Errors.** At most `MAX_RETRIES` (3) retries per attempt, all with the same `reqSeq`.
+  [line-api.md §6.2](../prepare/line-api.md#62-common-errorcode-values-and-what-to-do) and
+  [e2ee.md §4.3](../prepare/e2ee.md#43-relevant-enums) disagree on some E2EE codes; this table
+  decides:
+
+  | Error | Action |
+  |---|---|
+  | `E2ee` 82 `E2EE_RETRY_ENCRYPT` | seal again with a fresh nonce and resend; a plain send drops the negotiation and plans again, and fails (`Rejected { 82 }`) if the chat still cannot be sealed |
+  | `E2ee` 83, 84, 86, 87, 88, 90 | `invalidate(chat, Negotiation)`, plan again: sealed → seal and resend; not sealable → the consent path |
+  | `E2ee` 89, 98, 100 | `mark_not_allowed(chat)`, `set_sealable(chat, false)`, then the consent path (never silent plaintext) |
+  | `E2ee` 99 `E2EE_RECREATE_GROUP_KEY` | `invalidate(chat, GroupKey)`, plan again (the key store registers a new group key), seal and resend |
+  | `Retryable(RefreshMediaFlow)` (122) | `refresh_flow(chat)`, plan and upload again, resend |
+  | `RateLimited(_)` | `Failed { RateLimited }`; `Limited` has already paused the limiter |
+  | `Transport`, `Protocol`, `Retryable(Once / RefreshToken / BackOff / PollAgain)` | `Failed { Network }`, resend is manual |
+  | `InvalidRequest { code }`, `NotFound { code }`, other `E2ee` codes, `NotCapable` | `Failed { Rejected { code or 0 } }` |
+  | `LoggedOut`, `MustUpgrade` | `Failed { Network }`, then the queue stops |
+  | a retry beyond the third | `Failed { Rejected { code } }` |
+
+  E2EE codes on a type that is never sealed are `Rejected { code }`. The same mapping applies
+  when the key plan, the media flow or the nonce fails (without retries); a key store failure
+  that is not an RPC error fails the entry with `Network`. An attempt that ends without
+  success calls `SentEchoes::forget(seq)`; an entry released from `AwaitingConsent` later, or
+  retried, starts a new attempt with a new `reqSeq`.
+
+The unit tests (`send::policy`, `send::queue`) run the queue over `Limited<FakeLineApi>`,
+`FakeStore` and scripted `SealKeys` and `MediaSend` fakes on tokio's paused clock: the retry
+table, the same `reqSeq` across retries with a fresh nonce for 82, renegotiation (84), a new
+group key (99), the media step redone (122), 98 parking for consent and a new `reqSeq` once
+granted, the end after three retries, the queue stopping on `LoggedOut`; a rate-limit answer
+failing its entry while the next one waits for the 5-minute (±20 %) pause; `ABUSE_BLOCK`
+failing the rest; consent asked once per chat (`Granted` releases in order, `Refused` fails);
+a sealed text whose `REPLACE` is inside the ciphertext, opened with the peer's key; a sticker
+sent plain without consent; plain media uploaded after the message with one more try;
+idempotent `send`; restart recovery; and per-chat order past a failed entry.
+`tests/send.rs` sends a sealed 1:1 text through `LineClient` to `mocked-server` with real
+synthetic keys and opens the recorded chunks with the peer's key.
 
 ## Media pipeline and cache (`line_service::media`)
 
