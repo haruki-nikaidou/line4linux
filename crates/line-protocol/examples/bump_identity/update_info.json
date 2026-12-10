@@ -1,0 +1,53 @@
+{
+  "settings": {
+    "baseUrl": "https://example.invalid/bin",
+    "fileName": "app.zip"
+  },
+  "shared": {
+    "baseUrl": "https://example.invalid/bin/shared",
+    "version": "7",
+    "fileName": "shared.zip"
+  },
+  "infos": [
+    {
+      "region": "*",
+      "target": "1.0.0.1~2.0.0.1",
+      "os": "10.0.0.14393~",
+      "systemType": "x86",
+      "version": "99.0.0.9999",
+      "shared_version": "7",
+      "type": "force"
+    },
+    {
+      "region": "ko-kr",
+      "target": "1.0.0.1~30.1.0.5050",
+      "os": "10.0.0.14393~",
+      "version": "30.2.0.5100",
+      "shared_version": 0,
+      "type": "auto"
+    },
+    {
+      "region": "*",
+      "target": "1.0.0.1~30.1.0.999",
+      "os": "10.0.0.14393~",
+      "systemType": null,
+      "version": "30.1.0.999",
+      "shared_version": null,
+      "type": "silent"
+    },
+    {
+      "region": "*",
+      "target": "1.0.0.1~2.0.0.1",
+      "os": "10.0.0.14393~",
+      "version": "30.1.0.5050",
+      "type": "force"
+    },
+    {
+      "region": "*",
+      "target": "2.0.0.2~30.0.9.4999",
+      "os": "10.0.0.14393~",
+      "version": "30.0.10.4000",
+      "type": "auto"
+    }
+  ]
+}

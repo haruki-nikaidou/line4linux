@@ -24,5 +24,11 @@ proptest.workspace = true
 # fine: integration tests link the same `line-protocol` library that `mocked-server` does.
 mocked-server.workspace = true
 
+# `scripts/bump-identity`. `cargo test` runs its tests: they check the rewrite against the
+# current docs, so a reworded version row fails the check rather than the next bump.
+[[example]]
+name = "bump_identity"
+test = true
+
 [lints]
 workspace = true

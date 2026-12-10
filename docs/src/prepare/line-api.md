@@ -118,7 +118,7 @@ defaults are):
 | LINE for macOS (Mac App Store, JP) | **26.6.0** (released 2026-11-04) | iTunes lookup API `id=539883307` ([lookup][itunes-mac]) |
 | LINE for iOS (App Store, JP) | **26.19.0** (released 2026-11-25) | iTunes lookup API `id=443904275` ([lookup][itunes-ios]) |
 | LINE desktop (Windows + macOS) | 26.6.0 and later | LY press release of 2026-11-17 ([linecorp PR][lycorp-pr-1117]) |
-| LINE for Windows | **26.6.0.4004** (newest `infos[].version` on 2026-12-03) | LINE's public desktop update manifest [`update_info.json`][win-update-info] (metadata JSON only) |
+| LINE for Windows | **26.6.0.4004** (newest x64 `infos[].version` for region `*` on 2026-12-03) | LINE's public desktop update manifest [`update_info.json`][win-update-info] (metadata JSON only) |
 
 The linejs `DESKTOPWIN` default (`9.7.0.3556`) predates the switch to the `26.x`
 desktop numbering. If the server rejects a version it raises
@@ -162,13 +162,23 @@ attempt is user-initiated):
 1. The identity profile (device type, appVersion, systemVersion, UA format)
    is a **config value with a pinned build-time default**. The user can
    override it in settings. The daemon does **not** poll the manifest.
-2. A **maintainer script** (dev tooling, not daemon code) reads LINE's public
-   manifest `https://desktop.line-scdn.net/win/v2/real/update_info.json` and
-   bumps the pinned default. It takes the highest `infos[].version` whose
-   `systemType` is null (x64)
+2. A **maintainer script**, `scripts/bump-identity` (dev tooling, not daemon
+   code), reads LINE's public manifest
+   `https://desktop.line-scdn.net/win/v2/real/update_info.json` and bumps the
+   pinned default and the LINE for Windows rows of §1.1, §1.1.1 and §10. It
+   takes the highest `infos[].version` whose `systemType` is null or absent
+   (x64) and whose `region` is `*`, `ja-jp` or absent
    ([Vyline vyline-search.md L75-L78][vy-update] documents how the official
    updater resolves entries). It reads only this JSON. **It never downloads
    `LINE.zip` or `lib.zip`** (project rule: no LINE binaries).
+
+   The region filter matters: on 2026-12-10 the manifest
+   ([`update_info.json`][win-update-info]) offered `26.7.0.4037` only to
+   `"region": "ko-kr"`, while every x64 entry for `"region": "*"` was still
+   `26.6.0.4004`. Entries without `systemType` are x64; the others say
+   `"systemType": "x86"`. That `region` restricts an entry to clients of that
+   locale, so a Japanese client stays on the `*` entry, is **[INFERENCE]**;
+   accepting `ja-jp` is too, as no such entry has been seen.
 3. A changed version applies on the next request or login. The official client
    updates itself without a re-login, so a version bump inside a session is
    probably fine **[INFERENCE]**.
@@ -1340,7 +1350,7 @@ All repository links are pinned to the commits listed in the status note.
 | [appllio: 複数端末で使う方法 (2025-04-03)][appllio-multi], [Tanweb (2024-10-25)][tanweb-multi] | Third-party: one sub device per type; a second PC logs out the first |
 | [iTunes lookup: LINE for Mac][itunes-mac], [iTunes lookup: LINE for iOS][itunes-ios] | Current official app versions (2026-12-03) |
 | [LY Corp PR 2026-11-17][lycorp-pr-1117] | Desktop 26.6.0 exists (Windows + macOS) |
-| [LINE desktop `update_info.json`][win-update-info] | Current LINE for Windows version 26.6.0.4004 (2026-12-03) |
+| [LINE desktop `update_info.json`][win-update-info] | Current LINE for Windows version 26.6.0.4004 (2026-12-03); entries limited to one `region` (§1.1.1) |
 | [docs.rs aws-lc-rs::rsa][awslc-rsa] | `Pkcs1PublicEncryptingKey` availability |
 
 <!-- link definitions -->

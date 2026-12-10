@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Bumps the pinned DESKTOPWIN app version (crates/line-protocol/src/identity.rs) and the LINE
+# for Windows version rows of docs/src/prepare/line-api.md and docs/src/architecture/transport.md
+# from LINE's public desktop update manifest (docs/src/prepare/line-api.md §1.1.1): the highest
+# x64 `infos[].version` for region `*`. It reads only that JSON and never downloads LINE.zip or
+# lib.zip (hard rule 1). Maintainer tool; needs network unless --manifest is given; not part of
+# the build or CI, and the daemon never polls the manifest.
+#
+# Usage, inside the dev shell:
+#   scripts/bump-identity                    fetch the manifest and bump
+#   scripts/bump-identity --manifest FILE    use a saved manifest (offline)
+#   scripts/bump-identity --date YYYY-MM-DD  date to record (default: today, UTC)
+# Exit status: 0 bumped or already current, 2 error.
+set -euo pipefail
+
+MANIFEST_URL=https://desktop.line-scdn.net/win/v2/real/update_info.json
+
+usage() {
+    echo "usage: $0 [--manifest FILE] [--date YYYY-MM-DD]" >&2
+    exit 2
+}
+
+manifest=
+date=$(date -u +%F)
+while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 ]] || usage
+    case "$1" in
+        --manifest) manifest=$(realpath "$2") ;;
+        --date) date=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
+[[ $date =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || usage
+
+cd "$(dirname "$0")/.."
+if [[ -z $manifest ]]; then
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    manifest=$tmp/update_info.json
+    curl -sSfL --max-time 30 -o "$manifest" "$MANIFEST_URL" || { echo "download failed" >&2; exit 2; }
+fi
+cargo run --quiet -p line-protocol --example bump_identity -- "$manifest" "$date"

@@ -167,11 +167,13 @@ Pinned values per device type (`IdentityProfile::desktop_win`, `ios_ipad`,
 | `ANDROIDSECONDARY` | `26.6.2` | `Android OS` | `16` | `Line/<appVersion>` | linejs values ([§1.1](../prepare/line-api.md#11-device-types)); no official Android version observed. **[UNVERIFIED]** |
 
 The login names an official iPad or Android sub device sends are not researched; those
-profiles send the machine's names **[UNVERIFIED]**. A maintainer script bumps
-`DESKTOPWIN_APP_VERSION`. `DeviceType` has no primary variants (and no `DESKTOPMAC`), so a
-config naming `ANDROID`, `IOS` or `DESKTOPMAC` does not deserialize;
-`From<line_core::DeviceKind>` maps the user's setting. `DeviceType::shares_pc_login_slot()`
-tells the UI to warn that the official PC session will be logged out.
+profiles send the machine's names **[UNVERIFIED]**. `scripts/bump-identity` bumps
+`DESKTOPWIN_APP_VERSION`
+([below](#keeping-the-pinned-version-current-scriptsbump-identity)). `DeviceType` has no
+primary variants (and no `DESKTOPMAC`), so a config naming `ANDROID`, `IOS` or `DESKTOPMAC`
+does not deserialize; `From<line_core::DeviceKind>` maps the user's setting.
+`DeviceType::shares_pc_login_slot()` tells the UI to warn that the official PC session will
+be logged out.
 
 `with_override(&line_core::IdentityOverride)` replaces the fields the user's settings set
 (`app_version`, `system_version`, `hostname`, `model`); the result is checked with
@@ -219,6 +221,23 @@ also shows `x-lap: 5` and no `accept` or `x-lhm`, while
 [line-api.md §1.3](../prepare/line-api.md#13-request-headers-native-surface) lists `x-lap`
 as a `/enc` header and `accept`/`x-lhm` as required. The rendering follows §1.3 until the
 research settles which set the official client sends on plain `/S4`.
+
+### Keeping the pinned version current: `scripts/bump-identity`
+
+`scripts/bump-identity [--manifest FILE] [--date YYYY-MM-DD]` (dev shell; a maintainer
+action, never the daemon) fetches LINE's public `update_info.json`, or reads a saved copy with
+`--manifest`, and runs the `bump_identity` example. The example takes the highest
+`infos[].version` of the x64 entries (`systemType` null or absent) for region `*`, `ja-jp` or
+none ([line-api.md §1.1.1](../prepare/line-api.md#111-which-desktopwin-version-to-send)), and
+when it is newer than `DESKTOPWIN_APP_VERSION` rewrites that constant and every LINE for
+Windows version row with the date: line-api.md §1.1, §1.1.1 profile C and §10, and the
+`DESKTOPWIN` row above. Each of those lines must appear exactly once with the old version, or
+nothing is written. The script reads only the JSON and never downloads `LINE.zip` or
+`lib.zip` (hard rule 1). Exit status: 0 bumped or already current, 2 error (including a
+manifest whose newest version is older than the pinned one). The example's tests (`cargo
+test -p line-protocol --example bump_identity`, part of `cargo test`) run it offline on a
+synthetic manifest and on the current files, so a reworded row fails the check instead of
+the next bump.
 
 ## OBS (`line_protocol::obs`)
 

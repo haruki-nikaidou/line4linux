@@ -84,8 +84,9 @@ sits at hue 160, and the 「暗号化されていません」 badge uses the war
 the login QR code is black on white in both themes (`qr_dark` / `qr_light`). The first-run Terms of Use notice is
 accepted once and remembered in `$XDG_STATE_HOME/line4linux/terms-notice`.
 Event sync starts with long-poll `/SYNC4`; HTTP/2 push comes later. The identity profile (device type,
-app version, UA format) is a config value with a pinned default. A maintainer script bumps the default
-from LINE's `update_info.json`; the daemon never polls it. On a "must upgrade" error the daemon tells the
+app version, UA format) is a config value with a pinned default. `scripts/bump-identity` bumps the default
+from LINE's `update_info.json` (the newest x64 entry for region `*`, since newer versions are sometimes
+offered to one region first); the daemon never polls it. On a "must upgrade" error the daemon tells the
 user and stops, with no automatic retry ([`line-api.md` §1.1.1](docs/src/prepare/line-api.md)).
 
 ## Workspace manifest status

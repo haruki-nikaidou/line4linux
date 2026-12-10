@@ -4,7 +4,7 @@
 //!
 //! The default copies the official LINE for Windows client (owner decision 2026-12-03,
 //! line-api.md §1.1.1 profile C). The profile is a config value; [`IdentityProfile::desktop_win`]
-//! is the pinned default, which a maintainer script bumps from LINE's `update_info.json`.
+//! is the pinned default, which `scripts/bump-identity` bumps from LINE's `update_info.json`.
 //! `systemName` and the `user-agent` shape follow from the device type, so a profile cannot
 //! mix the values of two clients.
 
@@ -218,7 +218,8 @@ impl IdentityProfile {
     /// Checks a profile before it is used, so it never claims a combination no official
     /// client sends:
     /// - `app_version` has the device type's shape: four dot-separated numbers for
-    ///   `DESKTOPWIN` (`26.6.0.4004`), three for `IOSIPAD` and `ANDROIDSECONDARY`;
+    ///   `DESKTOPWIN` (like [`DESKTOPWIN_APP_VERSION`]), three for `IOSIPAD` and
+    ///   `ANDROIDSECONDARY`;
     /// - `system_version` has its shape: `10.0.<build>-<n>NT` for `DESKTOPWIN`, one to three
     ///   dot-separated numbers otherwise;
     /// - `hostname` and `model` are non-empty and free of control characters.
@@ -470,4 +471,110 @@ pub fn render_headers(
         });
     }
     headers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Synthetic values, so bumping the pinned version leaves these tests alone.
+    fn windows() -> IdentityProfile {
+        IdentityProfile {
+            device_type: DeviceType::DesktopWin,
+            app_version: "30.1.0.5050".to_owned(),
+            system_version: "10.0.27000-12NT".to_owned(),
+            hostname: "synthetic-host".to_owned(),
+            model: "Synthetic Model 1".to_owned(),
+        }
+    }
+
+    fn rendered(headers: &[Header]) -> Vec<(&'static str, &str)> {
+        headers.iter().map(|h| (h.name, h.value.expose())).collect()
+    }
+
+    #[test]
+    fn thrift_long_poll_sends_the_official_windows_headers() {
+        let access = Redacted::new("synthetic-session-id".to_owned());
+        let headers = render_headers(
+            &windows(),
+            Some(&access),
+            RequestKind::Thrift {
+                long_poll: Some(Duration::from_secs(150)),
+            },
+        );
+        assert_eq!(
+            rendered(&headers),
+            [
+                ("user-agent", "DESKTOP:WINDOWS:10.0.27000-12NT(30.1.0.5050)"),
+                (
+                    "x-line-application",
+                    "DESKTOPWIN\t30.1.0.5050\tWINDOWS\t10.0.27000-12NT"
+                ),
+                ("x-lal", "ja_JP"),
+                ("x-lpv", "1"),
+                ("x-lhm", "POST"),
+                ("content-type", "application/x-thrift"),
+                ("accept", "application/x-thrift"),
+                ("x-lst", "150000"),
+                ("x-line-access", "synthetic-session-id"),
+            ]
+        );
+        assert!(
+            !format!("{headers:?}").contains("synthetic-session-id"),
+            "the access header prints redacted"
+        );
+    }
+
+    #[test]
+    fn obs_download_before_login_has_no_thrift_or_access_headers() {
+        let ipad = IdentityProfile {
+            device_type: DeviceType::IosIpad,
+            app_version: "30.2.0".to_owned(),
+            system_version: "19.1".to_owned(),
+            ..windows()
+        };
+        let headers = render_headers(
+            &ipad,
+            None,
+            RequestKind::Obs {
+                method: LogicalMethod::Get,
+            },
+        );
+        assert_eq!(
+            rendered(&headers),
+            [
+                ("user-agent", "Line/30.2.0"),
+                ("x-line-application", "IOSIPAD\t30.2.0\tiOS\t19.1"),
+                ("x-lal", "ja_JP"),
+                ("x-lpv", "1"),
+                ("x-lhm", "GET"),
+            ]
+        );
+    }
+
+    #[test]
+    fn device_names_are_trimmed_and_fall_back_to_a_generic_pc_name() {
+        let names = DeviceNames::from_raw(Some("synthetic-host\n"), Some("Synthetic Model 1\n"));
+        assert_eq!(names.hostname, "synthetic-host");
+        assert_eq!(names.model, "Synthetic Model 1");
+
+        let overlong = "M".repeat(65);
+        for model in [
+            None,
+            Some(""),
+            Some(" \n"),
+            Some("System Product Name\n"),
+            Some("To Be Filled By O.E.M.\n"),
+            Some("to be filled by o.e.m."),
+            Some("Default string"),
+            Some(overlong.as_str()),
+        ] {
+            let names = DeviceNames::from_raw(Some("synthetic-host"), model);
+            assert_eq!(names.model, GENERIC_DEVICE_NAME, "{model:?}");
+        }
+        for hostname in [None, Some(""), Some("\n")] {
+            let names = DeviceNames::from_raw(hostname, Some("Synthetic Model 1"));
+            assert_eq!(names.hostname, GENERIC_DEVICE_NAME, "{hostname:?}");
+        }
+    }
 }
