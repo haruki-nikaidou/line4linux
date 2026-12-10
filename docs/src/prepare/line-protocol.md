@@ -976,11 +976,22 @@ Headers on OBS requests: the normal RPC headers (linejs uses `getHeader("POST"/"
 - CHRLINE (non-CHROMEOS): the second `\x1e`-separated part of
   `TalkService.acquireEncryptedAccessToken()` ([object.py L13-L24][cl-obs-headers]).
 - beeper/line (CHROMEOS): also `acquireEncryptedAccessToken` ([client.go L668-L780][bl-obs]).
+- line-rs asks for `acquireEncryptedAccessToken` with `featureType` `OBS_GENERAL` and reads the
+  result as `"<ttlSec>\x1e<token>"`
+  ([obs/token.rs L50-L64](https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/obs/token.rs#L50-L64),
+  checked 2026-12-10).
 - `myhome` / album services additionally need `X-Line-ChannelToken` (§8) and
   `X-Line-Mid` ([object.py L13-L24, L563-L573][cl-obs]).
 
+The RPC is `string acquireEncryptedAccessToken(2: FeatureType featureType)` on TalkService
+([chrline.thrift L7711](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L7711)),
+with `FeatureType { OBS_VIDEO = 1, OBS_GENERAL = 2 }`
+([chrline.thrift L565-L568](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L565-L568);
+thrift.ts calls the enum `Pb1_EnumC13222w4`).
+
 Start with the plain access token (what linejs does today) and fall back to the encrypted
-OBS token on 401/403 **[INFERENCE]**.
+OBS token on 401/403 **[INFERENCE]**. `line_api::ObsSession` does this, with one acquire and
+one replay per request.
 
 ### 7.2 Path grammar
 

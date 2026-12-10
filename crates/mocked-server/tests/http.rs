@@ -211,7 +211,8 @@ async fn token_rotation_through_x_line_next_access() {
     let refreshed = server
         .tokens()
         .refresh(&pair.refresh)
-        .expect("refresh token known");
+        .expect("refresh token known")
+        .access;
     assert_eq!(call(next).await.unwrap().status(), StatusCode::FORBIDDEN);
     assert_eq!(call(refreshed).await.unwrap().status(), StatusCode::OK);
 }

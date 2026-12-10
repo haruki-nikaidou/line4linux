@@ -75,6 +75,8 @@ service TalkService {
     E2EEGroupSharedKey getLastE2EEGroupSharedKey(2: i32 keyVersion, 3: string chatMid) throws (1: TalkException e);
     // Source: thrift.ts `getLastOpRevision_result` L32793-L32804; chrline.thrift L7708.
     i64 getLastOpRevision() throws (1: TalkException e);
+    // Source: thrift.ts `acquireEncryptedAccessToken_args` L26651-L26657; thrift.ts `acquireEncryptedAccessToken_result` L26658-L26669; chrline.thrift L7711.
+    string acquireEncryptedAccessToken(2: FeatureType featureType) throws (1: TalkException e);
 }
 
 // SyncService (docs/src/prepare/line-api.md §4.7).

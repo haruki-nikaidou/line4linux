@@ -1,7 +1,7 @@
 //! Login key hand-over (e2ee.md §5.1, §5.4): the ephemeral QR login key pair, the `e2eeInfo`
 //! of the login response, and decryption plus validation of the handed-over keychain.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 
 use base64::Engine as _;
@@ -113,7 +113,7 @@ fn invalid_field(field: &str) -> E2eeError {
 /// or as a nested JSON string under "e2eeInfo". `Ok(None)`: no keychain was handed over,
 /// so the session runs without E2EE (never register a new key instead).
 pub fn parse_login_metadata(
-    meta: &HashMap<String, String>,
+    meta: &BTreeMap<String, String>,
 ) -> Result<Option<E2eeLoginInfo>, E2eeError> {
     if let Some(nested) = meta.get("e2eeInfo") {
         let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(nested)
@@ -150,7 +150,7 @@ fn read_login_info<'a>(
 }
 
 /// The account's identity keys handed to this device, all generations.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct KeyChain {
     pub current_key_id: KeyId,
     pub keys: Vec<KeyPair>,
@@ -476,7 +476,7 @@ mod tests {
         }
     }
 
-    fn meta(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    fn meta(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         pairs
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn parse_metadata_without_keychain_is_none() {
-        assert_eq!(parse_login_metadata(&HashMap::new()).unwrap(), None);
+        assert_eq!(parse_login_metadata(&BTreeMap::new()).unwrap(), None);
         assert_eq!(
             parse_login_metadata(&meta(&[("keyId", "80"), ("publicKey", "AAAA")])).unwrap(),
             None

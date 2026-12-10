@@ -3,14 +3,14 @@
 
 use line_api::fake::{ApiCall, FakeLineApi, FakeLoginStep};
 use line_api::{
-    ApiError, CallContext, KeyChain, KeyPair, LineApi, LoginCredentials, LoginProgress,
-    MemoryReqSeqSource, RateLimit, ReqSeq, Retry, Tokens, classify,
+    ApiError, CallContext, LineApi, LoginCredentials, LoginProgress, MemoryReqSeqSource, RateLimit,
+    ReqSeq, Retry, Tokens, classify,
 };
 use line_core::{
     ChatId, KickReason, LoginFailure, LoginStep, Mid, Profile, Redacted, SessionState, Timestamp,
 };
+use line_protocol::e2ee::{KeyChain, KeyPair, Secret32};
 use line_protocol::idl::{self, ErrorCode, ServiceException, TalkException};
-use zeroize::Zeroizing;
 
 const ME: &str = "u0123456789abcdef0123456789abcdef";
 const PEER: &str = "uffeeddccbbaa99887766554433221100";
@@ -159,7 +159,7 @@ fn credentials() -> LoginCredentials {
             keys: vec![KeyPair {
                 key_id: 7,
                 public: [9; 32],
-                private: Zeroizing::new([3; 32]),
+                private: Secret32::from_bytes([3; 32]),
             }],
         }),
     }

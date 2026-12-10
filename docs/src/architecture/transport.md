@@ -261,18 +261,60 @@ pub trait ObsClient: Send + Sync {
   `__ud-preview`, `__ud-hash` uploads. `x_obs_params()` renders the base64 JSON header
   (`ver` `2.0`, string values, linejs key order). `len` is the exact body length, sent as
   `Content-Length`.
-- `UploadResult { oid, hash, created }`: `x-obs-oid`, `x-obs-hash` (optional), and `201`
-  vs. `200` (deduplicated).
+- `UploadResult { oid, hash, created, gid }`: `x-obs-oid`, `x-obs-hash` (optional), `201`
+  vs. `200` (deduplicated), and `x-line-message-gid` (optional): the group id OBS assigns to a
+  grouped-image upload sent with `GID` `"0"`.
 - `DownloadRequest { path, variant, talk_meta }`; `TalkMeta::for_e2ee_download(message_id)`
-  builds the `X-Talk-Meta` an E2EE download needs. `ObsDownload { content_type, len, body }`
-  streams the body (`ByteStream`).
+  builds the `X-Talk-Meta` an E2EE download needs, and
+  `TalkMeta::for_grouped_image(gid, seq, total)` the one of each image of an album:
+  `base64(JSON{"message": base64(TBinary Message {18: contentMetadata = {GID, GSEQ, GTOTAL}})})`
+  ([line-protocol.md §7.5](../prepare/line-protocol.md#75-x-talk-meta-for-grouped-images)).
+  `ObsDownload { content_type, len, body }` streams the body (`ByteStream`).
 - `ObjectInfo` parses `object_info.obs`; every field is optional, `size` accepts a number or
   a string.
 - `ObsError`: `Status` (`404` = missing or expired), `Timeout`, `Connection`, `Unparsable`,
   `Body` (the upload stream failed), `BodyLength`. No URL, token or body in any message.
 
 Bodies are ciphertext for E2EE media; crypto stays in `line_protocol::e2ee`. Which token OBS
-wants (plain access token first, encrypted OBS token on 401/403) is the caller's choice.
+wants (plain access token first, encrypted OBS token on 401/403) is the caller's choice:
+`line_api::ObsSession` makes it ([api.md](api.md#obssession-line_apiobs)).
+
+### `HttpObsClient` (HTTPS)
+
+```rust
+let obs = HttpObsClient::builder(profile)          // IdentityProfile
+    .host("127.0.0.1:8443")                        // default OBS_HOST
+    .trust_only(ca_pem)                            // tests: the mocked-server CA
+    .build()?;                                     // Err(ObsBuildError::{Identity, Host, Certificate, Client})
+```
+
+- reqwest with native-tls, HTTP/1.1, `CONNECT_TIMEOUT` per connection and an idle timeout of
+  `OBS_READ_TIMEOUT` (30 s, **[INFERENCE]**) per read; no whole-request deadline, so large
+  bodies are not cut off. A download's or `object_info.obs`'s response head must arrive within
+  `RPC_TIMEOUT`.
+- Headers: `render_headers(profile, access, RequestKind::Obs { method })` (POST for uploads, GET
+  otherwise), secrets marked sensitive; uploads add `content-type`, `content-length`,
+  `x-obs-params` and `x-talk-meta` when given; downloads add `x-talk-meta` when given.
+- Every status is read through `effective_status` (`x-lpv: 1` wraps it in `x-lc`); `200` and
+  `201` succeed, anything else is `Status` and the body is dropped unread.
+- The upload body streams through a length check: a body longer than `len` fails as soon as it
+  passes `len`, a shorter one at its end, so OBS never sees a complete wrong-length body. On a
+  failed send the cause is, first match: the source stream's own error (`Body`), a length
+  mismatch (`BodyLength`), a timeout (`Timeout`), else `Connection`.
+- `x-obs-oid` is required (`Unparsable`); `object_info.obs` is read up to 64 KiB.
+- Nothing is resent, and no URL, token or body is logged.
+
+### CDN URLs (`line_protocol::obs::cdn`)
+
+`Cdn::default()` builds the public, unauthenticated URLs of
+[line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns);
+`Cdn::with_base(base)` puts both under one base (tests).
+
+| Method | URL |
+|---|---|
+| `profile_picture(picture_path, PictureSize::{Original, Small})` | `https://profile.line-scdn.net<picturePath>[/small]` |
+| `sticker(id, StickerImage::{Static, Animated})` | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/android/sticker[_animation].png` (`Animated` when `STKOPT` is `A`) |
+| `sticon(product_id, sticon_id)` | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<product_id>/android/<sticon_id>.png` |
 
 ## Fakes
 

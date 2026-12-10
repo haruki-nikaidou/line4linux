@@ -1194,6 +1194,12 @@ enum MediaMessageFlow {
     V2 = 2;
 }
 
+// Values and name: chrline.thrift `FeatureType` L565-L568 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L565-L568); thrift.ts calls it `Pb1_EnumC13222w4`.
+enum FeatureType {
+    OBS_VIDEO = 1;
+    OBS_GENERAL = 2;
+}
+
 // Values: linejs thrift.ts `Pb1_Z2` L1428-L1432 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L1428-L1432).
 // Name: chrline.thrift `CharType` (sic) L6523-L6527 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L6523-L6527).
 enum ChatType {

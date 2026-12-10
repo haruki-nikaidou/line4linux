@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bytes::Bytes;
+use hyper::StatusCode;
 use line_protocol::idl::{self, TalkException};
 use line_protocol::thrift::{
     self, ApplicationException, ApplicationExceptionType, Call, DecodeError, Proto, Reply,
@@ -47,7 +47,7 @@ impl ThriftCall {
 }
 
 type MethodHandler =
-    Arc<dyn Fn(Proto, ThriftCall, MockRequest) -> HandlerFuture<Bytes> + Send + Sync>;
+    Arc<dyn Fn(Proto, ThriftCall, MockRequest) -> HandlerFuture<MockResponse> + Send + Sync>;
 
 /// The Thrift methods served on one path. The protocol defaults to compact (every MVP
 /// endpoint, docs/src/prepare/line-protocol.md §0.1) and the header rules to
@@ -124,6 +124,45 @@ impl ThriftService {
         })
     }
 
+    /// Like [`ThriftService::method`], but the handler may answer a bare HTTP status with an
+    /// empty body (`Err(status)`), as a long-poll window ends with `410`.
+    pub fn method_or_status<A, F, Fut>(mut self, handler: F) -> ThriftService
+    where
+        A: idl::Method + ThriftRead + Send + 'static,
+        A::Success: ThriftWrite + Send + 'static,
+        A::Exception: ThriftWrite + Send + 'static,
+        F: Fn(A, MockRequest) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Reply<A::Success, A::Exception>, StatusCode>> + Send + 'static,
+    {
+        let handler = Arc::new(handler);
+        let dispatch: MethodHandler = Arc::new(move |proto, call: ThriftCall, req| {
+            let handler = handler.clone();
+            Box::pin(async move {
+                let method = call.method().to_owned();
+                let seq_id = call.seq_id();
+                match call.args::<A>() {
+                    Ok(args) => match handler(args, req).await {
+                        Ok(reply) => MockResponse::thrift(thrift::encode_reply(
+                            proto, &method, seq_id, &reply,
+                        )),
+                        Err(status) => MockResponse::empty(status),
+                    },
+                    Err(err) => MockResponse::thrift(thrift::encode_application_exception(
+                        proto,
+                        &method,
+                        seq_id,
+                        &ApplicationException {
+                            message: Some(err.to_string()),
+                            kind: ApplicationExceptionType::PROTOCOL_ERROR,
+                        },
+                    )),
+                }
+            })
+        });
+        self.methods.insert(A::NAME.to_owned(), dispatch);
+        self
+    }
+
     /// Serves method `name` with a handler that reads the call itself (for methods without
     /// generated types, or to inspect the dynamic arguments). Returning `Err` answers with a
     /// `TApplicationException` message instead of a `REPLY`.
@@ -140,10 +179,10 @@ impl ThriftService {
             Box::pin(async move {
                 let method = call.method().to_owned();
                 let seq_id = call.seq_id();
-                match handler(call, req).await {
+                MockResponse::thrift(match handler(call, req).await {
                     Ok(reply) => thrift::encode_reply(proto, &method, seq_id, &reply),
                     Err(exc) => thrift::encode_application_exception(proto, &method, seq_id, &exc),
-                }
+                })
             })
         });
         self.methods.insert(name.to_owned(), dispatch);
@@ -187,15 +226,14 @@ impl ThriftService {
 
     /// Runs the handler of `call`, or answers `TApplicationException` (`UNKNOWN_METHOD`).
     pub(crate) async fn call(&self, call: ThriftCall, req: MockRequest) -> MockResponse {
-        let body = match self.methods.get(call.method()) {
+        match self.methods.get(call.method()) {
             Some(handler) => handler(self.proto, call, req).await,
-            None => thrift::encode_application_exception(
+            None => MockResponse::thrift(thrift::encode_application_exception(
                 self.proto,
                 call.method(),
                 call.seq_id(),
                 &ApplicationException::unknown_method(call.method()),
-            ),
-        };
-        MockResponse::thrift(body)
+            )),
+        }
     }
 }

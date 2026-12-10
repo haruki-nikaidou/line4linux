@@ -4,7 +4,9 @@
 //! Bodies stream in both directions. E2EE media crypto is not done here: callers upload
 //! ciphertext and decrypt what they download (docs/src/prepare/e2ee.md).
 
+pub mod cdn;
 pub mod fake;
+mod https;
 
 use std::fmt;
 use std::io;
@@ -18,6 +20,7 @@ use line_core::Redacted;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use fake::FakeObs;
+pub use https::{HttpObsClient, HttpObsClientBuilder, OBS_READ_TIMEOUT, ObsBuildError};
 
 /// Default OBS host (docs/src/prepare/line-protocol.md §7.1).
 pub const OBS_HOST: &str = "obs.line-apps.com";
@@ -196,6 +199,25 @@ impl TalkMeta {
         TalkMeta(STANDARD.encode(json.to_string()))
     }
 
+    /// The metadata of one upload of a grouped image (album) message:
+    /// `base64(JSON{"message": base64(TBinary Message {18: contentMetadata = {GID, GSEQ,
+    /// GTOTAL}})})`, the bytes `0d 00 12 0b 0b <i32 n> (k v)* 00` (§7.5). The first upload
+    /// sends `gid` `"0"`; its [`UploadResult::gid`] is the group id of the rest. `seq` counts
+    /// from 1.
+    pub fn for_grouped_image(gid: &str, seq: u32, total: u32) -> Self {
+        let message = crate::idl::Message {
+            content_metadata: Some(std::collections::BTreeMap::from([
+                ("GID".to_owned(), gid.to_owned()),
+                ("GSEQ".to_owned(), seq.to_string()),
+                ("GTOTAL".to_owned(), total.to_string()),
+            ])),
+            ..Default::default()
+        };
+        let bytes = crate::thrift::encode_value(crate::thrift::Proto::Binary, &message);
+        let json = serde_json::json!({ "message": STANDARD.encode(bytes) });
+        TalkMeta(STANDARD.encode(json.to_string()))
+    }
+
     /// The header value.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -218,6 +240,9 @@ pub struct UploadResult {
     pub hash: Option<String>,
     /// `201 Created` (new object) rather than `200` (deduplicated, §7.3).
     pub created: bool,
+    /// `x-line-message-gid`: the group id OBS assigned to a grouped-image upload sent with
+    /// `GID` `"0"` ([`TalkMeta::for_grouped_image`], §7.5).
+    pub gid: Option<String>,
 }
 
 /// One download: `GET /r/<service>/<sid>/<oid>[/<variant>]`.
@@ -459,6 +484,22 @@ mod tests {
             ]
         );
         assert_eq!(format!("{meta:?}"), "TalkMeta(<redacted>)");
+    }
+
+    #[test]
+    fn grouped_image_meta_matches_the_documented_layout() {
+        let meta = TalkMeta::for_grouped_image("0", 1, 2);
+        let json = decode_json(meta.as_str());
+        let message = STANDARD.decode(json["message"].as_str().unwrap()).unwrap();
+        let mut expected = vec![0x0d, 0x00, 0x12, 0x0b, 0x0b, 0x00, 0x00, 0x00, 0x03];
+        for (key, value) in [("GID", "0"), ("GSEQ", "1"), ("GTOTAL", "2")] {
+            for text in [key, value] {
+                expected.extend_from_slice(&(text.len() as i32).to_be_bytes());
+                expected.extend_from_slice(text.as_bytes());
+            }
+        }
+        expected.push(0x00);
+        assert_eq!(message, expected);
     }
 
     #[test]

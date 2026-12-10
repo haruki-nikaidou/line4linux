@@ -48,6 +48,8 @@ struct PathRoutes {
 /// State shared by every connection of one server.
 struct Shared {
     routes: HashMap<String, PathRoutes>,
+    /// Routes matched by path prefix when no exact path matches; the longest prefix wins.
+    prefixes: Vec<(String, PathRoutes)>,
     tokens: TokenStore,
     faults: FaultPlan,
     log: Arc<Mutex<Vec<RecordedRequest>>>,
@@ -58,6 +60,7 @@ pub struct MockServerBuilder {
     listen: SocketAddr,
     extra_names: Vec<String>,
     routes: HashMap<String, PathRoutes>,
+    prefixes: Vec<(String, PathRoutes)>,
     tokens: TokenStore,
     faults: FaultPlan,
 }
@@ -110,6 +113,28 @@ impl MockServerBuilder {
         self
     }
 
+    /// Registers a plain route for `method` on every path that starts with `prefix` (e.g. OBS
+    /// objects under `/r/`), replacing an earlier one for the same prefix and method. An
+    /// exact-path route wins over a prefix; among prefixes the longest wins. Fault rules
+    /// still match the exact request path.
+    pub fn prefix_route(
+        mut self,
+        method: Method,
+        prefix: impl Into<String>,
+        route: PlainRoute,
+    ) -> MockServerBuilder {
+        let prefix = prefix.into();
+        let index = match self.prefixes.iter().position(|(p, _)| *p == prefix) {
+            Some(index) => index,
+            None => {
+                self.prefixes.push((prefix, PathRoutes::default()));
+                self.prefixes.len() - 1
+            }
+        };
+        self.prefixes[index].1.plain.insert(method, route);
+        self
+    }
+
     /// Registers a `GET` handler without header requirements.
     pub fn get<F, Fut>(self, path: impl Into<String>, handler: F) -> MockServerBuilder
     where
@@ -148,6 +173,7 @@ impl MockServerBuilder {
         let log = Arc::new(Mutex::new(Vec::new()));
         let shared = Arc::new(Shared {
             routes: self.routes,
+            prefixes: self.prefixes,
             tokens: self.tokens.clone(),
             faults: self.faults.clone(),
             log: log.clone(),
@@ -199,6 +225,7 @@ impl MockServer {
             listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             extra_names: Vec::new(),
             routes: HashMap::new(),
+            prefixes: Vec::new(),
             tokens: TokenStore::default(),
             faults: FaultPlan::default(),
         }
@@ -360,7 +387,15 @@ fn rotate_token(tokens: &TokenStore, token: Option<&str>, headers: &mut hyper::H
 }
 
 async fn dispatch(shared: &Shared, request: MockRequest) -> Reply {
-    let Some(routes) = shared.routes.get(&request.path) else {
+    let exact = shared.routes.get(&request.path);
+    let Some(routes) = exact.or_else(|| {
+        shared
+            .prefixes
+            .iter()
+            .filter(|(prefix, _)| request.path.starts_with(prefix.as_str()))
+            .max_by_key(|(prefix, _)| prefix.len())
+            .map(|(_, routes)| routes)
+    }) else {
         return Reply::App(MockResponse::empty(StatusCode::NOT_FOUND));
     };
     let thrift = match &routes.thrift {

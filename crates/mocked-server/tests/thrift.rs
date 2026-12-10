@@ -260,7 +260,8 @@ async fn expired_token_refresh_and_replay() {
     let fresh = server
         .tokens()
         .refresh(&pair.refresh)
-        .expect("refresh token known");
+        .expect("refresh token known")
+        .access;
     let resp = post(
         &client,
         &server,

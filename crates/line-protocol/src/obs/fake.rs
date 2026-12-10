@@ -159,6 +159,7 @@ impl ObsClient for FakeObs {
             oid: path.oid,
             hash: Some(hash),
             created,
+            gid: None,
         })
     }
 

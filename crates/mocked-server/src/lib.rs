@@ -28,12 +28,16 @@
 //! rotation also applies to fault answers (statuses, `TalkException`s, a reset mid-body), not
 //! to the gateway pages (503 HTML, empty 404). [`MockServer::requests`] records every request
 //! with the client address of its connection. Fixtures come from [`fixtures`] and are
-//! synthetic (AGENTS.md hard rule 3); [`services`] has ready-made endpoint services, such as
-//! the token refresh.
+//! synthetic (AGENTS.md hard rule 3); [`services`] has ready-made endpoint services (login,
+//! token refresh, talk, sync, logout) over a synthetic [`Account`] and its [`Phone`], and
+//! [`MockServerBuilder::obs`] / [`MockServerBuilder::cdn`] add a fake OBS and CDN.
 
+pub mod account;
 pub mod fault;
 pub mod fixtures;
 pub mod headers;
+pub mod obs;
+pub mod phone;
 mod route;
 mod server;
 pub mod services;
@@ -41,13 +45,16 @@ mod thrift;
 mod tls;
 mod tokens;
 
+pub use account::{Account, IdentityKey};
 pub use fault::{Fault, FaultPlan, FaultRule, LogoutReason, RateLimit, TalkError};
 pub use headers::HeaderRules;
+pub use obs::{ObsStore, StoredUpload};
+pub use phone::{DeviceLogin, Phone};
 pub use route::{HandlerFuture, MockRequest, MockResponse, PlainRoute, RecordedRequest};
 pub use server::{MockServer, MockServerBuilder};
 pub use thrift::{ThriftCall, ThriftService};
 pub use tls::TestCa;
-pub use tokens::{TokenPair, TokenState, TokenStore};
+pub use tokens::{Refreshed, TokenPair, TokenState, TokenStore};
 
 /// Errors starting a server.
 #[derive(Debug, thiserror::Error)]

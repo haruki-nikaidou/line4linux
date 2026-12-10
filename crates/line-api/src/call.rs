@@ -117,6 +117,13 @@ pub trait TokenSink: Send + Sync {
     async fn persist(&self, access_token: &Redacted<String>);
 }
 
+#[async_trait]
+impl<S: TokenSink + ?Sized> TokenSink for Arc<S> {
+    async fn persist(&self, access_token: &Redacted<String>) {
+        (**self).persist(access_token).await;
+    }
+}
+
 /// Gets a new access token when the current one is refused (`line-api.md` §3.6).
 #[async_trait]
 pub trait TokenRefresher: Send + Sync {
@@ -219,6 +226,15 @@ impl<T: RpcTransport, R: TokenRefresher> RpcClient<T, R> {
     /// The session's token store.
     pub fn tokens(&self) -> &Arc<TokenStore> {
         &self.tokens
+    }
+
+    /// Refreshes the current access token now (the proactive refresh), under the store's lock:
+    /// when the token changed while waiting for the lock, the refresh is skipped. The new token
+    /// is persisted and installed like a reactive refresh.
+    pub async fn refresh_now(&self) -> Result<(), ApiError> {
+        self.tokens
+            .refresh(&self.tokens.current(), &self.refresher)
+            .await
     }
 
     /// Calls method `A` with the current access token. `context` is

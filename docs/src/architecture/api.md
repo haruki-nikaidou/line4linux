@@ -3,10 +3,12 @@
 `line-api` is the typed LINE service surface the engine (`line-service`) consumes: login, token
 refresh and logout, the TalkService/SyncService calls, and the E2EE key RPCs, plus `ApiError`, the
 one error type they return. Code: `crates/line-api/src/`. The crate holds the contract, a
-scripted fake and the [call layer](#call-layer-line_apicall) over the byte-level
-[`RpcTransport`](transport.md) ([#34](https://github.com/haruki-nikaidou/line4linux/issues/34));
-the trait implementations on it are milestone M3 (issues
-[#35](https://github.com/haruki-nikaidou/line4linux/issues/35)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)).
+scripted fake, the [call layer](#call-layer-line_apicall) over the byte-level
+[`RpcTransport`](transport.md) ([#34](https://github.com/haruki-nikaidou/line4linux/issues/34)),
+and [`LineClient`](#lineclient-line_apiclient), the implementation of the three traits on it
+(issues [#35](https://github.com/haruki-nikaidou/line4linux/issues/35)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)),
+with the [OBS token fallback](#obssession-line_apiobs) of
+[#38](https://github.com/haruki-nikaidou/line4linux/issues/38).
 
 Research this page is based on:
 [line-api.md §1.4](../prepare/line-api.md#14-reqseq--seq),
@@ -32,8 +34,8 @@ Research this page is based on:
   the engine's keys (sealed `chunks`) and our mid (the chat-id rule), and `line-core` has no key
   types. Arguments use the `line-core` id types where they exist.
 - **Secrets** (tokens, certificate, QR URL, PIN) are `Redacted<String>`; private keys are
-  `Zeroizing<[u8; 32]>` with a redacting `Debug`. Generated types print their contents, so a
-  `Message` is never logged.
+  `line_protocol::e2ee::Secret32` (zeroized, redacting `Debug`). Generated types print their
+  contents, so a `Message` is never logged.
 - **No automatic retries** apart from the single replay after a token refresh (119) that the
   call layer does. Everything else is the caller's decision, guided by the `ApiError` class.
 
@@ -127,14 +129,22 @@ pub enum LoginProgress<S> {
     Done { profile: Profile },
 }
 pub struct LoginCredentials { pub mid: Mid, pub certificate: Redacted<String>, pub tokens: Tokens,
-                              pub key_chain: Option<KeyChain> }
+                              pub key_chain: Option<line_protocol::e2ee::KeyChain> }
 pub struct Tokens { pub access_token: Redacted<String>, pub refresh_token: Option<Redacted<String>>,
                     pub refresh_at: Option<Timestamp>, pub retry_policy: Option<RetryPolicy> }
 pub struct RetryPolicy { pub initial_delay: Duration, pub max_delay: Duration,
                          pub multiplier: f64, pub jitter_rate: f64 }
-pub struct KeyChain { pub current_key_id: i32, pub keys: Vec<KeyPair> }
-pub struct KeyPair { pub key_id: i32, pub public: [u8; 32], pub private: Zeroizing<[u8; 32]> }
+impl RetryPolicy {
+    pub const DEFAULT: RetryPolicy;                       // 1 s, max 60 s, ×1.5, jitter 0.1
+    pub fn delay(&self, attempt: u32, unit: f64) -> Duration;
+}
 ```
+
+`KeyChain` is the [E2EE contract](e2ee.md#login-key-hand-over-qr--pin)'s type (`Clone`; private
+keys are `Secret32`). `RetryPolicy::DEFAULT` is line-rs's default
+([`request/mod.rs` L654-L660](https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/request/mod.rs#L654-L660))
+and applies when the server sends no usable policy; `delay(attempt, unit)` is
+`min(initial × multiplier^attempt, max) × (1 + jitter_rate × unit)` with `unit` in `[-1, 1]`.
 
 Login is QR + PIN only (owner decision; no password handling). The engine drives it one step at
 a time ([line-api.md §3.2](../prepare/line-api.md#32-qr-login-forsecure-current-needed-for-line-26)):
@@ -155,8 +165,7 @@ Invariants:
   the QR code or PIN and continues. After `longPollingMaxCount` windows the step fails with
   `LoginExpired`. Dropping the session abandons the attempt.
 - **No new identity key.** `key_chain` is `None` when `metaData` carried no keychain; the session
-  then runs without E2EE and the user is told. `KeyChain` mirrors `line_protocol::e2ee::KeyChain`
-  of the [E2EE contract](e2ee.md) and is replaced by it once that module exists.
+  then runs without E2EE and the user is told. `registerE2EEPublicKey` is never called.
 - `Tokens.refresh_token` is always set after login; after `refresh` it is set only when the
   server rotated it, and must then be stored ([§3.6](../prepare/line-api.md#36-refresh-accesstokenrefreshservice)).
   `refresh_at` is `tokenIssueTimeEpochSec + durationUntilRefreshInSec`, for the engine's proactive
@@ -223,7 +232,9 @@ pub enum ApiError {
     E2ee { code: ErrorCode }, Retryable(Retry), InvalidRequest { code: Option<ErrorCode> },
     NotFound { code: ErrorCode }, LoginRejected { code: Option<SecondaryQrCodeErrorCode> },
     LoginExpired, Transport(TransportError), Protocol(DecodeError),
+    KeyHandOver(KeyHandOverFailure),
 }
+pub enum KeyHandOverFailure { KeyGeneration, Keychain, Mismatch }
 pub enum RateLimit { Code(ErrorCode), Http { status: u16 } }
 pub enum Retry { RefreshToken, RefreshMediaFlow, Once, BackOff, PollAgain }
 pub enum CallContext { Login, TokenRefresh, Session, Talk }
@@ -267,7 +278,9 @@ free-text `reason`. Rules, first match wins
 `LogoutReason::kick_reason()` gives the `line_core::KickReason`: `DivestedByOtherDevice` →
 `OtherDevice`; `NotAuthorizedDevice`, `TokenLoggedOut`, `DeviceLose`, `Expired`, `LogOut`,
 `Revoke`, `RefreshRejected` → `Revoked`; `AuthenticationFailed`, `NotAvailableUser` →
-`Other { code: Some(1 | 7) }`; the rest → `Other { code: None }`.
+`Other { code: Some(1 | 7) }`; the rest (including `NoSession`) → `Other { code: None }`.
+`LogoutReason::NoSession` is never classified from a server answer: `LineClient` returns it for
+a call without an installed session.
 
 ### `ApiError` → user-visible state
 
@@ -290,11 +303,117 @@ What the engine does with each class, and what the GUI then shows. The `AppError
 | `NotFound { .. }` | drop the request | unchanged | `NotFound` | — |
 | `LoginRejected { code }` | end the attempt | `LoggedOut` | `QrLoginRejected { code }`, or `Invalid` without a code | `QrRejected { code }`, or `Network` without a code |
 | `LoginExpired` | end the attempt | `LoggedOut` | `LoginState` | `Timeout` |
+| `KeyHandOver(_)` | end the attempt; register no key | `LoggedOut` | `Internal` | `Network` |
 | `Transport(_)`, `Protocol(_)` | back off; sync shows `SyncState::Offline` | unchanged | `Network`; outbox `SendFailure::Network` | `Network` |
+
+## `LineClient` (`line_api::client`)
+
+```rust
+pub struct LineClient<T>;   // T: RpcTransport + Clone, e.g. Arc<LegyTransport>
+impl<T: RpcTransport + Clone + 'static> LineClient<T> {
+    pub fn new(transport: T, profile: &IdentityProfile, sink: Arc<dyn SessionSink>) -> Self;
+    pub fn resume(&self, access_token: Redacted<String>, refresh_token: Redacted<String>,
+                  schedule: Option<RefreshSchedule>);   // a stored session, replacing any
+    pub fn end_session(&self);                          // clears the slot, no RPC
+    pub fn access_token(&self) -> Result<Arc<Redacted<String>>, ApiError>;
+    pub async fn run_proactive_refresh(&self) -> ApiError;
+}
+// AuthApi (LoginSession = QrLoginSession), TalkApi, E2eeKeyApi, ObsTokenSource
+
+#[async_trait] pub trait SessionSink: TokenSink {      // line_api::token
+    async fn refreshed(&self, tokens: &Tokens);        // before the new token is persisted
+}
+pub struct RefreshSchedule { pub refresh_at: Timestamp, pub retry_policy: RetryPolicy }
+impl RefreshSchedule { pub fn from_tokens(tokens: &Tokens) -> Option<Self>; }
+```
+
+**Session slot.** `LineClient` holds at most one session: an `RpcClient` over a `TokenStore`
+(persisting through the `SessionSink`) and a refresher holding the refresh token. Login installs
+it at the step after `Persist`; `resume` installs stored credentials. Without a session every
+`TalkApi`/`E2eeKeyApi` call is `LoggedOut { reason: NoSession }`. `getProfile` runs in
+`CallContext::Session`, every other Talk, Sync and key RPC in `Talk`. The login sends the
+profile's `hostname` as `systemName` and `model` as `modelName`.
+
+**Login steps.** Every login RPC goes through `call::send` in `CallContext::Login`; only the
+long-polls carry the auth session id as `x-line-access` and `longPollingIntervalSec` as `x-lst`.
+
+- `begin_login`: `createSession`, `createQrCodeForSecure` (budget `longPollingMaxCount`, default
+  12; interval default 30 s, linejs's defaults), a fresh `LoginKeyPair` (a failure is
+  `KeyHandOver(KeyGeneration)`), `ShowQr` with the callback URL plus `?secret=…&e2eeVersion=1`.
+- Each long-poll window that ends with a timeout, 408 or 410 uses one poll of the budget and
+  answers `Waiting`; the last one is `LoginExpired`. The PIN wait gets a fresh budget.
+- Once the QR code is scanned, a saved certificate is tried with `verifyCertificate`; only
+  `LoginRejected` falls back to `createPinCode`, any other error ends the attempt.
+- `qrCodeLoginV2ForSecure` requires `certificate`, `tokenV3IssueResult.accessToken` and
+  `.refreshToken` (`Protocol(MissingField)`) and a valid `mid` (`Protocol(InvalidField)`). Its
+  `metaData` goes through `parse_login_metadata`: no keychain → `key_chain: None`; a keychain
+  that does not parse, decrypt or validate → `KeyHandOver(Keychain)`.
+- After `Persist`: install the session, `getProfile` (an error is returned and the session
+  stays, so the stored credentials keep working), then compare our current key with
+  `getE2EEPublicKeys`. Equal key data, no key with that id, or a failed call (other than
+  `LoggedOut`/`MustUpgrade`, which are returned) → `Done`, as linejs proceeds
+  ([`e2ee/mod.ts` L145-L179](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/e2ee/mod.ts#L145-L179));
+  different key data under our id → `end_session()` and `KeyHandOver(Mismatch)`.
+
+**Refresh.** `refresh(rt)` is the raw RPC with no session change. The session's refresher, used
+by the call layer on 119/400/401/403 and by the proactive loop, does in order: `refresh` with the
+stored refresh token; `SessionSink::refreshed(tokens)` (store a rotated refresh token,
+`refresh_at`, `retry_policy`); keep a rotated refresh token for the next refresh; publish
+`RefreshSchedule::from_tokens` (also `None`, so a stale due time never fires); report the new
+token with `reportRefreshedAccessToken`, best effort; hand the access token to the `TokenStore`,
+which persists it through `TokenSink::persist` and installs it.
+
+**Proactive refresh.** `run_proactive_refresh` waits until the published `refresh_at`, then
+refreshes under the store's lock (skipped when the token changed meanwhile). Transient failures
+(`Retryable`, `Transport`, `Protocol`, `RateLimited`) back off with the schedule's
+`retry_policy.delay(attempt, random)` and retry; any other failure is returned (e.g.
+`LoggedOut(RefreshRejected)`). It returns `LoggedOut(NoSession)` when the session it started
+with is ended or replaced; the engine starts one loop per session.
+
+**Logout** follows line-rs
+([`service/auth.rs` L30-L48](https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/service/auth.rs#L30-L48)):
+no session → `Ok`; `logoutV2` on `/AS4`, where `Ok` or `LoggedOut` (the server already ended
+it) is `Ok`; any other error falls back to `logoutZ` on `/RS4` with the same rule. The slot is
+cleared in every case.
+
+**Mapping.** `idl::Profile` needs a valid `mid`; contacts and chats without a valid mid are left
+out; invalid member or invitee mids are skipped; `displayNameOverridden` counts when non-empty,
+`favoriteTime > 0` is a favourite, times ≤ 0 are `None`. `get_contacts` and `get_chats` send 100
+ids per call (none for an empty list); `get_chats` asks for members and invitees.
+
+`tests/login.rs`, `tests/tokens.rs`, `tests/talk.rs` and `tests/obs.rs` run `LineClient` over
+`LegyTransport` against `mocked-server`'s synthetic account and phone
+([testing](testing.md#mocked-server-world)); `tests/token_lifecycle.rs` runs the proactive
+refresh on tokio's paused clock over `FakeTransport`.
+
+## `ObsSession` (`line_api::obs`)
+
+```rust
+#[async_trait] pub trait ObsTokenSource: Send + Sync {      // LineClient, FakeLineApi, &S, Arc<S>
+    async fn access_token(&self) -> Result<Redacted<String>, ApiError>;
+    async fn acquire_obs_token(&self) -> Result<Redacted<String>, ApiError>;
+}
+pub struct ObsSession<O, S>;   // new(obs: O: ObsClient, source: S)
+impl ObsSession<O, S> {
+    pub async fn upload<B, F: Fn() -> B>(&self, params: UploadParams, body: F)
+        -> Result<UploadResult, MediaError>;
+    pub async fn download(&self, request: DownloadRequest) -> Result<ObsDownload, MediaError>;
+    pub async fn object_info(&self, path: ObjectPath) -> Result<ObjectInfo, MediaError>;
+}
+pub enum MediaError { Obs(ObsError), Api(ApiError) }
+```
+
+The [OBS client](transport.md#obs-line_protocolobs) takes whatever token its caller passes;
+`ObsSession` chooses it. An operation uses the cached OBS token, else the session's access token.
+On `ObsError::Status { 401 | 403 }` it calls `acquireEncryptedAccessToken(OBS_GENERAL)`, caches
+the token (the second `\x1e`-separated part of the result, cut at `\x1f`) and replays the request
+once; a second 401/403 clears the cache and is returned. An upload opens its body anew from the
+factory for the replay and keeps its `reqseq`: the refused request did not take effect.
 
 ## Fake (`line_api::fake`)
 
-`FakeLineApi` implements all three traits in memory. Clones share one script and one call log.
+`FakeLineApi` implements the three traits and `ObsTokenSource` in memory. Clones share one
+script and one call log.
 
 ```rust
 let fake = FakeLineApi::new();
@@ -323,6 +442,7 @@ error that ends the attempt without a retry.
 
 ## Open
 
-- `KeyChain`/`KeyPair` duplicate the planned `line_protocol::e2ee` types; switch when #33 lands.
 - `NOT_AVAILABLE_USER` (7) outside session calls and `NOT_AVAILABLE_API` (117) are classified
   from their names; settle against `mocked-server` scenarios and live checks in M3.
+- `sendChatChecked` omits `sessionId`, and only `getChats` sends a `syncReason` (`INTERNAL`, as
+  linejs does) **[INFERENCE]**; change the argument literals if a live check needs a value.

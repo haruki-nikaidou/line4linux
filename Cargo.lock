@@ -4396,12 +4396,12 @@ dependencies = [
  "arc-swap",
  "async-trait",
  "bytes",
+ "futures",
  "line-core",
  "line-protocol",
  "mocked-server",
  "thiserror 2.0.21",
  "tokio",
- "zeroize",
 ]
 
 [[package]]
@@ -4879,6 +4879,8 @@ dependencies = [
 name = "mocked-server"
 version = "0.0.1-alpha1"
 dependencies = [
+ "aws-lc-rs",
+ "base64 0.22.1",
  "bytes",
  "clap",
  "futures",

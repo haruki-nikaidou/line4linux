@@ -35,6 +35,7 @@ method TalkService.registerE2EEGroupKey Talk
 method TalkService.getE2EEGroupSharedKey Talk
 method TalkService.getLastE2EEGroupSharedKey Talk
 method TalkService.getLastOpRevision Talk
+method TalkService.acquireEncryptedAccessToken Talk
 
 # Event feed (docs/src/prepare/line-protocol.md §5.1)
 method SyncService.sync Sync

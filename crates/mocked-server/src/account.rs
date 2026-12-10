@@ -1,0 +1,829 @@
+//! A synthetic account: our profile, friends, groups, message boxes, identity keys and the
+//! operation feed the [`services::talk`](crate::services::talk) and
+//! [`services::sync`](crate::services::sync) fakes serve, plus records of what clients sent.
+//! Every value comes from [`fixtures`] (AGENTS.md hard rule 3).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use bytes::Bytes;
+use line_protocol::e2ee::{Secret32, public_key};
+use line_protocol::idl::sync_service::SyncArgs;
+use line_protocol::idl::talk_service::{
+    CancelReactionArgs, DetermineMediaMessageFlowArgs, GetAllChatMidsArgs, GetChatsArgs,
+    GetContactsV2Args, GetE2EEGroupSharedKeyArgs, GetE2EEPublicKeyArgs,
+    GetLastE2EEGroupSharedKeyArgs, GetLastE2EEPublicKeysArgs, GetMessageBoxesArgs,
+    GetMessageReadRangeArgs, GetPreviousMessagesV2WithRequestArgs, GetRecentMessagesV2Args,
+    NegotiateE2EEPublicKeyArgs, ReactArgs, RegisterE2EEGroupKeyArgs, SendChatCheckedArgs,
+    SendMessageArgs, UnsendMessageArgs,
+};
+use line_protocol::idl::{
+    Chat, Contact, ContactEntry, ContentType, DetermineMediaMessageFlowResponse,
+    E2EEGroupSharedKey, E2EENegotiationResult, E2EEPublicKey, ErrorCode, ExtendedMessageBox,
+    GetAllChatMidsResponse, GetChatsResponse, GetContactsV2Response, MIDType, MediaMessageFlow,
+    Message, MessageBoxList, MessageBoxV2MessageId, Operation, OperationResponse, Profile,
+    SyncResponse, TGlobalEvents, TIndividualEvents, TMessageReadRange, TMessageReadRangeEntry,
+    TalkException,
+};
+use line_protocol::thrift::Reply;
+
+use crate::fixtures::{self, MidKind};
+
+/// Most mids or chats one `getContactsV2` / `getChats` call accepts; more is `INVALID_LENGTH`.
+const MAX_TARGETS: usize = 100;
+
+/// One generation of our identity key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityKey {
+    /// `E2EEPublicKey.keyId`.
+    pub key_id: i32,
+    /// X25519 private key (synthetic).
+    pub private: [u8; 32],
+    /// X25519 public key.
+    pub public: [u8; 32],
+}
+
+/// A Talk reply.
+pub(crate) type TalkReply<S> = Reply<S, TalkException>;
+
+/// `TalkException` with `code`, its name as `reason`, and an empty parameter map.
+pub(crate) fn talk_error<S>(code: ErrorCode) -> TalkReply<S> {
+    Reply::Exception(TalkException {
+        code: Some(code),
+        reason: code.name().map(str::to_owned),
+        parameter_map: Some(BTreeMap::new()),
+    })
+}
+
+struct State {
+    mid: String,
+    profile: Profile,
+    contacts: BTreeMap<String, Contact>,
+    chats: BTreeMap<String, Chat>,
+    member_chats: BTreeSet<String>,
+    invited_chats: BTreeSet<String>,
+    /// Message box id → messages, oldest first.
+    boxes: BTreeMap<String, Vec<Message>>,
+    own_keys: Vec<IdentityKey>,
+    foreign_published: bool,
+    /// Peer mid → its keys, current last.
+    peer_keys: BTreeMap<String, Vec<E2EEPublicKey>>,
+    /// Chat mid → its group keys, current last.
+    group_keys: BTreeMap<String, Vec<E2EEGroupSharedKey>>,
+    registered_group_keys: usize,
+    media_flow: BTreeMap<ContentType, MediaMessageFlow>,
+    last_op_revision: i64,
+    operations: Vec<Operation>,
+    next_message: u64,
+    sent: Vec<(i32, Message)>,
+    unsent: Vec<String>,
+    reactions: HashMap<String, i32>,
+    read_marks: Vec<(String, String)>,
+}
+
+/// The synthetic account of one test. Cloning shares the state.
+#[derive(Clone)]
+pub struct Account {
+    inner: Arc<Mutex<State>>,
+}
+
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("mid", &self.lock().mid)
+            .finish_non_exhaustive()
+    }
+}
+
+fn user(n: u64) -> String {
+    fixtures::mid(MidKind::User, n)
+}
+
+/// The numeric id of a message; `0` when it has none.
+fn id_of(message: &Message) -> i64 {
+    message
+        .id
+        .as_deref()
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(0)
+}
+
+fn public_of(private: [u8; 32]) -> [u8; 32] {
+    public_key(&Secret32::from_bytes(private)).expect("X25519 of a fixed key")
+}
+
+fn wire_key(key_id: i32, public: &[u8; 32], created: i64) -> E2EEPublicKey {
+    E2EEPublicKey {
+        version: Some(1),
+        key_id: Some(key_id),
+        key_data: Some(Bytes::copy_from_slice(public)),
+        created_time: Some(created),
+    }
+}
+
+impl Account {
+    /// The account of synthetic user `me`:
+    /// - friends `me+1..=me+3`;
+    /// - group `me` (members `me`, `me+1`, `me+2`) and an invitation to group `me+1`;
+    /// - five text messages each in the 1:1 chat with `me+1` and in group `me`;
+    /// - identity key generations 1 and 2 (current), one key per friend, group key 1 of the
+    ///   member group;
+    /// - every media type on [`MediaMessageFlow::V2`]; last op revision 100.
+    pub fn synthetic(me: u64) -> Account {
+        let mid = user(me);
+        let friends = [me + 1, me + 2, me + 3];
+        let contacts = friends
+            .iter()
+            .map(|&n| (user(n), fixtures::contact(n)))
+            .collect();
+
+        let member = fixtures::group_chat(me, me, &[me + 1, me + 2]);
+        let mut invited = fixtures::group_chat(me + 1, me + 3, &[]);
+        if let Some(group) = invited.extra.as_mut().and_then(|e| e.group_extra.as_mut()) {
+            group
+                .invitee_mids
+                .get_or_insert_default()
+                .insert(mid.clone(), fixtures::time_millis(me + 1));
+        }
+        let member_mid = member.chat_mid.clone().unwrap_or_default();
+        let invited_mid = invited.chat_mid.clone().unwrap_or_default();
+
+        let mut next_message = 0;
+        let mut boxes = BTreeMap::new();
+        let peer = user(me + 1);
+        let mut direct = Vec::new();
+        let mut group = Vec::new();
+        for i in 0..5 {
+            next_message += 1;
+            let (from, to) = if i % 2 == 0 {
+                (mid.as_str(), peer.as_str())
+            } else {
+                (peer.as_str(), mid.as_str())
+            };
+            direct.push(delivered(fixtures::text_message(
+                next_message,
+                from,
+                to,
+                MidKind::User,
+            )));
+        }
+        for i in 0..5 {
+            next_message += 1;
+            let from = if i % 2 == 0 { &mid } else { &peer };
+            group.push(delivered(fixtures::text_message(
+                next_message,
+                from,
+                &member_mid,
+                MidKind::Group,
+            )));
+        }
+        boxes.insert(peer.clone(), direct);
+        boxes.insert(member_mid.clone(), group);
+
+        let own_keys = (1..=2)
+            .map(|generation| {
+                let private = fixtures::identity_private_key(me, generation);
+                IdentityKey {
+                    key_id: fixtures::key_id(generation),
+                    private,
+                    public: public_of(private),
+                }
+            })
+            .collect();
+        let peer_keys = friends
+            .iter()
+            .map(|&n| {
+                let public = public_of(fixtures::identity_private_key(n, 1));
+                (
+                    user(n),
+                    vec![wire_key(
+                        fixtures::key_id(1),
+                        &public,
+                        fixtures::time_millis(n),
+                    )],
+                )
+            })
+            .collect();
+        let group_key = E2EEGroupSharedKey {
+            key_version: Some(1),
+            group_key_id: Some(1),
+            creator: Some(mid.clone()),
+            creator_key_id: Some(fixtures::key_id(2)),
+            receiver: Some(mid.clone()),
+            receiver_key_id: Some(fixtures::key_id(2)),
+            encrypted_shared_key: Some(Bytes::from(fixtures::image_bytes(me ^ 0x9e7, 32))),
+            allowed_types: Some(sealable_types()),
+            spec_version: Some(2),
+        };
+        let media_flow = [
+            ContentType::IMAGE,
+            ContentType::VIDEO,
+            ContentType::AUDIO,
+            ContentType::FILE,
+        ]
+        .into_iter()
+        .map(|kind| (kind, MediaMessageFlow::V2))
+        .collect();
+
+        Account {
+            inner: Arc::new(Mutex::new(State {
+                profile: fixtures::profile(me),
+                contacts,
+                chats: BTreeMap::from([
+                    (member_mid.clone(), member),
+                    (invited_mid.clone(), invited),
+                ]),
+                member_chats: BTreeSet::from([member_mid.clone()]),
+                invited_chats: BTreeSet::from([invited_mid]),
+                boxes,
+                own_keys,
+                foreign_published: false,
+                peer_keys,
+                group_keys: BTreeMap::from([(member_mid, vec![group_key])]),
+                registered_group_keys: 0,
+                media_flow,
+                last_op_revision: 100,
+                operations: Vec::new(),
+                next_message: 1000,
+                sent: Vec::new(),
+                unsent: Vec::new(),
+                reactions: HashMap::new(),
+                read_marks: Vec::new(),
+                mid,
+            })),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Our mid.
+    pub fn mid(&self) -> String {
+        self.lock().mid.clone()
+    }
+
+    /// Our profile.
+    pub fn profile(&self) -> Profile {
+        self.lock().profile.clone()
+    }
+
+    /// The friends' mids, sorted.
+    pub fn friend_mids(&self) -> Vec<String> {
+        self.lock().contacts.keys().cloned().collect()
+    }
+
+    /// Groups we are a member of.
+    pub fn member_chat_mids(&self) -> Vec<String> {
+        self.lock().member_chats.iter().cloned().collect()
+    }
+
+    /// Groups we are invited to.
+    pub fn invited_chat_mids(&self) -> Vec<String> {
+        self.lock().invited_chats.iter().cloned().collect()
+    }
+
+    /// The messages of message box `chat`, oldest first.
+    pub fn messages(&self, chat: &str) -> Vec<Message> {
+        self.lock().boxes.get(chat).cloned().unwrap_or_default()
+    }
+
+    /// Our identity keys, current last.
+    pub fn identity_keys(&self) -> Vec<IdentityKey> {
+        self.lock().own_keys.clone()
+    }
+
+    /// Makes `getE2EEPublicKeys` publish another key's data under our current key id, as if
+    /// the account's key changed after the hand-over.
+    pub fn publish_foreign_key(&self) {
+        self.lock().foreign_published = true;
+    }
+
+    /// Queues an operation for `sync`; the last op revision follows it.
+    pub fn push_operation(&self, op: Operation) {
+        let mut state = self.lock();
+        if let Some(revision) = op.revision {
+            state.last_op_revision = state.last_op_revision.max(revision);
+        }
+        state.operations.push(op);
+    }
+
+    /// The current op revision (`getLastOpRevision`).
+    pub fn last_op_revision(&self) -> i64 {
+        self.lock().last_op_revision
+    }
+
+    /// Every `sendMessage` as `(seq, message as sent)`.
+    pub fn sent(&self) -> Vec<(i32, Message)> {
+        self.lock().sent.clone()
+    }
+
+    /// Ids of messages unsent through `unsendMessage`.
+    pub fn unsent(&self) -> Vec<String> {
+        self.lock().unsent.clone()
+    }
+
+    /// Our reaction (`MessageReactionType` value) on `message_id`.
+    pub fn reaction(&self, message_id: &str) -> Option<i32> {
+        self.lock().reactions.get(message_id).copied()
+    }
+
+    /// Every `sendChatChecked` as `(chat mid, last message id)`.
+    pub fn read_marks(&self) -> Vec<(String, String)> {
+        self.lock().read_marks.clone()
+    }
+
+    /// How many group keys `registerE2EEGroupKey` created.
+    pub fn registered_group_keys(&self) -> usize {
+        self.lock().registered_group_keys
+    }
+}
+
+fn delivered(mut message: Message) -> Message {
+    message.delivered_time = message.created_time;
+    message
+}
+
+fn sealable_types() -> BTreeSet<ContentType> {
+    [0, 1, 2, 3, 14, 15].into_iter().map(ContentType).collect()
+}
+
+/// The newest `count` of `messages` (oldest first), all when `count` is not positive.
+fn newest(messages: &[Message], count: Option<i32>) -> Vec<Message> {
+    let count = count
+        .and_then(|c| usize::try_from(c).ok())
+        .unwrap_or(messages.len());
+    messages[messages.len().saturating_sub(count)..].to_vec()
+}
+
+/// The Talk and Sync handlers.
+impl Account {
+    pub(crate) fn get_all_contact_ids(&self) -> TalkReply<Vec<String>> {
+        Reply::Success(self.friend_mids())
+    }
+
+    pub(crate) fn get_contacts_v2(
+        &self,
+        args: GetContactsV2Args,
+    ) -> TalkReply<GetContactsV2Response> {
+        let targets = args
+            .request
+            .and_then(|r| r.target_user_mids)
+            .unwrap_or_default();
+        if targets.len() > MAX_TARGETS {
+            return talk_error(ErrorCode::INVALID_LENGTH);
+        }
+        let state = self.lock();
+        let contacts = targets
+            .into_iter()
+            .filter_map(|mid| {
+                let contact = state.contacts.get(&mid)?.clone();
+                Some((
+                    mid,
+                    ContactEntry {
+                        contact: Some(contact),
+                        ..ContactEntry::default()
+                    },
+                ))
+            })
+            .collect();
+        Reply::Success(GetContactsV2Response {
+            contacts: Some(contacts),
+        })
+    }
+
+    pub(crate) fn get_all_chat_mids(
+        &self,
+        args: GetAllChatMidsArgs,
+    ) -> TalkReply<GetAllChatMidsResponse> {
+        let request = args.request.unwrap_or_default();
+        let state = self.lock();
+        Reply::Success(GetAllChatMidsResponse {
+            member_chat_mids: (request.with_member_chats == Some(true))
+                .then(|| state.member_chats.clone()),
+            invited_chat_mids: (request.with_invited_chats == Some(true))
+                .then(|| state.invited_chats.clone()),
+        })
+    }
+
+    pub(crate) fn get_chats(&self, args: GetChatsArgs) -> TalkReply<GetChatsResponse> {
+        let request = args.request.unwrap_or_default();
+        let mids = request.chat_mids.unwrap_or_default();
+        if mids.len() > MAX_TARGETS {
+            return talk_error(ErrorCode::INVALID_LENGTH);
+        }
+        let state = self.lock();
+        let chats = mids
+            .iter()
+            .filter_map(|mid| state.chats.get(mid).cloned())
+            .map(|mut chat| {
+                if let Some(group) = chat.extra.as_mut().and_then(|e| e.group_extra.as_mut()) {
+                    if request.with_members != Some(true) {
+                        group.member_mids = None;
+                    }
+                    if request.with_invitees != Some(true) {
+                        group.invitee_mids = None;
+                    }
+                }
+                chat
+            })
+            .collect();
+        Reply::Success(GetChatsResponse { chats: Some(chats) })
+    }
+
+    pub(crate) fn get_message_boxes(&self, args: GetMessageBoxesArgs) -> TalkReply<MessageBoxList> {
+        let request = args.message_box_list_request.unwrap_or_default();
+        let limit = request
+            .message_box_count_limit
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(usize::MAX);
+        let state = self.lock();
+        let mut remaining = state
+            .boxes
+            .iter()
+            .filter(|(id, _)| {
+                request
+                    .min_chat_id
+                    .as_deref()
+                    .is_none_or(|min| id.as_str() > min)
+            })
+            .peekable();
+        let mut boxes = Vec::new();
+        while boxes.len() < limit {
+            let Some((id, messages)) = remaining.next() else {
+                break;
+            };
+            let last = messages.last();
+            boxes.push(ExtendedMessageBox {
+                id: Some(id.clone()),
+                mid_type: Some(if id.starts_with('c') {
+                    MIDType::GROUP
+                } else {
+                    MIDType::USER
+                }),
+                last_delivered_message_id: last.map(|m| MessageBoxV2MessageId {
+                    delivered_time: m.delivered_time,
+                    message_id: Some(id_of(m)),
+                }),
+                unread_count: Some(0),
+                last_messages: Some(newest(
+                    messages,
+                    request.last_messages_per_message_box_count,
+                )),
+                ..ExtendedMessageBox::default()
+            });
+        }
+        Reply::Success(MessageBoxList {
+            message_boxes: Some(boxes),
+            has_next: Some(remaining.peek().is_some()),
+        })
+    }
+
+    pub(crate) fn get_recent_messages(
+        &self,
+        args: GetRecentMessagesV2Args,
+    ) -> TalkReply<Vec<Message>> {
+        let state = self.lock();
+        match args.message_box_id.and_then(|id| state.boxes.get(&id)) {
+            Some(messages) => Reply::Success(newest(messages, args.messages_count)),
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn get_previous_messages(
+        &self,
+        args: GetPreviousMessagesV2WithRequestArgs,
+    ) -> TalkReply<Vec<Message>> {
+        let request = args.request.unwrap_or_default();
+        let before = request
+            .end_message_id
+            .and_then(|end| end.message_id)
+            .unwrap_or(i64::MAX);
+        let state = self.lock();
+        match request.message_box_id.and_then(|id| state.boxes.get(&id)) {
+            Some(messages) => {
+                let older: Vec<Message> = messages
+                    .iter()
+                    .filter(|m| id_of(m) < before)
+                    .cloned()
+                    .collect();
+                Reply::Success(newest(&older, request.messages_count))
+            }
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn send_message(&self, args: SendMessageArgs) -> TalkReply<Message> {
+        let message = args.message.unwrap_or_default();
+        let mut state = self.lock();
+        state.next_message += 1;
+        let n = state.next_message;
+        let mut copy = message.clone();
+        copy.id = Some(fixtures::message_id(n));
+        copy.from = Some(state.mid.clone());
+        copy.created_time = Some(fixtures::time_millis(n));
+        copy.delivered_time = copy.created_time;
+        let to = copy.to.clone().unwrap_or_default();
+        state.boxes.entry(to).or_default().push(copy.clone());
+        state.sent.push((args.seq.unwrap_or_default(), message));
+        Reply::Success(copy)
+    }
+
+    pub(crate) fn unsend_message(&self, args: UnsendMessageArgs) -> TalkReply<()> {
+        let id = args.message_id.unwrap_or_default();
+        let mut state = self.lock();
+        let me = state.mid.clone();
+        for messages in state.boxes.values_mut() {
+            if let Some(index) = messages.iter().position(|m| m.id.as_deref() == Some(&id)) {
+                if messages[index].from.as_deref() != Some(me.as_str()) {
+                    return talk_error(ErrorCode::NOT_YOUR_MESSAGE);
+                }
+                messages.remove(index);
+                state.unsent.push(id);
+                return Reply::Void;
+            }
+        }
+        talk_error(ErrorCode::MESSAGE_NOT_FOUND)
+    }
+
+    /// The id string of the message with numeric id `id`.
+    fn find_message(state: &State, id: Option<i64>) -> Option<String> {
+        let id = id?;
+        state
+            .boxes
+            .values()
+            .flatten()
+            .find(|m| id_of(m) == id)
+            .and_then(|m| m.id.clone())
+    }
+
+    pub(crate) fn react(&self, args: ReactArgs) -> TalkReply<()> {
+        let request = args.react_request.unwrap_or_default();
+        let mut state = self.lock();
+        let Some(id) = Self::find_message(&state, request.message_id) else {
+            return talk_error(ErrorCode::MESSAGE_NOT_FOUND);
+        };
+        let reaction = request
+            .reaction_type
+            .and_then(|r| r.predefined_reaction_type)
+            .map_or(0, |r| r.0);
+        state.reactions.insert(id, reaction);
+        Reply::Void
+    }
+
+    pub(crate) fn cancel_reaction(&self, args: CancelReactionArgs) -> TalkReply<()> {
+        let request = args.cancel_reaction_request.unwrap_or_default();
+        let mut state = self.lock();
+        let Some(id) = Self::find_message(&state, request.message_id) else {
+            return talk_error(ErrorCode::MESSAGE_NOT_FOUND);
+        };
+        state.reactions.remove(&id);
+        Reply::Void
+    }
+
+    pub(crate) fn send_chat_checked(&self, args: SendChatCheckedArgs) -> TalkReply<()> {
+        self.lock().read_marks.push((
+            args.chat_mid.unwrap_or_default(),
+            args.last_message_id.unwrap_or_default(),
+        ));
+        Reply::Void
+    }
+
+    pub(crate) fn get_message_read_range(
+        &self,
+        args: GetMessageReadRangeArgs,
+    ) -> TalkReply<Vec<TMessageReadRange>> {
+        let state = self.lock();
+        let ranges = args
+            .chat_ids
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|chat| {
+                let messages = state.boxes.get(&chat)?;
+                let (first, last) = (messages.first()?, messages.last()?);
+                let readers: Vec<&String> = match state.chats.get(&chat) {
+                    Some(group) => group
+                        .extra
+                        .as_ref()
+                        .and_then(|e| e.group_extra.as_ref())
+                        .and_then(|g| g.member_mids.as_ref())
+                        .map(|members| {
+                            members
+                                .keys()
+                                .filter(|m| state.contacts.contains_key(*m))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    None => state.contacts.keys().filter(|m| **m == chat).collect(),
+                };
+                let entry = TMessageReadRangeEntry {
+                    start_message_id: Some(id_of(first)),
+                    end_message_id: Some(id_of(last)),
+                    start_time: first.delivered_time,
+                    end_time: last.delivered_time,
+                };
+                Some(TMessageReadRange {
+                    ranges: Some(
+                        readers
+                            .into_iter()
+                            .map(|reader| (reader.clone(), vec![entry.clone()]))
+                            .collect(),
+                    ),
+                    chat_id: Some(chat),
+                })
+            })
+            .collect();
+        Reply::Success(ranges)
+    }
+
+    pub(crate) fn determine_media_flow(
+        &self,
+        args: DetermineMediaMessageFlowArgs,
+    ) -> TalkReply<DetermineMediaMessageFlowResponse> {
+        let chat = args.request.and_then(|r| r.chat_mid).unwrap_or_default();
+        let state = self.lock();
+        if !state.boxes.contains_key(&chat) && !state.chats.contains_key(&chat) {
+            return talk_error(ErrorCode::NOT_FOUND);
+        }
+        Reply::Success(DetermineMediaMessageFlowResponse {
+            flow_map: Some(state.media_flow.clone()),
+            cache_ttl_millis: Some(86_400_000),
+        })
+    }
+
+    pub(crate) fn get_own_public_keys(&self) -> TalkReply<Vec<E2EEPublicKey>> {
+        let state = self.lock();
+        let current = state.own_keys.last().map(|k| k.key_id);
+        let foreign = public_of(fixtures::identity_private_key(0xF0E1, 1));
+        let keys = state
+            .own_keys
+            .iter()
+            .map(|key| {
+                let public = if state.foreign_published && Some(key.key_id) == current {
+                    &foreign
+                } else {
+                    &key.public
+                };
+                wire_key(key.key_id, public, fixtures::BASE_TIME_MILLIS)
+            })
+            .collect();
+        Reply::Success(keys)
+    }
+
+    pub(crate) fn get_public_key(&self, args: GetE2EEPublicKeyArgs) -> TalkReply<E2EEPublicKey> {
+        let state = self.lock();
+        let found = args
+            .mid
+            .and_then(|mid| state.peer_keys.get(&mid))
+            .and_then(|keys| keys.iter().find(|k| k.key_id == args.key_id));
+        match found {
+            Some(key) => Reply::Success(key.clone()),
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn negotiate_public_key(
+        &self,
+        args: NegotiateE2EEPublicKeyArgs,
+    ) -> TalkReply<E2EENegotiationResult> {
+        let state = self.lock();
+        match args
+            .mid
+            .and_then(|mid| state.peer_keys.get(&mid))
+            .and_then(|keys| keys.last())
+        {
+            Some(key) => Reply::Success(E2EENegotiationResult {
+                allowed_types: Some(sealable_types()),
+                public_key: Some(key.clone()),
+                spec_version: Some(2),
+            }),
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn get_last_public_keys(
+        &self,
+        args: GetLastE2EEPublicKeysArgs,
+    ) -> TalkReply<BTreeMap<String, E2EEPublicKey>> {
+        let state = self.lock();
+        let Some(members) = args
+            .chat_mid
+            .and_then(|chat| state.chats.get(&chat))
+            .and_then(|chat| chat.extra.as_ref())
+            .and_then(|e| e.group_extra.as_ref())
+            .and_then(|g| g.member_mids.as_ref())
+        else {
+            return talk_error(ErrorCode::NOT_FOUND);
+        };
+        let keys = members
+            .keys()
+            .filter(|mid| **mid != state.mid)
+            .filter_map(|mid| Some((mid.clone(), state.peer_keys.get(mid)?.last()?.clone())))
+            .collect();
+        Reply::Success(keys)
+    }
+
+    pub(crate) fn get_group_shared_key(
+        &self,
+        args: GetE2EEGroupSharedKeyArgs,
+    ) -> TalkReply<E2EEGroupSharedKey> {
+        let state = self.lock();
+        match args
+            .chat_mid
+            .and_then(|chat| state.group_keys.get(&chat))
+            .and_then(|keys| keys.iter().find(|k| k.group_key_id == args.group_key_id))
+        {
+            Some(key) => Reply::Success(key.clone()),
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn get_last_group_shared_key(
+        &self,
+        args: GetLastE2EEGroupSharedKeyArgs,
+    ) -> TalkReply<E2EEGroupSharedKey> {
+        let state = self.lock();
+        match args
+            .chat_mid
+            .and_then(|chat| state.group_keys.get(&chat))
+            .and_then(|keys| keys.last())
+        {
+            Some(key) => Reply::Success(key.clone()),
+            None => talk_error(ErrorCode::NOT_FOUND),
+        }
+    }
+
+    pub(crate) fn register_group_key(
+        &self,
+        args: RegisterE2EEGroupKeyArgs,
+    ) -> TalkReply<E2EEGroupSharedKey> {
+        let chat = args.chat_mid.unwrap_or_default();
+        let members = args.members.unwrap_or_default();
+        let key_ids = args.key_ids.unwrap_or_default();
+        let wrapped = args.encrypted_shared_keys.unwrap_or_default();
+        let mut state = self.lock();
+        let mine = members.iter().position(|m| *m == state.mid);
+        let (Some(index), true) = (
+            mine,
+            members.len() == key_ids.len() && members.len() == wrapped.len(),
+        ) else {
+            return talk_error(ErrorCode::ILLEGAL_ARGUMENT);
+        };
+        let keys = state.group_keys.entry(chat).or_default();
+        let id = keys
+            .iter()
+            .filter_map(|k| k.group_key_id)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let key = E2EEGroupSharedKey {
+            key_version: args.key_version,
+            group_key_id: Some(id),
+            creator: Some(members[index].clone()),
+            creator_key_id: Some(key_ids[index]),
+            receiver: Some(members[index].clone()),
+            receiver_key_id: Some(key_ids[index]),
+            encrypted_shared_key: Some(wrapped[index].clone()),
+            allowed_types: Some(sealable_types()),
+            spec_version: Some(2),
+        };
+        keys.push(key.clone());
+        state.registered_group_keys += 1;
+        Reply::Success(key)
+    }
+
+    /// Operations after `last_revision`; `None` when there are none (the idle `410`).
+    pub(crate) fn sync(&self, args: SyncArgs) -> Option<SyncResponse> {
+        let request = args.request.unwrap_or_default();
+        let after = request.last_revision.unwrap_or(0);
+        let count = request
+            .count
+            .and_then(|c| usize::try_from(c).ok())
+            .filter(|&c| c > 0)
+            .unwrap_or(100);
+        let state = self.lock();
+        let pending: Vec<&Operation> = state
+            .operations
+            .iter()
+            .filter(|op| op.revision.unwrap_or(0) > after)
+            .collect();
+        if pending.is_empty() {
+            return None;
+        }
+        Some(SyncResponse {
+            operation_response: Some(OperationResponse {
+                operations: Some(pending.iter().take(count).map(|op| (*op).clone()).collect()),
+                has_more_ops: Some(pending.len() > count),
+                global_events: Some(TGlobalEvents {
+                    events: None,
+                    last_revision: Some(state.last_op_revision),
+                }),
+                individual_events: Some(TIndividualEvents {
+                    events: None,
+                    last_revision: Some(state.last_op_revision),
+                }),
+            }),
+            ..SyncResponse::default()
+        })
+    }
+}

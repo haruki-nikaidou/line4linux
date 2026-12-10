@@ -12,13 +12,15 @@ async-trait.workspace = true
 line-core.workspace = true
 line-protocol.workspace = true
 bytes.workspace = true
+futures.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-zeroize.workspace = true
 
 [dev-dependencies]
 # The call-layer scenarios run over `LegyTransport` against the fake LEGY.
 mocked-server.workspace = true
+# Paused-clock tests of the proactive refresh.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

@@ -80,6 +80,22 @@ pub enum ApiError {
     /// (`line-protocol.md` §1.3).
     #[error("undecodable reply: {0}")]
     Protocol(DecodeError),
+    /// The Letter Sealing keys handed over at login are unusable (e2ee.md §5.4); the attempt
+    /// ends and no key is registered.
+    #[error("login key hand-over failed: {0:?}")]
+    KeyHandOver(KeyHandOverFailure),
+}
+
+/// Why the login key hand-over failed (`docs/src/prepare/e2ee.md` §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyHandOverFailure {
+    /// The ephemeral QR key pair could not be generated.
+    KeyGeneration,
+    /// The handed-over keychain is malformed, does not decrypt or fails validation.
+    Keychain,
+    /// The server publishes other key data under our current key id than the keychain
+    /// holds.
+    Mismatch,
 }
 
 /// What ended a session (`line-api.md` §6.3, §3.6, §6.4).
@@ -116,6 +132,9 @@ pub enum LogoutReason {
         /// The effective status.
         status: u16,
     },
+    /// No session is installed: login has not finished, or logout or `end_session` ended it;
+    /// never sent by the server.
+    NoSession,
 }
 
 impl LogoutReason {
@@ -139,7 +158,8 @@ impl LogoutReason {
             LogoutReason::IdentifyModified
             | LogoutReason::DeletedAccount
             | LogoutReason::Suspended
-            | LogoutReason::Unauthorized { .. } => KickReason::Other { code: None },
+            | LogoutReason::Unauthorized { .. }
+            | LogoutReason::NoSession => KickReason::Other { code: None },
         }
     }
 }
@@ -408,6 +428,7 @@ impl From<ApiError> for AppError {
             ApiError::Retryable(_) | ApiError::Transport(_) | ApiError::Protocol(_) => {
                 AppError::Network
             }
+            ApiError::KeyHandOver(_) => AppError::Internal("E2EE key hand-over failed".into()),
         }
     }
 }

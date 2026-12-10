@@ -1,5 +1,5 @@
-//! [`FakeLineApi`]: a scripted, in-memory implementation of [`AuthApi`], [`TalkApi`] and
-//! [`E2eeKeyApi`] for engine tests. Synthetic data only.
+//! [`FakeLineApi`]: a scripted, in-memory implementation of [`AuthApi`], [`TalkApi`],
+//! [`E2eeKeyApi`] and [`ObsTokenSource`] for engine tests. Synthetic data only.
 //!
 //! Every method records an [`ApiCall`] and answers with the oldest outcome scripted for it in
 //! [`Script`]. An unscripted call fails with [`ApiError::Transport`] naming the method, so a
@@ -16,6 +16,7 @@ use line_protocol::transport::TransportError;
 use crate::auth::{AuthApi, LoginCredentials, LoginProgress, Tokens};
 use crate::e2ee::{E2eeKeyApi, GroupKeyRegistration};
 use crate::error::ApiError;
+use crate::obs::ObsTokenSource;
 use crate::req_seq::ReqSeq;
 use crate::talk::{ChatMids, MessageAnchor, TalkApi};
 
@@ -93,6 +94,8 @@ pub struct Script {
     pub get_group_shared_key: VecDeque<Result<idl::E2EEGroupSharedKey, ApiError>>,
     pub get_last_group_shared_key: VecDeque<Result<idl::E2EEGroupSharedKey, ApiError>>,
     pub register_group_key: VecDeque<Result<idl::E2EEGroupSharedKey, ApiError>>,
+    pub access_token: VecDeque<Result<Redacted<String>, ApiError>>,
+    pub acquire_obs_token: VecDeque<Result<Redacted<String>, ApiError>>,
 }
 
 /// A call the fake received, with its arguments.
@@ -187,6 +190,8 @@ pub enum ApiCall {
     RegisterGroupKey {
         registration: GroupKeyRegistration,
     },
+    AccessToken,
+    AcquireObsToken,
 }
 
 impl ApiCall {
@@ -222,6 +227,8 @@ impl ApiCall {
             ApiCall::GetGroupSharedKey { .. } => "get_group_shared_key",
             ApiCall::GetLastGroupSharedKey { .. } => "get_last_group_shared_key",
             ApiCall::RegisterGroupKey { .. } => "register_group_key",
+            ApiCall::AccessToken => "access_token",
+            ApiCall::AcquireObsToken => "acquire_obs_token",
         }
     }
 }
@@ -604,6 +611,17 @@ impl E2eeKeyApi for FakeLineApi {
     ) -> Result<idl::E2EEGroupSharedKey, ApiError> {
         let call = ApiCall::RegisterGroupKey { registration };
         self.answer(call, |s| &mut s.register_group_key)
+    }
+}
+
+#[async_trait]
+impl ObsTokenSource for FakeLineApi {
+    async fn access_token(&self) -> Result<Redacted<String>, ApiError> {
+        self.answer(ApiCall::AccessToken, |s| &mut s.access_token)
+    }
+
+    async fn acquire_obs_token(&self) -> Result<Redacted<String>, ApiError> {
+        self.answer(ApiCall::AcquireObsToken, |s| &mut s.acquire_obs_token)
     }
 }
 

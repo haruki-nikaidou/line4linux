@@ -103,12 +103,85 @@ pub fn message_id(n: u64) -> String {
     (600_000_000_000_000_000u64 + n).to_string()
 }
 
+/// The picture path of synthetic user `n`, as `Profile.picturePath` carries it.
+pub fn picture_path(n: u64) -> String {
+    format!("/0h{}", hex32(n ^ 0x9e7))
+}
+
+/// The n-th synthetic QR login session id (`authSessionId`).
+pub fn auth_session_id(n: u64) -> String {
+    format!("SQ{}", hex32(n ^ 0x5e55))
+}
+
+/// The QR callback URL of a login session. The `.invalid` host never resolves.
+pub fn qr_callback_url(session_id: &str) -> String {
+    format!("https://mocked-server.invalid/R/au/lgn/sq/{session_id}")
+}
+
+/// The n-th synthetic login nonce.
+pub fn nonce(n: u64) -> String {
+    format!("mock-nonce-{n:04}-{}", &hex32(n ^ 0x90ce)[..16])
+}
+
+/// The n-th synthetic login certificate.
+pub fn certificate(n: u64) -> String {
+    format!("mock-certificate-{n:04}-{}", &hex32(n ^ 0xce47)[..16])
+}
+
+/// The n-th synthetic six-digit login PIN.
+pub fn pin_code(n: u64) -> String {
+    format!("{:06}", splitmix64(n ^ 0x919) % 1_000_000)
+}
+
+/// The n-th synthetic encrypted OBS access token.
+pub fn obs_token(n: u64) -> String {
+    format!("mock-obs-{n:04}-{}", &hex32(n ^ 0x0b5)[..16])
+}
+
+/// The n-th synthetic OBS object id: 32 lowercase hex digits.
+pub fn obs_object_id(n: u64) -> String {
+    hex32(n ^ 0x0b1d)
+}
+
+/// The X25519 private key of identity key generation `generation` of synthetic account
+/// `account`.
+pub fn identity_private_key(account: u64, generation: u32) -> [u8; 32] {
+    let seed = account.rotate_left(20) ^ u64::from(generation) ^ 0x1de7;
+    let mut key = [0; 32];
+    for (i, word) in key.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+        *word = splitmix64(seed.wrapping_add(i as u64)).to_le_bytes();
+    }
+    key
+}
+
+/// The key id of identity key generation `generation`.
+pub fn key_id(generation: u32) -> i32 {
+    1000 + generation as i32
+}
+
+/// `len` deterministic bytes standing in for image `n`.
+pub fn image_bytes(n: u64, len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| splitmix64(n ^ 0x1a6e ^ (i as u64 / 8)).to_le_bytes()[i % 8])
+        .collect()
+}
+
+/// The image the fake CDN serves at `path`: 64 bytes of [`image_bytes`] seeded by an FNV-1a
+/// hash of the path.
+pub fn cdn_image(path: &str) -> Vec<u8> {
+    let seed = path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    image_bytes(seed, 64)
+}
+
 /// The profile of synthetic user `n` (mid `mid(MidKind::User, n)`).
 pub fn profile(n: u64) -> Profile {
     Profile {
         mid: Some(mid(MidKind::User, n)),
         display_name: Some(display_name(n)),
         status_message: Some(String::new()),
+        picture_path: Some(picture_path(n)),
         region_code: Some("JP".to_owned()),
         created_time_millis: Some(time_millis(n)),
         ..Profile::default()
@@ -125,6 +198,7 @@ pub fn contact(n: u64) -> Contact {
         relation: Some(ContactRelation::BOTH),
         display_name: Some(display_name(n)),
         status_message: Some(String::new()),
+        picture_path: Some(picture_path(n)),
         ..Contact::default()
     }
 }

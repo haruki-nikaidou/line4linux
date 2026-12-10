@@ -5,12 +5,11 @@
 //! docs/src/prepare/e2ee.md §5 (keychain hand-over). Owner decision: QR + PIN only, no
 //! password login.
 
-use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use line_core::{Mid, Profile, Redacted, Timestamp};
-use zeroize::Zeroizing;
+use line_protocol::e2ee::KeyChain;
 
 use crate::error::ApiError;
 
@@ -152,34 +151,98 @@ pub struct RetryPolicy {
     pub jitter_rate: f64,
 }
 
-/// The account's identity keys handed to this device at login, all generations
-/// (`docs/src/architecture/e2ee.md`, "Login key hand-over"). Same shape as
-/// `line_protocol::e2ee::KeyChain` of the E2EE contract, which replaces it once that module
-/// exists.
-#[derive(Debug, Clone)]
-pub struct KeyChain {
-    /// The key id the server currently publishes for us.
-    pub current_key_id: i32,
-    /// Every generation, current one included.
-    pub keys: Vec<KeyPair>,
+impl RetryPolicy {
+    /// The policy when the server sends none: 1 s, doubling by 1.5 up to 60 s, 10 % jitter.
+    /// These are line-rs's defaults
+    /// (<https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/request/mod.rs#L654-L660>,
+    /// Copyright (c) 2026 Softnetics Company Limited and Evex Developers, MIT License).
+    pub const DEFAULT: RetryPolicy = RetryPolicy {
+        initial_delay: Duration::from_millis(1000),
+        max_delay: Duration::from_millis(60_000),
+        multiplier: 1.5,
+        jitter_rate: 0.1,
+    };
+
+    /// The wait before retry number `attempt` (0 for the first retry):
+    /// `min(initial × multiplier^attempt, max) × (1 + jitter_rate × unit)`, with `unit` a
+    /// random value in `[-1, 1]` (clamped). Never negative.
+    pub fn delay(&self, attempt: u32, unit: f64) -> Duration {
+        let exponent = i32::try_from(attempt).unwrap_or(i32::MAX);
+        let base = (self.initial_delay.as_secs_f64() * self.multiplier.powi(exponent))
+            .min(self.max_delay.as_secs_f64());
+        let factor = 1.0 + self.jitter_rate * unit.clamp(-1.0, 1.0);
+        Duration::try_from_secs_f64((base * factor).max(0.0)).unwrap_or(self.max_delay)
+    }
+
+    /// A policy from the wire fields (milliseconds), or `None` unless all four are present
+    /// and sensible: a positive initial delay, a maximum not below it, a finite multiplier of at
+    /// least 1 and a jitter rate in `[0, 1]`.
+    pub(crate) fn from_wire(
+        initial_ms: Option<i64>,
+        max_ms: Option<i64>,
+        multiplier: Option<f64>,
+        jitter: Option<f64>,
+    ) -> Option<RetryPolicy> {
+        let (initial, max, multiplier, jitter) = (initial_ms?, max_ms?, multiplier?, jitter?);
+        let sensible = initial > 0
+            && max >= initial
+            && multiplier.is_finite()
+            && multiplier >= 1.0
+            && (0.0..=1.0).contains(&jitter);
+        sensible.then(|| RetryPolicy {
+            initial_delay: Duration::from_millis(initial.unsigned_abs()),
+            max_delay: Duration::from_millis(max.unsigned_abs()),
+            multiplier,
+            jitter_rate: jitter,
+        })
+    }
 }
 
-/// One generation of the account's identity key.
-#[derive(Clone)]
-pub struct KeyPair {
-    /// `E2EEPublicKey.keyId`.
-    pub key_id: i32,
-    /// X25519 public key.
-    pub public: [u8; 32],
-    /// X25519 private key; zeroized on drop, never printed.
-    pub private: Zeroizing<[u8; 32]>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl fmt::Debug for KeyPair {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("KeyPair")
-            .field("key_id", &self.key_id)
-            .field("private", &"<redacted>")
-            .finish_non_exhaustive()
+    #[test]
+    fn delay_grows_within_its_jitter_band_and_caps_at_max() {
+        let policy = RetryPolicy {
+            initial_delay: Duration::from_millis(1000),
+            max_delay: Duration::from_millis(4000),
+            multiplier: 2.0,
+            jitter_rate: 0.1,
+        };
+        for (attempt, expected_ms) in [(0, 1000.0), (1, 2000.0), (2, 4000.0), (3, 4000.0)] {
+            for unit in [-1.0, -0.5, 0.0, 0.7, 1.0, 5.0, -5.0] {
+                let ms = policy.delay(attempt, unit).as_secs_f64() * 1000.0;
+                assert!(
+                    (expected_ms * 0.9 - 1e-6..=expected_ms * 1.1 + 1e-6).contains(&ms),
+                    "attempt {attempt}, unit {unit}: {ms} ms"
+                );
+            }
+        }
+        assert_eq!(policy.delay(u32::MAX, 0.0), Duration::from_millis(4000));
+    }
+
+    #[test]
+    fn wire_policies_need_every_field_and_sane_values() {
+        let ok = RetryPolicy::from_wire(Some(1000), Some(60_000), Some(2.0), Some(0.1));
+        assert_eq!(
+            ok,
+            Some(RetryPolicy {
+                initial_delay: Duration::from_secs(1),
+                max_delay: Duration::from_secs(60),
+                multiplier: 2.0,
+                jitter_rate: 0.1,
+            })
+        );
+        for bad in [
+            (None, Some(60_000), Some(2.0), Some(0.1)),
+            (Some(0), Some(60_000), Some(2.0), Some(0.1)),
+            (Some(1000), Some(999), Some(2.0), Some(0.1)),
+            (Some(1000), Some(60_000), Some(0.5), Some(0.1)),
+            (Some(1000), Some(60_000), Some(f64::NAN), Some(0.1)),
+            (Some(1000), Some(60_000), Some(2.0), Some(1.5)),
+        ] {
+            assert_eq!(RetryPolicy::from_wire(bad.0, bad.1, bad.2, bad.3), None);
+        }
     }
 }

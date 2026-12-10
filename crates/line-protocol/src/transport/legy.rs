@@ -21,7 +21,9 @@ use reqwest::{Certificate, Client, StatusCode, Url};
 use tokio::time::{Instant, timeout_at};
 
 use crate::endpoint::{LEGY_BACKUP_HOST, LEGY_HOST};
-use crate::identity::{HeaderValue, IdentityError, IdentityProfile, RequestKind, render_headers};
+use crate::identity::{
+    Header, HeaderValue, IdentityError, IdentityProfile, RequestKind, render_headers,
+};
 
 use super::{
     MAX_RESPONSE_BODY, RpcRequest, RpcResponse, RpcTransport, TransportError, effective_status,
@@ -139,7 +141,7 @@ impl LegyTransportBuilder {
 }
 
 /// `true` for a bare `host[:port]`: no scheme, credentials, path, query or fragment.
-fn is_authority(host: &str) -> bool {
+pub(crate) fn is_authority(host: &str) -> bool {
     !host.contains(['/', '?', '#', '@'])
         && Url::parse(&format!("https://{host}/")).is_ok_and(|url| url.host_str().is_some())
 }
@@ -259,12 +261,18 @@ fn wire_headers(
             long_poll: request.long_poll,
         },
     );
+    header_map(rendered).map_err(|name| {
+        // The name is a constant; the value (possibly a token) is never printed.
+        TransportError::Connection(format!("{name} is not a valid header value"))
+    })
+}
+
+/// Rendered headers as a header map, secrets marked sensitive. `Err` names the header whose
+/// value is not a valid header value; the value itself is never returned.
+pub(crate) fn header_map(rendered: Vec<Header>) -> Result<HeaderMap, &'static str> {
     let mut headers = HeaderMap::with_capacity(rendered.len());
     for item in rendered {
-        let mut value = WireValue::from_str(item.value.expose()).map_err(|_| {
-            // The name is a constant; the value (possibly a token) is never printed.
-            TransportError::Connection(format!("{} is not a valid header value", item.name))
-        })?;
+        let mut value = WireValue::from_str(item.value.expose()).map_err(|_| item.name)?;
         if let HeaderValue::Secret(_) = item.value {
             value.set_sensitive(true);
         }
@@ -379,7 +387,7 @@ async fn read_body(mut response: reqwest::Response) -> Result<Bytes, BodyError> 
 
 /// A reqwest error without its URL, with its causes (TCP, TLS, HTTP). No headers or bodies
 /// appear in these messages.
-fn describe(err: &reqwest::Error) -> String {
+pub(crate) fn describe(err: &reqwest::Error) -> String {
     use std::error::Error as _;
     use std::fmt::Write as _;
 

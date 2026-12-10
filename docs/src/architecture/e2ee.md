@@ -329,10 +329,12 @@ pub struct E2eeLoginInfo {
 /// Reads `metaData` either as flat keys {keyId, publicKey, encryptedKeyChain, e2eeVersion}
 /// or as a nested JSON string under "e2eeInfo". `Ok(None)`: no keychain was handed over,
 /// so the session runs without E2EE (never register a new key instead).
-pub fn parse_login_metadata(meta: &std::collections::HashMap<String, String>)
+pub fn parse_login_metadata(meta: &std::collections::BTreeMap<String, String>)
     -> Result<Option<E2eeLoginInfo>, E2eeError>;
 
-/// The account's identity keys handed to this device, all generations.
+/// The account's identity keys handed to this device, all generations. `Clone`, so
+/// `line_api::LoginCredentials` can carry it.
+#[derive(Debug, Clone)]
 pub struct KeyChain {
     pub current_key_id: KeyId,
     pub keys: Vec<KeyPair>,
@@ -357,8 +359,10 @@ pub enum KeychainError {
 
 Rule 4 of [e2ee.md §5.4](../prepare/e2ee.md#54-keychain-plaintext-and-validation), comparing the
 current key with `getE2EEPublicKeys()` once the access token is installed, needs an RPC and
-therefore belongs to the login flow in `line-api`; a mismatch aborts login without registering a
-replacement. Flow: [e2ee.md §5.1](../prepare/e2ee.md#51-qr-code-login-sqr-all-device-types).
+therefore belongs to the login flow in `line-api` ([`LineClient`](api.md#lineclient-line_apiclient));
+a mismatch aborts login without registering a replacement. `parse_login_metadata` takes the
+generated `QrCodeLoginV2Response.metaData` map as it is. Flow:
+[e2ee.md §5.1](../prepare/e2ee.md#51-qr-code-login-sqr-all-device-types).
 
 ## Deliberately absent
 

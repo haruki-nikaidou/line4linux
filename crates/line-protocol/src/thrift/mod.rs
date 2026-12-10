@@ -214,6 +214,12 @@ pub enum DecodeError {
     /// (docs/src/prepare/line-protocol.md §1.3).
     #[error("Thrift result without the return value of a non-void method")]
     MissingResult,
+    /// A field the caller needs is absent from a decoded struct (named by its IDL name).
+    #[error("Thrift field {0} is missing")]
+    MissingField(&'static str),
+    /// A field the caller needs has a value it cannot use; the value is not printed.
+    #[error("Thrift field {0} has an unusable value")]
+    InvalidField(&'static str),
 }
 
 /// Reads one Thrift protocol from a byte slice.

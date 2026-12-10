@@ -59,9 +59,14 @@ M3 issues add endpoints as they need them; the engine's end-to-end tests run the
 `line-service` → `line-api` → `line-protocol` stack against it
 ([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)). `LegyTransport` is tested
 against it in `crates/line-protocol/tests/legy.rs`
-([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)), and the `line-api` call layer
-(refresh and replay, token rotation, error classes) in `crates/line-api/tests/call.rs`
-([#34](https://github.com/haruki-nikaidou/line4linux/issues/34)).
+([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)), `HttpObsClient` and the CDN
+URLs in `crates/line-protocol/tests/obs.rs`, the `line-api` call layer (refresh and replay, token
+rotation, error classes) in `crates/line-api/tests/call.rs`
+([#34](https://github.com/haruki-nikaidou/line4linux/issues/34)), and `LineClient` (login,
+tokens, every Talk and key RPC, the OBS token fallback) in
+`crates/line-api/tests/{login,tokens,talk,obs}.rs`
+([#35](https://github.com/haruki-nikaidou/line4linux/issues/35)–[#38](https://github.com/haruki-nikaidou/line4linux/issues/38)),
+over the [`mocked-server` world](#mocked-server-world).
 
 Desktop integration tests that touch D-Bus run on a private session bus, never the user's. The
 notification tests (`app/line-daemon/tests/notifications.rs`) start their own `dbus-daemon`
@@ -77,6 +82,30 @@ so its login keyring is created and unlocked with a synthetic password; the bus 
 runs against `SqlStore` as against `FakeStore`, and `crates/line-service/tests/storage.rs` applies
 every migration to an empty database
 ([linux-platform.md §10](../prepare/linux-platform.md#10-testing-hooks-linux-specific)).
+
+### `mocked-server` world
+
+The ready-made pieces the `LineClient` tests build on. Every value comes from
+`mocked_server::fixtures` (deterministic, synthetic):
+
+| Piece | What it serves |
+|---|---|
+| `Account::synthetic(n)` | our profile, three friends, a member group and an invitation, two message boxes of five messages, identity keys of two generations, one key per friend, a group key, the media flow, an operation feed (`push_operation`); records sends, unsends, reactions, read marks and group-key registrations; `publish_foreign_key()` makes the published key differ from the handed-over one |
+| `Phone::new(&account)` | the primary device of a QR login: `scan(url)`, `enter_pin(pin)`, the keychain hand-over encrypted for the QR key; knobs `disallow_login`, `require_upgrade`, `withhold_keychain`, `set_long_polling`; `logins()`, `issued_certificates()` |
+| `services::{secondary_qr_login, secondary_qr_login_permit_notice}(&phone)` | the login RPCs; a long-poll without news ends at once with `410` |
+| `services::{talk, sync}(&account)` | every MVP TalkService RPC (`INVALID_LENGTH` above 100 ids, `NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NOT_YOUR_MESSAGE`), `acquireEncryptedAccessToken`, and `/SYNC4` (`410` when idle) |
+| `services::{token_refresh, logout_v2, logout_z}()` | refresh (rotating the refresh token when `TokenStore::rotate_refresh_on_next_refresh` armed it), `reportRefreshedAccessToken` (`TokenStore::reported`), and logout (`TokenStore::logout`) |
+| `MockServerBuilder::obs(&ObsStore)` | OBS under `/r/`: upload-and-send, `reqid-` and `__ud-*` companions, dedup (`200`/`201`), `x-line-message-gid` for a grouped image with `GID` `"0"`, `object_info.obs`, expiry, `x-talk-meta` required for E2EE sids, `require_obs_token()` |
+| `MockServerBuilder::cdn()` | the sticker, emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)` |
+
+Underneath: `MockServerBuilder::prefix_route` matches a path prefix when no exact path matches
+(the longest prefix wins; fault rules stay exact-path), and `ThriftService::method_or_status`
+lets a handler answer a bare status, as a long-poll window does.
+
+Timing rules (the proactive token refresh, back-off) run on tokio's paused clock
+(`#[tokio::test(start_paused = true)]`, the `test-util` feature in `line-api`'s dev-dependencies)
+over `FakeTransport`, so an hour-long schedule takes no real time
+(`crates/line-api/tests/token_lifecycle.rs`).
 
 ## Manual desktop checks
 

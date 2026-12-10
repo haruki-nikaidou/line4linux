@@ -55,6 +55,8 @@ pub mod header {
     pub const X_OBS_OID: &str = "x-obs-oid";
     /// OBS upload response: object hash.
     pub const X_OBS_HASH: &str = "x-obs-hash";
+    /// OBS upload response: group id of a grouped-image upload.
+    pub const X_LINE_MESSAGE_GID: &str = "x-line-message-gid";
 }
 
 /// Media type of Thrift bodies (docs/src/prepare/line-protocol.md §3.1).
