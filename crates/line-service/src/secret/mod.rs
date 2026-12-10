@@ -73,7 +73,7 @@ pub enum SecretKind {
     Session,
     /// The 32-byte SQLCipher database key (hex).
     DbKey,
-    /// The E2EE self key pairs (JSON map key id → key).
+    /// The E2EE self key pairs: the keychain JSON of `crate::e2ee::encode_keychain`.
     E2eeSelf,
 }
 

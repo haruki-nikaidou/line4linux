@@ -205,7 +205,7 @@ The repositories follow the schema sketch in
 [linux-platform.md §4.6](../prepare/linux-platform.md#46-schema-sketch-migration-0001_initsql-proposal).
 A store value is bound to one local account; each method is atomic and may run
 concurrently with the others. `Store` is implemented for every type that implements all
-seven traits.
+nine traits.
 
 | Trait | Methods |
 |---|---|
@@ -216,6 +216,8 @@ seven traits.
 | `OutboxRepo` | `enqueue → Upsert`, `set_outbox_state`, `outbox_entry`, `remove_outbox`, `outbox` (queue order) |
 | `SyncRepo` | `cursor`, `apply_sync(Vec<SyncChange>, SyncCursor)`, `next_req_seq(counter) → i32` |
 | `MediaKeyRepo` | `put_media_key(MessageId, &Secret32)` (replaces an earlier key), `media_key(MessageId) → Option<Secret32>` |
+| `E2eeRepo` | `peer_key`, `put_peer_key`, `tofu_key`, `record_key_change`, `group_key`, `put_group_key`, `next_nonce`, `check_replay → ReplayCheck`, `prune_replay` (see [E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee)) |
+| `MediaRepo` | `attachment`, `upsert_attachment`, `touch_cache`, `cache_total`, `oldest_cache_entry`, `remove_cache_entry` (see [Media pipeline](#media-pipeline-and-cache-line_servicemedia)) |
 
 `Upsert` is `Inserted | Updated | Unchanged`. `StoreError` is `NotFound`,
 `ReqSeqExhausted(counter)` or `Backend(String)`; it maps to `AppError::NotFound` or

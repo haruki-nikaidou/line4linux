@@ -302,7 +302,7 @@ encrypted database (§4.8):
 | Refresh token + expiry | **keyring**, same item | Same. |
 | QR login certificate (`qrCert`), which lets a re-login skip PIN entry | **keyring**, same item | Long-lived account credential. (No password: the MVP is QR + PIN only.) |
 | **DB encryption key** (32 random bytes, hex) | **keyring**, item `db-key` | Unlocks everything else. |
-| E2EE **self** key pairs (Curve25519 private keys per keyId) | **keyring**, item `e2ee-self` (JSON map keyId → key) | Losing them means losing the ability to decrypt history (see [e2ee.md](e2ee.md)). The set is small and changes rarely. |
+| E2EE **self** key pairs (Curve25519 private keys per keyId) | **keyring**, item `e2ee-self` (JSON `{current_key_id, keys: [{key_id, public, private}]}`, keys in standard base64; [service.md](../architecture/service.md#e2ee-key-store-and-receive-pipeline-line_servicee2ee)) | Losing them means losing the ability to decrypt history (see [e2ee.md](e2ee.md)). The set is small and changes rarely. |
 | E2EE group private keys, peer public keys | SQLite (encrypted DB) | Many entries; group keys are re-fetchable from the server, so losing them is recoverable. |
 | Sync revisions, reqSeq, message history, media index | SQLite | Bulk, non-credential data. |
 | Device ID / UUIDs, settings | SQLite | Not secret. |
