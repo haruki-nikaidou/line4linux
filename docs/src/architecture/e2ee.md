@@ -1,14 +1,14 @@
 # E2EE function contract (`line_protocol::e2ee`)
 
-> **Status: contract only.** No `line_protocol::e2ee` code exists yet. It is implemented in
-> milestone M3 by issues
+> **Status: implemented** in milestone M3 by issues
 > [#30](https://github.com/haruki-nikaidou/line4linux/issues/30) (Letter Sealing v1/v2),
 > [#31](https://github.com/haruki-nikaidou/line4linux/issues/31) (group keys),
 > [#32](https://github.com/haruki-nikaidou/line4linux/issues/32) (media) and
 > [#33](https://github.com/haruki-nikaidou/line4linux/issues/33) (login key hand-over).
-> Its callers (the `line-service` pipelines, `line-api` login, `mocked-server`) are built in
-> parallel against the signatures on this page. A change to a signature here is a change to the
-> contract: update this page in the same change.
+> The optional RustCrypto fallbacks `legacy-unclamped` and `gcm-nonce16` are default features
+> of `line-protocol`. Its callers (the `line-service` pipelines, `line-api` login,
+> `mocked-server`) are built against the signatures on this page. A change to a signature here
+> is a change to the contract: update this page in the same change.
 
 The module holds **pure functions** for LINE's Letter Sealing: no I/O, no RPCs, no storage, no
 caches. Key selection, caching, TOFU, replay tracking, retries and the plaintext-fallback policy
@@ -38,8 +38,12 @@ These hold for every function in the module (hard rule 6 and
    nor `Display`. Nothing in the module logs.
 5. **aws-lc-rs first.** All mandatory primitives use `aws-lc-rs`
    ([e2ee.md §17.1](../prepare/e2ee.md#171-primitive--crate)). RustCrypto crates are allowed only
-   for the two receive-only gaps, each behind an optional cargo feature: `curve25519-dalek` for
-   legacy unclamped group keys and `aes-gcm` for 16-byte GCM nonces.
+   for the two receive-only gaps, each behind a cargo feature: `curve25519-dalek` for legacy
+   unclamped group keys (`legacy-unclamped`) and `aes-gcm` for 16-byte GCM nonces
+   (`gcm-nonce16`). Both are on by default and can be disabled with `default-features = false`.
+   The workspace declares `line-protocol` without its default features, so that
+   `cargo test -p line-protocol --no-default-features` really runs without them (the
+   `mocked-server` dev-dependency would otherwise switch them on); `line-service` enables both.
 6. **Randomness comes from aws-lc-rs's CSPRNG** (salts, nonce suffixes, group keys, ephemeral
    keys). Known-answer tests use crate-private variants that take these bytes explicitly; the
    public API never accepts caller-chosen salts.
@@ -119,7 +123,7 @@ pub enum E2eeError {
     AuthenticationFailed,               // v1 MAC, v2 GCM tag, media HMAC or chunk hash
     Padding,                            // PKCS#7 invalid after a verified MAC
     Truncated,                          // media blob shorter than the 32-byte tag, etc.
-    Payload(String),                    // plaintext is not the expected JSON
+    Payload(String),                    // plaintext or login metaData is not the expected JSON
     Keychain(KeychainError),            // login hand-over validation, see below
     Crypto,                             // aws-lc-rs reported an internal failure
 }

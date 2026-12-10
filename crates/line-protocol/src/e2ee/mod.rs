@@ -8,6 +8,7 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 mod group;
+mod login;
 mod media;
 mod payload;
 mod primitives;
@@ -18,6 +19,7 @@ mod test_vectors;
 #[cfg(feature = "legacy-unclamped")]
 pub use group::group_shared_secret_unclamped;
 pub use group::{generate_group_key, group_shared_secret, unwrap_group_key, wrap_group_key};
+pub use login::{E2eeLoginInfo, KeyChain, LoginKeyPair, decrypt_keychain, parse_login_metadata};
 pub use media::{
     ChunkedMediaDecryptor, EncryptedMedia, MEDIA_CHUNK_LEN, MEDIA_TAG_LEN, MediaKeys, TagMode,
     generate_key_material, media_encrypt, media_keys, media_verify_then_decrypt,
