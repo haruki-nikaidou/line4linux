@@ -1502,6 +1502,7 @@ mod tests {
     use crate::secret::AccountId;
     use crate::store::DbKey;
     use crate::store::contract::{TestStore, store_contract_tests};
+    use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
 
     impl TestStore for SqlStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -1521,6 +1522,25 @@ mod tests {
         }
     }
 
+    impl TestE2eeStore for SqlStore {
+        async fn peer_key_first_seen(
+            &self,
+            mid: &Mid,
+            key_id: line_protocol::e2ee::KeyId,
+        ) -> Option<Timestamp> {
+            let mid = mid.as_str();
+            sqlx::query_scalar!(
+                "SELECT first_seen_at FROM e2ee_peer_key WHERE mid = ?1 AND key_id = ?2",
+                mid,
+                key_id
+            )
+            .fetch_optional(&self.reader)
+            .await
+            .unwrap()
+            .map(Timestamp::from_millis)
+        }
+    }
+
     async fn open() -> (TempDir, SqlStore) {
         let dir = tempfile::tempdir().unwrap();
         let store = SqlStore::open(
@@ -1534,4 +1554,5 @@ mod tests {
     }
 
     store_contract_tests!(open);
+    e2ee_contract_tests!(open);
 }

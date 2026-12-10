@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT private_key FROM e2ee_group_key WHERE chat_mid = ?1 AND group_key_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "private_key",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "e2ee_group_key",
+            "name": "private_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b01bab93225a44c3b724fd065d50d53df87275f50f91d95dd88622d5648263fc"
+}

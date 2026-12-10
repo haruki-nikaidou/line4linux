@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT first_seen_at FROM e2ee_peer_key WHERE mid = ?1 AND key_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "first_seen_at",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "e2ee_peer_key",
+            "name": "first_seen_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "60c17706f57344f84b18b8a350665127b2861079b3d64a2ca3432be139f489c4"
+}

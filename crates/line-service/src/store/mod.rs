@@ -13,6 +13,9 @@
 
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod contract_e2ee;
+mod e2ee;
 pub mod fake;
 mod media_key;
 pub mod sql;
@@ -27,6 +30,7 @@ use thiserror::Error;
 
 use crate::sync::SyncCursor;
 
+pub use e2ee::{E2eeRepo, ReplayCheck};
 pub use fake::FakeStore;
 pub use media_key::MediaKeyRepo;
 pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
@@ -388,11 +392,18 @@ pub trait SyncRepo: Send + Sync {
 /// Everything the engine stores. Implemented for every type that implements all
 /// repositories.
 pub trait Store:
-    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
+    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo + E2eeRepo
 {
 }
 
 impl<T> Store for T where
-    T: AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo + MediaKeyRepo
+    T: AccountRepo
+        + ContactRepo
+        + ChatRepo
+        + MessageRepo
+        + OutboxRepo
+        + SyncRepo
+        + MediaKeyRepo
+        + E2eeRepo
 {
 }

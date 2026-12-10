@@ -134,8 +134,10 @@ pub trait SecretStore: Send + Sync {
 
 The label (`label`) is `line4linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`;
 until `set_display_name` names the account, `<表示名>` is the account id. Payloads are UTF-8
-JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store));
-the `session` and `e2ee-self` payloads belong to the login and E2EE issues.
+JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store)),
+the `e2ee-self` payload is the keychain JSON of the
+[E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee); the `session` payload
+belongs to the login issue.
 
 **Finding the account at start-up.** The database is encrypted with the account's `db-key`,
 so the account id cannot be read from it. The keyring is the only record of it:
@@ -813,7 +815,143 @@ Contract lands with issue #43.
 
 ## E2EE key store and receive pipeline (`line_service::e2ee`)
 
-Contract lands with issue #44.
+```rust,ignore
+// Keychain payload of the keyring item `e2ee-self`.
+pub fn encode_keychain(chain: &KeyChain) -> Secret;
+pub fn decode_keychain(secret: &Secret) -> Result<KeyChain, KeychainPayloadError>;
+pub enum KeychainPayloadError { Json, InvalidKey(KeyId), DuplicateKeyId(KeyId), PublicKeyMismatch(KeyId), CurrentKeyMissing(KeyId) }
+
+pub const FINGERPRINT_LABEL: &str = "line4linux fingerprint";
+pub fn fingerprint(public: &[u8; 32]) -> KeyFingerprint;   // "6668 7aad … 2925"
+
+pub const NEGOTIATION_TTL: Duration = 3600 s;
+pub const REPLAY_RETENTION: Duration = 90 days;
+pub const MAX_GROUP_KEY_MEMBERS: usize = 50;
+
+pub struct KeyStore<A, S> { /* Clone shares everything */ }
+impl<A: E2eeKeyApi, S: Store> KeyStore<A, S> {
+    pub fn new(me: Mid, chain: Option<KeyChain>, api: A, store: S, events: broadcast::Sender<AppEvent>) -> Self;
+    pub async fn load<R: SecretStore>(me: Mid, account: &AccountId, secrets: &R, api: A, store: S,
+        events: broadcast::Sender<AppEvent>) -> Result<Self, KeyError>;
+    pub fn pipeline(&self) -> KeyPipeline<A, S>;
+}
+impl<A: E2eeKeyApi, S: Store> SealKeys for KeyStore<A, S>;
+pub struct KeyPipeline<A, S> { /* Clone */ }
+impl<A: E2eeKeyApi, S: Store> ReceivePipeline for KeyPipeline<A, S>;
+
+// store::E2eeRepo, part of `Store`
+pub enum ReplayCheck { New, Same, Replay }
+pub trait E2eeRepo: Send + Sync {
+    fn peer_key(&self, mid: &Mid, key_id: KeyId) -> impl Future<Output = Result<Option<[u8; 32]>, StoreError>> + Send;
+    fn put_peer_key(&self, mid: &Mid, key_id: KeyId, public: &[u8; 32], at: Timestamp) -> …;
+    fn tofu_key(&self, mid: &Mid) -> … Option<(KeyId, [u8; 32])> …;
+    fn record_key_change(&self, mid: &Mid, key_id: KeyId, public: &[u8; 32], fingerprint: &KeyFingerprint, at: Timestamp) -> …;
+    fn group_key(&self, chat: &ChatId, group_key_id: KeyId) -> … Option<Secret32> …;
+    fn put_group_key(&self, chat: &ChatId, group_key_id: KeyId, key: &Secret32, at: Timestamp) -> …;
+    fn next_nonce(&self, chat: &ChatId) -> … u64 …;
+    fn check_replay(&self, chat: &ChatId, from: &Mid, salt: &[u8], message: MessageId, at: Timestamp) -> … ReplayCheck …;
+    fn prune_replay(&self, before: Timestamp) -> …;
+}
+```
+
+The engine's Letter Sealing state ([e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs)):
+our keychain, peer and group keys, TOFU and replay records, the receive pipeline and the
+send-side key plan. The crypto is `line_protocol::e2ee`.
+
+**Keychain payload.** `e2ee-self` holds UTF-8 JSON
+`{"current_key_id": i32, "keys": [{"key_id": i32, "public": "<base64>", "private": "<base64>"}]}`
+(standard base64 with padding), written through zeroizing buffers. `decode_keychain` rejects
+keys that are not 32 bytes, duplicate ids, a public key that is not its private key's (every
+generation is checked, not only the current one) and a missing current id; there is no
+fallback to another key. `load` reads it (no item: the session runs without Letter Sealing,
+[e2ee.md §4.4](../prepare/e2ee.md#44-rotation-and-what-a-secondary-device-must-not-do)); a
+malformed item fails with `SecretError::Backend`. `load` also prunes replay records older than
+`REPLAY_RETENTION`.
+
+**Storage (`E2eeRepo`, tables of migrations 0001 and 0002).**
+
+- Peer keys are keyed by the exact `(mid, keyId)` (another peer's key 5 is a different key);
+  storing one again keeps `first_seen_at` and updates `fetched_at`.
+- `record_key_change` replaces the peer's TOFU row and its `key_fingerprint` (the state
+  `apply_sync` compares `KeyChanged` with) in one transaction.
+- Group keys are keyed by generation `(chat, groupKeyId)`, never by chat alone.
+- `next_nonce` hands out 1, 2, 3, … per chat, persisted before it returns; never reset, not
+  even by `remove_chat`.
+- `check_replay` records `(chat, from, salt)` with the message id: `New` the first time,
+  `Same` for the same message fetched again (history, a resync), `Replay` for another
+  message. `prune_replay` forgets records seen before a time.
+
+**Receive (`KeyPipeline::open`, [e2ee.md §7.4](../prepare/e2ee.md#74-decryption-key-selection)).**
+
+1. The first five `chunks`, the salt (`chunks[0]`) and `detect_version(e2eeVersion, …)`.
+   An unknown version, or one that disagrees with the salt length, is `UnsupportedVersion`.
+   A missing `from` is our mid (the server leaves it out of our own messages).
+2. 1:1 keys from `(senderKeyId, receiverKeyId)`: a received message uses our key
+   `receiverKeyId` and the sender's `senderKeyId`; our own (another device, history) uses our
+   `senderKeyId` and the peer's `receiverKeyId`. Peer keys come from the store, else
+   `getE2EEPublicKey(mid, 1, keyId)`, whose answer must carry that id and 32 bytes.
+3. Groups and rooms: group key `(to, receiverKeyId)` from the store, else
+   `getE2EEGroupSharedKey(chat, 2, id)`, unwrapped with our key `receiverKeyId` and the
+   creator's key `creatorKeyId`, then stored. The secret is tried unclamped first (legacy
+   keys, [e2ee.md §4.5](../prepare/e2ee.md#45-clamping)), then clamped, with the sender's key
+   `(from, senderKeyId)` (ours when we sent it).
+4. Failures are distinct `CannotDecrypt` reasons, and the message is still stored:
+   `UnknownKeyId` (a key id of ours not in the keychain), `MissingKey` (no keychain, or a peer
+   or group key the server answers `NOT_FOUND` for), `AuthenticationFailed` (MAC or GCM tag),
+   `Malformed` (chunks, ids, payload JSON, a wrong-length key), `UnsupportedVersion`. A key id
+   of ours newer than the current one means the phone replaced our key: `OwnKeyChanged` is
+   sent once per process (re-login notice). Any other API or store error is `Err`: the sync
+   batch is retried.
+5. `open_v2` (envelope with the numeric `contentType`) or `open_v1`, then the payload: text
+   gives `text` and `REPLACE`; media stores its `keyMaterial` with `put_media_key` and gives
+   `FILE_NAME`; a location gives nothing beyond its content type, like a plain one (the domain
+   message keeps no `Message.location`).
+6. Replay, only after a successful open: `Replay` logs `dropping a possible replay` (chat and
+   message id only) and returns `Ok(None)`, so the message is neither stored nor shown.
+7. TOFU for the peer's key (the sender's, or for our own 1:1 message the recipient's): the
+   first key seen is trusted silently; a higher key id, or other bytes under the same id,
+   replaces it and emits `AppEvent::Domain(KeyChanged { mid, fingerprint })`. A lower id (a
+   message sealed before a rotation) changes nothing.
+
+**Send plan (`SealKeys`).**
+
+- No keychain → `NotSealable(NoKeychain)`; a chat passed to `mark_not_allowed` →
+  `NotSealable(NotAllowed)` until restart.
+- 1:1: `negotiateE2EEPublicKey`, reused for `NEGOTIATION_TTL` on the tokio clock. No key,
+  `NOT_FOUND` or `specVersion` ≤ 0 → `PeerDisabled`; `specVersion` 1 is v1, 2 or more v2
+  (**[INFERENCE]**: no version above 2 is documented). A fresh answer goes through TOFU and
+  is stored as a peer key. The secret is `X25519(our current key, peer key)`.
+- Groups and rooms: the latest group key is cached in memory. On a miss,
+  `getLastE2EEGroupSharedKey(chat, 2)` is unwrapped and stored; on `NOT_FOUND`, or after
+  `invalidate(chat, GroupKey)`, a new key is registered
+  ([e2ee.md §9.1](../prepare/e2ee.md#91-creating-and-registering-a-group-key)):
+  `getLastE2EEPublicKeys` plus our current key (the server may leave us out; any entry for us
+  is replaced by it); a joined member of the stored chat without a key → `MemberWithoutKey`;
+  more than `MAX_GROUP_KEY_MEMBERS` keys → `TooManyMembers`; otherwise a fresh clamped key is
+  wrapped with our current key for each member and sent with `registerE2EEGroupKey` (key
+  version 1, parallel lists). The answer must unwrap to the key we generated. Fetches and
+  registrations of group keys are serialized, so concurrent sends register at most one key.
+  The secret is `X25519(group key, our current public key)`, unclamped like the official
+  apps for a legacy unclamped key.
+- `version` and `allowed_types` come from the negotiation or the group key (`specVersion`
+  missing on a group key: v2). `invalidate(chat, Negotiation)` drops the peer's negotiation;
+  `next_nonce` is `E2eeRepo::next_nonce`.
+
+The unit tests (`e2ee::`) use `FakeLineApi`, `FakeStore` and real crypto with synthetic keys:
+1:1 (v2 with `REPLACE`, our own v1 message under an older key of ours) and group round trips
+sealed with `seal` as the peer; every failure state, including a tampered tag; the
+`(mid, keyId)` cache with two peers sharing a key id; group keys per generation; the re-login
+notice once; a replayed salt that `wire_message` does not store while the same message
+re-fetched opens; one `KeyChanged` with a 16 × 4 hex fingerprint on rotation; sealed media
+keys; the negotiation TTL on a paused clock; registration on `NOT_FOUND` with ourselves added
+(each member unwraps the same key); `MemberWithoutKey`, `TooManyMembers`, `NotAllowed`,
+`PeerDisabled`, `NoKeychain`; and keychain payload round trips and rejects (the linejs
+keychain cases). The store contract (`store::contract_e2ee`, both stores) covers peer keys,
+TOFU, group key generations, nonces and replay records, and `SqlStore` keeps nonces and replay
+records across a reopen. `tests/e2ee.rs` runs against mocked-server over `LineClient`: a
+peer-sealed 1:1 message and a member's group message under the seeded group key open after
+`getRecentMessagesV2`, the seeded key plans a send, and a group without a key gets one
+registered.
 
 ## Send pipeline (`line_service::send`)
 

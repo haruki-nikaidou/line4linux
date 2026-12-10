@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM e2ee_replay WHERE seen_at < ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4440f91f9d095042a6d217712aeffefb0f89c9a09bc1f59001732cefa68ff215"
+}
