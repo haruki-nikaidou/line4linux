@@ -13,6 +13,8 @@ demo = ["dep:png"]
 [dependencies]
 async-trait.workspace = true
 aws-lc-rs.workspace = true
+# The `e2ee-self` keyring payload carries keys as base64.
+base64.workspace = true
 futures.workspace = true
 line-api.workspace = true
 line-core.workspace = true

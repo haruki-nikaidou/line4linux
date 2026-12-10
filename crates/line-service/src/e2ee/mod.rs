@@ -5,6 +5,16 @@
 //! §18 (the send and receive pipelines). The crypto itself is `line_protocol::e2ee`. Contract:
 //! `docs/src/architecture/service.md` ("E2EE key store and receive pipeline").
 
+mod fingerprint;
+mod keychain;
+mod keystore;
+mod receive;
+
+pub use fingerprint::{FINGERPRINT_LABEL, fingerprint};
+pub use keychain::{KeychainPayloadError, decode_keychain, encode_keychain};
+pub use keystore::{KeyStore, MAX_GROUP_KEY_MEMBERS, NEGOTIATION_TTL, REPLAY_RETENTION};
+pub use receive::KeyPipeline;
+
 use std::collections::BTreeSet;
 use std::fmt;
 
