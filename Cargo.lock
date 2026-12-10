@@ -4393,10 +4393,12 @@ dependencies = [
 name = "line-api"
 version = "0.0.1-alpha1"
 dependencies = [
+ "arc-swap",
  "async-trait",
  "bytes",
  "line-core",
  "line-protocol",
+ "mocked-server",
  "thiserror 2.0.21",
  "tokio",
  "zeroize",

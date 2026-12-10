@@ -59,7 +59,9 @@ M3 issues add endpoints as they need them; the engine's end-to-end tests run the
 `line-service` → `line-api` → `line-protocol` stack against it
 ([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)). `LegyTransport` is tested
 against it in `crates/line-protocol/tests/legy.rs`
-([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)).
+([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)), and the `line-api` call layer
+(refresh and replay, token rotation, error classes) in `crates/line-api/tests/call.rs`
+([#34](https://github.com/haruki-nikaidou/line4linux/issues/34)).
 
 Desktop integration tests that touch D-Bus run on a private session bus, never the user's. The
 notification tests (`app/line-daemon/tests/notifications.rs`) start their own `dbus-daemon`

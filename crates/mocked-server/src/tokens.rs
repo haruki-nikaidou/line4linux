@@ -98,6 +98,13 @@ impl TokenStore {
         Some(access)
     }
 
+    /// Forgets `refresh`: a later refresh with it is refused, as after a logout elsewhere
+    /// (`INVALID_REQUEST`, docs/src/prepare/line-api.md §3.6). The access token it backs keeps
+    /// its state.
+    pub fn revoke_refresh(&self, refresh: &str) {
+        self.lock().refresh.remove(refresh);
+    }
+
     /// Replaces `old` with a freshly issued valid token (the refresh token follows it) and
     /// returns the new token. The caller sends it as `x-line-next-access`.
     pub fn rotate(&self, old: &str) -> String {

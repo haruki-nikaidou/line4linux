@@ -28,13 +28,15 @@
 //! rotation also applies to fault answers (statuses, `TalkException`s, a reset mid-body), not
 //! to the gateway pages (503 HTML, empty 404). [`MockServer::requests`] records every request
 //! with the client address of its connection. Fixtures come from [`fixtures`] and are
-//! synthetic (AGENTS.md hard rule 3).
+//! synthetic (AGENTS.md hard rule 3); [`services`] has ready-made endpoint services, such as
+//! the token refresh.
 
 pub mod fault;
 pub mod fixtures;
 pub mod headers;
 mod route;
 mod server;
+pub mod services;
 mod thrift;
 mod tls;
 mod tokens;

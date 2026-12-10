@@ -13,7 +13,7 @@ use clap::Parser;
 use line_protocol::endpoint::Endpoint;
 use line_protocol::idl::talk_service::GetProfileArgs;
 use line_protocol::thrift::Reply;
-use mocked_server::{HeaderRules, MockServer, ThriftService, fixtures};
+use mocked_server::{HeaderRules, MockServer, ThriftService, fixtures, services};
 
 /// Serves the fake LEGY and writes its test CA to a file.
 #[derive(Debug, Parser)]
@@ -48,6 +48,7 @@ async fn main() -> ExitCode {
                     Reply::Success(fixtures::profile(1))
                 }),
         )
+        .endpoint(Endpoint::TokenRefresh, services::token_refresh())
         .start()
         .await
     {

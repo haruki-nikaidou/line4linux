@@ -209,6 +209,11 @@ pub enum DecodeError {
         /// Its wire type.
         ttype: TType,
     },
+    /// An empty result struct from a method that returns a value: [`decode_reply`] reads it
+    /// as [`Reply::Void`], and a caller that knows the method is not `void` reports this
+    /// (docs/src/prepare/line-protocol.md §1.3).
+    #[error("Thrift result without the return value of a non-void method")]
+    MissingResult,
 }
 
 /// Reads one Thrift protocol from a byte slice.

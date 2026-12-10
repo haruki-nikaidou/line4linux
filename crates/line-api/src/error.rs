@@ -198,7 +198,7 @@ impl CallContext {
         matches!(self, CallContext::Session | CallContext::TokenRefresh)
     }
 
-    /// Contexts where 11/50/101 mean the client is too old (issue #34; `line-api.md` §8.3).
+    /// Contexts where 11 and 50 mean the client is too old (issue #34; `line-api.md` §8.3).
     fn checks_version(self) -> bool {
         matches!(self, CallContext::Login | CallContext::Session)
     }

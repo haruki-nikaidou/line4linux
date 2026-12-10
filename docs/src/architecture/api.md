@@ -2,10 +2,11 @@
 
 `line-api` is the typed LINE service surface the engine (`line-service`) consumes: login, token
 refresh and logout, the TalkService/SyncService calls, and the E2EE key RPCs, plus `ApiError`, the
-one error type they return. Code: `crates/line-api/src/`. Until milestone M3 the crate holds the
-contract and a scripted fake; the implementations over the byte-level
-[`RpcTransport`](transport.md) are milestone M3 (issues
-[#34](https://github.com/haruki-nikaidou/line4linux/issues/34)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)).
+one error type they return. Code: `crates/line-api/src/`. The crate holds the contract, a
+scripted fake and the [call layer](#call-layer-line_apicall) over the byte-level
+[`RpcTransport`](transport.md) ([#34](https://github.com/haruki-nikaidou/line4linux/issues/34));
+the trait implementations on it are milestone M3 (issues
+[#35](https://github.com/haruki-nikaidou/line4linux/issues/35)–[#37](https://github.com/haruki-nikaidou/line4linux/issues/37)).
 
 Research this page is based on:
 [line-api.md §1.4](../prepare/line-api.md#14-reqseq--seq),
@@ -22,8 +23,8 @@ Research this page is based on:
   `async fn` methods returning `Result<T, ApiError>`, boxed `Send` futures. Consumers are generic
   over them. `LineApi` is the blanket union of the three traits.
 - **No token arguments on Talk/E2EE calls.** Implementations read the session's current access
-  token and adopt `x-line-next-access` themselves (token store, #34). Refresh and report take
-  the token they act on.
+  token from the [token store](#call-layer-line_apicall), which adopts `x-line-next-access`.
+  Refresh and report take the token they act on.
 - **Types.** Entities that map without engine state come back as `line-core` types (`Profile`,
   `Contact`, `Chat`, `ChatId`, `Mid`, `MessageId`). Messages, message boxes, read ranges, media
   flows, sync responses (raw `Operation`s) and E2EE keys stay generated
@@ -33,8 +34,75 @@ Research this page is based on:
 - **Secrets** (tokens, certificate, QR URL, PIN) are `Redacted<String>`; private keys are
   `Zeroizing<[u8; 32]>` with a redacting `Debug`. Generated types print their contents, so a
   `Message` is never logged.
-- **No automatic retries** apart from the single replay after a token refresh (119) that the M3
+- **No automatic retries** apart from the single replay after a token refresh (119) that the
   call layer does. Everything else is the caller's decision, guided by the `ApiError` class.
+
+## Call layer (`line_api::call`)
+
+```rust
+pub fn request<A: Method>(args: &A) -> RpcRequest;            // no x-line-access yet
+pub async fn send<A: Method, T: RpcTransport>(transport: &T, context: CallContext,
+                                              request: RpcRequest) -> Sent<A::Success>;
+pub struct Sent<S> { pub result: Result<S, ApiError>, pub next_access: Option<Redacted<String>> }
+
+#[async_trait] pub trait TokenSink: Send + Sync {        // the engine: the keyring
+    async fn persist(&self, access_token: &Redacted<String>);
+}
+#[async_trait] pub trait TokenRefresher: Send + Sync {   // #36: `refresh` on the refresh path
+    async fn refresh(&self) -> Result<Redacted<String>, ApiError>;
+}
+pub struct TokenStore;   // new(token, sink), current() -> Arc<Redacted<String>>, replace(token).await
+pub struct RpcClient<T, R>;   // new(transport, Arc<TokenStore>, refresher), tokens()
+impl RpcClient<T: RpcTransport, R: TokenRefresher> {
+    pub async fn call<A: Method>(&self, context: CallContext, args: &A) -> Result<A::Success, ApiError>;
+}
+```
+
+**`send`** is one request without token logic: login (the QR session id as `x-line-access`,
+long-poll holds) and the refresh RPC use it. It decodes the `<method>_result` struct
+([line-protocol.md §1.3](../prepare/line-protocol.md#13-results-and-service-exceptions)):
+
+- field 0 → the return value; an empty struct → `()` for `void` methods and
+  `Protocol(DecodeError::MissingResult)` for any other, never a default value;
+- field 1 → the exception the request's **endpoint** declares
+  ([table](thrift.md#declared-exception-per-endpoint)), classified in `context`;
+- a non-200 status, a transport error or an undecodable body → classified in `context`.
+
+`next_access` is the response's `x-line-next-access`, also when the call failed after the
+response head arrived (`TransportError::next_access()`).
+
+**`TokenStore`** holds the session's access token in an `ArcSwap`: reads are lock-free.
+`replace` persists the token through the `TokenSink` and installs it afterwards, one change at a
+time, so no request carries a token that is not stored yet. A token equal to the current one is
+ignored. When responses rotate the token concurrently, the one that arrives last wins
+(linejs and CHRLINE adopt the header the same way,
+[line-api.md §9 item 4](../prepare/line-api.md#9-open-questions--risks)). A failing sink cannot
+stop the change: the server may already have revoked the old token.
+
+**`RpcClient::call`** is a session call; `context` is `Session` for `getProfile` and logout,
+`Talk` otherwise:
+
+1. Send with the current token. A rotated token is persisted and installed before `call`
+   returns, whatever the outcome (any response may carry it, a fault too).
+2. On `Retryable(RefreshToken)` (119, or HTTP 400/401/403): refresh through the
+   `TokenRefresher` under the store's lock, unless the token already changed since the request
+   was sent (concurrent refusals of one token refresh once). The new token is persisted and
+   installed like a rotated one.
+3. Replay the same encoded request **once** with the new token and return its result as it is,
+   a second `Retryable(RefreshToken)` included.
+
+A failed refresh is returned instead and nothing is replayed: a refused refresh (`1000`, or
+400/401/403 on the refresh path) is `LoggedOut`; a transient failure (`Transport`,
+`Retryable(BackOff)`) keeps the old token
+([§3.6](../prepare/line-api.md#36-refresh-accesstokenrefreshservice)). The refresher runs while
+the store is locked, so it issues its RPC with `send`, never with `RpcClient::call`. Every other
+class is returned without a retry; `NOT_AUTHORIZED_DEVICE` (8) is `LoggedOut` at once.
+
+`tests/call.rs` runs these rules over `LegyTransport` against `mocked-server`, whose
+`services::token_refresh()` serves `refresh` from its token registry: 119 → refresh → one
+replay, a refused replay, concurrent refusals, a revoked refresh token, a rotated token
+persisted before the next request (also from a failed call), 8, each rate-limit signal (4, 35,
+58, 101, HTTP 429 and 5xx) and must-upgrade by context.
 
 ## `AuthApi` (`line_api::auth`)
 
@@ -214,7 +282,7 @@ What the engine does with each class, and what the GUI then shows. The `AppError
 | `NotCapable` | hide the feature | unchanged | `Unsupported` | — |
 | `RateLimited(_)` | back off for minutes; stop sending after `ABUSE_BLOCK`; sync shows `SyncState::Offline` | unchanged | `RateLimited`; outbox `SendFailure::RateLimited` | `Network` |
 | `E2ee { code }` | E2EE send policy: re-negotiate/re-encrypt with the same `ReqSeq`, or ask for plaintext consent once per chat | unchanged | `Server { code }`; outbox `AwaitingConsent` or `Rejected { code }` | — |
-| `Retryable(RefreshToken)` | refresh, replay once; a failed refresh is `LoggedOut` | unchanged | `Network` if it still fails | — |
+| `Retryable(RefreshToken)` | the call layer refreshes and replays once; a refused refresh is `LoggedOut` | unchanged | `Network` if it still fails | — |
 | `Retryable(RefreshMediaFlow \| Once)` | retry once | unchanged | `Network` if it still fails | — |
 | `Retryable(BackOff)` | retry the refresh with `RetryPolicy`, keep the old token | unchanged | — | — |
 | `Retryable(PollAgain)` | poll again at once (long-polls only) | unchanged | — | (`Waiting`) |

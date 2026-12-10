@@ -90,7 +90,9 @@ Behaviour, including the quirks the references show
 `DecodeError` variants: `Eof`, `UnknownType(u8)`, `BadHeader`, `UnknownMessageType(u8)`,
 `UnexpectedMessageType`, `NegativeLength`, `BadVarint`, `BadFieldId`, `DepthLimit`,
 `TooLarge`, `InvalidUtf8`, `TypeMismatch`, `Application(ApplicationException)`,
-`UnexpectedResultField { id, ttype }`. `Display` prints no payload data: for `Application`
+`UnexpectedResultField { id, ttype }`, and `MissingResult`, which `decode_reply` never returns:
+the `line-api` call layer reports it for an empty result struct of a non-`void` method.
+`Display` prints no payload data: for `Application`
 it prints the exception kind and the length of the server's message, while the text stays
 in `ApplicationException::message`. `Debug` shows that text, so log errors with `Display`.
 

@@ -99,7 +99,7 @@ impl LogoutReason {
     }
 }
 
-/// Rate-limit and congestion signals (docs/src/prepare/line-api.md §6.5).
+/// Rate-limit and congestion signals (docs/src/prepare/line-api.md §6.2, §6.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RateLimit {
     /// `EXCESSIVE_ACCESS` (4).
@@ -108,8 +108,21 @@ pub enum RateLimit {
     AbuseBlock,
     /// `CONGESTION_CONTROL` (58).
     CongestionControl,
+    /// `SERVER_BUSY` (101).
+    ServerBusy,
     /// HTTP `429 Too Many Requests`.
     TooManyRequests,
+}
+
+impl RateLimit {
+    /// Every rate-limit signal.
+    pub const ALL: [RateLimit; 5] = [
+        RateLimit::ExcessiveAccess,
+        RateLimit::AbuseBlock,
+        RateLimit::CongestionControl,
+        RateLimit::ServerBusy,
+        RateLimit::TooManyRequests,
+    ];
 }
 
 /// What the server does instead of (or before) answering normally.
@@ -158,12 +171,13 @@ impl Fault {
         Fault::Talk(reason.talk_error())
     }
 
-    /// A rate-limit signal: a `TalkException` with code 4, 35 or 58, or HTTP 429.
+    /// A rate-limit signal: a `TalkException` with code 4, 35, 58 or 101, or HTTP 429.
     pub fn rate_limit(kind: RateLimit) -> Fault {
         let (code, reason) = match kind {
             RateLimit::ExcessiveAccess => (ErrorCode::EXCESSIVE_ACCESS, "EXCESSIVE_ACCESS"),
             RateLimit::AbuseBlock => (ErrorCode::ABUSE_BLOCK, "ABUSE_BLOCK"),
             RateLimit::CongestionControl => (ErrorCode::CONGESTION_CONTROL, "CONGESTION_CONTROL"),
+            RateLimit::ServerBusy => (ErrorCode::SERVER_BUSY, "SERVER_BUSY"),
             RateLimit::TooManyRequests => return Fault::Status(429),
         };
         Fault::Talk(TalkError::new(code, reason))

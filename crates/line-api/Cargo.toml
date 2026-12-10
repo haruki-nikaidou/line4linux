@@ -7,15 +7,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+arc-swap.workspace = true
 async-trait.workspace = true
 line-core.workspace = true
 line-protocol.workspace = true
 bytes.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+# The call-layer scenarios run over `LegyTransport` against the fake LEGY.
+mocked-server.workspace = true
 
 [lints]
 workspace = true
