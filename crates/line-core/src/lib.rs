@@ -20,10 +20,10 @@ pub mod objects;
 pub use app::{
     AppError, AppEvent, ChatEncryption, ChatListEntry, ColorScheme, DEFAULT_FONT_SIZE, DaemonState,
     DeviceKind, EmojiPackage, EnterKey, FONT_SIZES, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage,
-    HistoryRequest, IdentityOverride, KeyringState, KickReason, LoginFailure, LoginStep, MediaFile,
-    MediaRequest, MediaSource, MediaVariant, MessagePreview, NotificationPreview, OutboxEntry,
-    Outgoing, OutgoingContent, PickerCatalog, SearchHit, SearchQuery, SessionState, Settings,
-    Snapshot, StickerPackage, SyncState, TextRange,
+    HistoryRequest, IdentityOverride, KeyringState, KickReason, LocationShare, LoginFailure,
+    LoginStep, MediaFile, MediaRequest, MediaSource, MediaVariant, MessagePreview,
+    NotificationPreview, OutboxEntry, Outgoing, OutgoingContent, PickerCatalog, SearchHit,
+    SearchQuery, SessionState, Settings, Snapshot, StickerPackage, SyncState, TextRange,
 };
 pub use entities::chat::{Chat, GroupExtra};
 pub use entities::contact::Contact;

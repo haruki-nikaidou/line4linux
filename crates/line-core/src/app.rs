@@ -155,6 +155,22 @@ pub enum OutgoingContent {
         /// Local path.
         path: PathBuf,
     },
+    /// A location (`LOCATION`, content type 15). Coordinates in micro-degrees so the type
+    /// stays `Eq`.
+    Location(Redacted<LocationShare>),
+}
+
+/// A location to send.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocationShare {
+    /// Place name.
+    pub title: Option<String>,
+    /// Street address.
+    pub address: Option<String>,
+    /// Latitude in millionths of a degree.
+    pub latitude_e6: i64,
+    /// Longitude in millionths of a degree.
+    pub longitude_e6: i64,
 }
 
 /// A message the user asked to send.

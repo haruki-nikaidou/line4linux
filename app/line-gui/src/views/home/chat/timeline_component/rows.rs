@@ -450,6 +450,7 @@ fn outgoing_row(
         OutgoingContent::Video { path } => label(file_label(strings::PREVIEW_VIDEO, path)),
         OutgoingContent::Audio { path } => label(file_label(strings::PREVIEW_AUDIO, path)),
         OutgoingContent::File { path } => label(file_label(strings::PREVIEW_FILE, path)),
+        OutgoingContent::Location(_) => label(strings::PREVIEW_LOCATION.to_owned()),
     };
     let row = OutgoingRow {
         client_msg_id: outbox.outgoing.client_msg_id,
