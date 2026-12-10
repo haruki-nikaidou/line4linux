@@ -43,13 +43,14 @@ pub struct Opened {
 /// Contract: a message that cannot be opened (unknown key id, failed MAC or tag, malformed
 /// chunks or payload) is `Ok` with `E2eeState::CannotDecrypt`, so the message is still stored
 /// and shown. An `Err` (a key fetch that may succeed later) fails the whole batch, which the
-/// sync loop polls again after its back-off.
+/// sync loop polls again after its back-off. `Ok(None)` drops the message (a possible replay,
+/// `e2ee.md` §16 D6); it is neither stored nor shown.
 pub trait ReceivePipeline: Send {
     /// Opens `message`, whose `chunks` hold at least five entries ([`is_sealed`]).
     fn open(
         &mut self,
         message: &idl::Message,
-    ) -> impl Future<Output = Result<Opened, SyncError>> + Send;
+    ) -> impl Future<Output = Result<Option<Opened>, SyncError>> + Send;
 }
 
 /// Whether `message` is sealed: five or more `chunks` (`e2ee.md` §18 step 1).
@@ -458,84 +459,14 @@ where
         Some(())
     }
 
-    /// A wire message as stored; `None` when its ids do not parse or it is not in a chat
-    /// this client shows (OpenChat). `own` marks our own messages (sent or edited from
-    /// another device), whose `from` the server may leave out.
+    /// See [`wire_message`].
     async fn message(
         &mut self,
         wire: idl::Message,
         own: bool,
         at: Timestamp,
     ) -> Result<Option<Message>, SyncError> {
-        let from = match wire.from.as_deref() {
-            Some(from) => Mid::parse(from).ok(),
-            None if own => Some(self.me.clone()),
-            None => None,
-        };
-        let (Some(from), Some(to), Some(id)) = (
-            from,
-            mid(wire.to.as_deref()),
-            message_id(wire.id.as_deref()),
-        ) else {
-            return Ok(None);
-        };
-        let Ok(chat) = ChatId::for_message(&from, &to, &self.me) else {
-            return Ok(None);
-        };
-        let opened = if is_sealed(&wire) {
-            Some(self.pipeline.open(&wire).await?)
-        } else {
-            None
-        };
-        let content_type = wire
-            .content_type
-            .map_or(ContentType::Text, |ty| ContentType::from_i32(ty.0));
-        let mut metadata = ContentMetadata::from(wire.content_metadata.unwrap_or_default());
-        let (text, e2ee) = match opened {
-            Some(opened) => {
-                for (key, value) in opened.metadata.iter() {
-                    metadata.insert(key, value);
-                }
-                (opened.text, opened.e2ee)
-            }
-            // The text of other content types (a location's title, …) is not message text.
-            None => (
-                wire.text
-                    .filter(|text| content_type == ContentType::Text && !text.is_empty())
-                    .map(Redacted::new),
-                E2eeState::Plain,
-            ),
-        };
-        let related = wire
-            .related_message_service_code
-            .is_none_or(|service| service != ServiceCode::SQUARE)
-            .then(|| {
-                Some(RelatedMessage {
-                    id: message_id(wire.related_message_id.as_deref())?,
-                    relation: RelationType::from_i32(wire.message_relation_type?.0),
-                })
-            })
-            .flatten();
-        Ok(Some(Message {
-            id,
-            chat,
-            from,
-            to,
-            created_at: wire
-                .created_time
-                .filter(|&millis| millis > 0)
-                .map_or(at, Timestamp::from_millis),
-            content_type,
-            text,
-            rich: rich::parse(content_type, &metadata).ok().map(Redacted::new),
-            metadata,
-            related,
-            reactions: reactions(wire.reactions),
-            read_count: None,
-            e2ee,
-            unsent: false,
-            client_msg_id: None,
-        }))
+        wire_message(&self.me, &mut self.pipeline, wire, own, at).await
     }
 
     /// The chat of `message`: from this batch, else the store, else `hint` (an operation's
@@ -582,6 +513,92 @@ where
         }
         Ok(())
     }
+}
+
+/// A wire message as stored for the account `me`; `None` when its ids do not parse, it is not
+/// in a chat this client shows (OpenChat), or `pipeline` dropped it (a possible replay). `own`
+/// marks our own messages (sent or edited from another device), whose `from` the server may
+/// leave out; `at` is the time used when the message carries none. Sealed messages are opened
+/// by `pipeline`.
+pub(crate) async fn wire_message<P: ReceivePipeline>(
+    me: &Mid,
+    pipeline: &mut P,
+    wire: idl::Message,
+    own: bool,
+    at: Timestamp,
+) -> Result<Option<Message>, SyncError> {
+    let from = match wire.from.as_deref() {
+        Some(from) => Mid::parse(from).ok(),
+        None if own => Some(me.clone()),
+        None => None,
+    };
+    let (Some(from), Some(to), Some(id)) = (
+        from,
+        mid(wire.to.as_deref()),
+        message_id(wire.id.as_deref()),
+    ) else {
+        return Ok(None);
+    };
+    let Ok(chat) = ChatId::for_message(&from, &to, me) else {
+        return Ok(None);
+    };
+    let opened = if is_sealed(&wire) {
+        match pipeline.open(&wire).await? {
+            Some(opened) => Some(opened),
+            None => return Ok(None),
+        }
+    } else {
+        None
+    };
+    let content_type = wire
+        .content_type
+        .map_or(ContentType::Text, |ty| ContentType::from_i32(ty.0));
+    let mut metadata = ContentMetadata::from(wire.content_metadata.unwrap_or_default());
+    let (text, e2ee) = match opened {
+        Some(opened) => {
+            for (key, value) in opened.metadata.iter() {
+                metadata.insert(key, value);
+            }
+            (opened.text, opened.e2ee)
+        }
+        // The text of other content types (a location's title, …) is not message text.
+        None => (
+            wire.text
+                .filter(|text| content_type == ContentType::Text && !text.is_empty())
+                .map(Redacted::new),
+            E2eeState::Plain,
+        ),
+    };
+    let related = wire
+        .related_message_service_code
+        .is_none_or(|service| service != ServiceCode::SQUARE)
+        .then(|| {
+            Some(RelatedMessage {
+                id: message_id(wire.related_message_id.as_deref())?,
+                relation: RelationType::from_i32(wire.message_relation_type?.0),
+            })
+        })
+        .flatten();
+    Ok(Some(Message {
+        id,
+        chat,
+        from,
+        to,
+        created_at: wire
+            .created_time
+            .filter(|&millis| millis > 0)
+            .map_or(at, Timestamp::from_millis),
+        content_type,
+        text,
+        rich: rich::parse(content_type, &metadata).ok().map(Redacted::new),
+        metadata,
+        related,
+        reactions: reactions(wire.reactions),
+        read_count: None,
+        e2ee,
+        unsent: false,
+        client_msg_id: None,
+    }))
 }
 
 /// The result of a re-fetch: refusals that will not change on a retry skip it, every other
@@ -832,12 +849,12 @@ mod tests {
 
     /// Answers every sealed message with `result`, recording the ids it was asked to open.
     struct FakePipeline {
-        result: Result<Opened, SyncError>,
+        result: Result<Option<Opened>, SyncError>,
         opened: Vec<Option<String>>,
     }
 
     impl ReceivePipeline for FakePipeline {
-        async fn open(&mut self, message: &idl::Message) -> Result<Opened, SyncError> {
+        async fn open(&mut self, message: &idl::Message) -> Result<Option<Opened>, SyncError> {
             self.opened.push(message.id.clone());
             self.result.clone()
         }
@@ -854,13 +871,13 @@ mod tests {
         fn new() -> Self {
             let (api, store, echoes) = (FakeLineApi::new(), FakeStore::new(), SentEchoes::new());
             let pipeline = FakePipeline {
-                result: Ok(Opened {
+                result: Ok(Some(Opened {
                     e2ee: E2eeState::CannotDecrypt {
                         reason: DecryptFailure::UnknownKeyId,
                     },
                     text: None,
                     metadata: ContentMetadata::new(),
-                }),
+                })),
                 opened: Vec::new(),
             };
             let decoder =
@@ -991,11 +1008,11 @@ mod tests {
         let mut h = Harness::new();
         let mut payload = ContentMetadata::new();
         payload.insert(keys::REPLACE, r#"{"sticon":{"resources":[]}}"#);
-        h.decoder.pipeline.result = Ok(Opened {
+        h.decoder.pipeline.result = Ok(Some(Opened {
             e2ee: E2eeState::Sealed(SealVersion::V2),
             text: Some(Redacted::new("ひみつ".into())),
             metadata: payload,
-        });
+        }));
         let mut message = wire(8, &peer(), &me(), "");
         message.text = None;
         message.chunks = Some(vec![Bytes::from_static(&[1]); 5]);
@@ -1014,6 +1031,21 @@ mod tests {
         );
         assert_eq!(opened.metadata.get(keys::E2EE_VERSION), Some("2"));
         assert!(opened.metadata.get(keys::REPLACE).is_some());
+    }
+
+    /// A sealed message the pipeline drops (a possible replay) produces no change.
+    #[tokio::test]
+    async fn sealed_message_dropped_by_the_pipeline_is_not_stored() {
+        let mut h = Harness::new();
+        h.decoder.pipeline.result = Ok(None);
+        let mut message = wire(8, &peer(), &me(), "");
+        message.text = None;
+        message.chunks = Some(vec![Bytes::from_static(&[1]); 5]);
+        let events = h
+            .events(vec![message_op(OpType::RECEIVE_MESSAGE, message)])
+            .await;
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(h.decoder.pipeline.opened, [Some("8".to_owned())]);
     }
 
     /// A pipeline error (a key fetch that may work later) fails the batch.

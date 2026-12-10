@@ -15,12 +15,25 @@
 //!   Errors are `line_api::ApiError`; `reqSeq` values reach `line-api` through
 //!   [`StoreReqSeq`].
 //! - `demo` (feature `demo`): `DemoBackend`, a deterministic synthetic [`Backend`].
+//! - [`limit`]: [`RateLimiter`](limit::RateLimiter), the client-side request budget, and
+//!   [`Limited`](limit::Limited), which puts it in front of the line-api traits.
+//! - [`e2ee`]: the Letter Sealing seams of the send pipeline ([`SealKeys`](e2ee::SealKeys),
+//!   [`seal`](e2ee::seal)).
+//! - [`send`]: the media seam of the send pipeline ([`MediaSend`](send::MediaSend)).
+//! - [`resync`], [`history`], [`media`]: the initial sync, history paging and the media
+//!   pipeline.
 //!
 //! Contract: `docs/src/architecture/service.md`.
 
 pub mod backend;
+pub mod e2ee;
+pub mod history;
+pub mod limit;
+pub mod media;
+pub mod resync;
 pub mod rich;
 pub mod secret;
+pub mod send;
 pub mod store;
 pub mod sync;
 

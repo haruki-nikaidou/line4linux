@@ -203,7 +203,7 @@ The repositories follow the schema sketch in
 [linux-platform.md §4.6](../prepare/linux-platform.md#46-schema-sketch-migration-0001_initsql-proposal).
 A store value is bound to one local account; each method is atomic and may run
 concurrently with the others. `Store` is implemented for every type that implements all
-six traits.
+seven traits.
 
 | Trait | Methods |
 |---|---|
@@ -213,6 +213,7 @@ six traits.
 | `MessageRepo` | `upsert_message → Upsert`, `message`, `history`, `mark_unsent`, `set_reaction`, `set_read_marker`, `read_marker`, `search` |
 | `OutboxRepo` | `enqueue → Upsert`, `set_outbox_state`, `outbox_entry`, `remove_outbox`, `outbox` (queue order) |
 | `SyncRepo` | `cursor`, `apply_sync(Vec<SyncChange>, SyncCursor)`, `next_req_seq(counter) → i32` |
+| `MediaKeyRepo` | `put_media_key(MessageId, &Secret32)` (replaces an earlier key), `media_key(MessageId) → Option<Secret32>` |
 
 `Upsert` is `Inserted | Updated | Unchanged`. `StoreError` is `NotFound`,
 `ReqSeqExhausted(counter)` or `Backend(String)`; it maps to `AppError::NotFound` or
@@ -253,6 +254,10 @@ Invariants:
   request that used it fails; at `i32::MAX` the counter is exhausted rather than wrapping
   ([line-protocol.md §9.3](../prepare/line-protocol.md#93-concurrency-design-line-service-engine-inside-line-daemon),
   [line-api.md §1.4](../prepare/line-api.md#14-reqseq--seq)).
+- **Media keys** (`e2ee_media_key`, migration 0002) hold the `keyMaterial` of sealed media
+  messages by message id, written when such a message is opened or sent and read when its
+  media is fetched ([e2ee.md §10](../prepare/e2ee.md)). They have no foreign key, because the
+  receive pipeline writes one before the message row exists, and `remove_chat` leaves them.
 
 ### `StoreReqSeq`: `reqSeq` for `line-api`
 
@@ -483,7 +488,7 @@ send ([transport.md](transport.md)).
 ```rust,ignore
 pub struct Opened { pub e2ee: E2eeState, pub text: Option<Redacted<String>>, pub metadata: ContentMetadata }
 pub trait ReceivePipeline: Send {                   // E2EE receive pipeline (e2ee.md §18)
-    fn open(&mut self, message: &idl::Message) -> impl Future<Output = Result<Opened, SyncError>> + Send;
+    fn open(&mut self, message: &idl::Message) -> impl Future<Output = Result<Option<Opened>, SyncError>> + Send;
 }
 pub fn is_sealed(message: &idl::Message) -> bool;   // five or more `chunks`
 
@@ -538,7 +543,10 @@ Where an operation names no member, the chat is re-fetched instead.
   before it is stored. Its `Opened` gives the E2EE state and text and adds the payload's
   metadata over the envelope's. A message that cannot be opened is still stored, as
   `CannotDecrypt { reason }`; an `Err` (a key fetch that may work later) fails the batch.
-  Plain messages are `E2eeState::Plain` with their `text` (text content only).
+  `Ok(None)` drops the message (a possible replay, [e2ee.md §16](../prepare/e2ee.md) D6): it
+  is neither stored nor shown. Plain messages are `E2eeState::Plain` with their `text` (text
+  content only). The same conversion (`wire_message`) stores messages fetched outside sync
+  (initial sync, history).
 - **Chats of unsends and reactions** come from the message itself when it is known (decoded
   earlier in the batch, or stored), else from the operation's params; our own mid is never a
   chat.
@@ -555,6 +563,57 @@ Where an operation names no member, the chat is re-fetched instead.
 The unit tests (`sync::decode`) cover each operation type above with synthetic operations over
 `FakeLineApi`, `FakeStore` and a scripted pipeline, plus the echo dedupe, a reused `reqSeq`
 from another device, a pipeline error, one re-fetch per batch and a refused or failed re-fetch.
+
+## Rate limiter (`line_service::limit`)
+
+```rust,ignore
+pub const TOKENS_PER_SECOND: f64 = 3.0;
+pub const BURST: u32 = 5;
+pub enum LimiterState { Open, Paused { until: tokio::time::Instant, signal: RateLimit }, Blocked }
+
+pub struct RateLimiter { /* Clone shares the bucket and the state */ }
+impl RateLimiter {
+    pub fn new() -> Self;                                        // full bucket
+    pub async fn acquire(&self) -> Result<(), ApiError>;          // one token
+    pub async fn wait_ready(&self) -> Result<(), ApiError>;       // until a pause ends
+    pub fn observe<T>(&self, result: &Result<T, ApiError>);       // rate-limit signals
+    pub fn state(&self) -> LimiterState;
+    pub fn subscribe(&self) -> watch::Receiver<LimiterState>;
+}
+
+pub struct Limited<A> { /* api + limiter */ }
+impl<A> Limited<A> {
+    pub fn new(api: A, limiter: RateLimiter) -> Self;
+    pub fn limiter(&self) -> &RateLimiter;
+    pub fn inner(&self) -> &A;
+}
+// TalkApi, E2eeKeyApi and ObsTokenSource for Limited<A> where A implements them.
+```
+
+The client-side request budget of one session
+([line-api.md §6.5](../prepare/line-api.md)). The engine wraps its `LineClient` in `Limited`
+once and hands clones to every part that calls LINE, so they share one budget.
+
+- **Bucket.** `BURST` (5) tokens, refilled at `TOKENS_PER_SECOND` (3 per second) on the tokio
+  clock. `acquire` takes a token, waiting for the next one when the bucket is empty; waiting
+  callers reserve their tokens, so they are served in call order.
+- **Pause.** `observe` of `Err(ApiError::RateLimited(signal))` pauses the limiter for
+  `RATE_LIMIT_PAUSE` (5 minutes ±20 %); a newer pause replaces an older one only when it ends
+  later. While paused, `acquire` fails at once with `RateLimited(signal)`, also for a caller
+  that was waiting for a token. `wait_ready` sleeps until the pause ends.
+- **Block.** `RateLimited(Code(ABUSE_BLOCK))` blocks the limiter for the life of the process:
+  `acquire` and `wait_ready` fail with that error, nothing reaches LINE.
+- **`Limited`.** Every call takes a token first and reports its result to `observe`. `sync`
+  and `get_last_op_revision` take no token, since the long-poll loop has its own back-off,
+  but their signals still pause the limiter. `ObsTokenSource::access_token` is a local read
+  and passes straight through; `acquire_obs_token` takes a token.
+- **State.** `state()` and `subscribe()` report `Open`, `Paused` or `Blocked`, so the engine
+  can surface them. An expired pause is published as `Open` when a call or `state()` notices
+  it.
+
+The unit tests (`limit`) run on a paused clock: a burst of 5 and a sixth call a third of a
+second later, a pause that fails calls until it ends, a permanent block, and the long-poll
+passing while paused.
 
 ## Rich content (`line_service::rich`)
 
@@ -747,3 +806,19 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
 - Settings are validated and kept in the `FakeStore` for the daemon's lifetime, so they
   survive GUI restarts. The demo touches no systemd units itself; the daemon applies
   `autostart` for it as for a real engine.
+
+## Initial sync and history (`line_service::resync`, `line_service::history`)
+
+Contract lands with issue #43.
+
+## E2EE key store and receive pipeline (`line_service::e2ee`)
+
+Contract lands with issue #44.
+
+## Send pipeline (`line_service::send`)
+
+Contract lands with issue #45.
+
+## Media pipeline and cache (`line_service::media`)
+
+Contract lands with issue #46.
