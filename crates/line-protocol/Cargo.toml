@@ -17,6 +17,17 @@ serde_json.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+aws-lc-rs.workspace = true
+zeroize.workspace = true
+curve25519-dalek = { workspace = true, optional = true }
+aes-gcm = { workspace = true, optional = true }
+
+[features]
+default = ["legacy-unclamped", "gcm-nonce16"]
+# Read groups whose key a third-party client created unclamped (docs/src/prepare/e2ee.md §4.5).
+legacy-unclamped = ["dep:curve25519-dalek"]
+# Open v2 messages with 16-byte GCM nonces from CHRLINE-based senders (e2ee.md §7.3).
+gcm-nonce16 = ["dep:aes-gcm"]
 
 [dev-dependencies]
 proptest.workspace = true

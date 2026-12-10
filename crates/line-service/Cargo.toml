@@ -16,7 +16,8 @@ aws-lc-rs.workspace = true
 futures.workspace = true
 line-api.workspace = true
 line-core.workspace = true
-line-protocol.workspace = true
+# The receive-only E2EE fallbacks (legacy unclamped group keys, 16-byte GCM nonces).
+line-protocol = { workspace = true, features = ["legacy-unclamped", "gcm-nonce16"] }
 oo7.workspace = true
 serde.workspace = true
 serde_json.workspace = true

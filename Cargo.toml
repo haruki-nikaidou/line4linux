@@ -25,7 +25,9 @@ unused_workspace_dependencies = "allow"
 [workspace.dependencies]
 # Workspace crates
 line-core = { path = "crates/line-core" }
-line-protocol = { path = "crates/line-protocol" }
+# Without its default features, so the dev-dependency cycle through mocked-server does not
+# switch them on in `cargo test -p line-protocol --no-default-features`; line-service opts in.
+line-protocol = { path = "crates/line-protocol", default-features = false }
 line-api = { path = "crates/line-api" }
 line-service = { path = "crates/line-service" }
 line-ipc = { path = "crates/line-ipc" }
@@ -70,6 +72,9 @@ http-body-util = "0.1"
 # Cryptography and secrets
 aws-lc-rs = "1"
 zeroize = { version = "1", features = ["derive"] }
+# Receive-only gaps of aws-lc-rs (docs/src/prepare/e2ee.md §17.1), optional in line-protocol.
+curve25519-dalek = "5"
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 oo7 = "0.7"
 
 # Persistent storage (SQLCipher through libsqlite3-sys feature unification)
