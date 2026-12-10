@@ -316,6 +316,24 @@ let obs = HttpObsClient::builder(profile)          // IdentityProfile
 | `sticker(id, StickerImage::{Static, Animated})` | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/android/sticker[_animation].png` (`Animated` when `STKOPT` is `A`) |
 | `sticon(product_id, sticon_id)` | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<product_id>/android/<sticon_id>.png` |
 
+### `CdnClient`: fetching CDN objects
+
+```rust
+pub trait CdnClient: Send + Sync {
+    fn get(&self, url: &str) -> impl Future<Output = Result<Bytes, ObsError>> + Send;
+}
+```
+
+`get` fetches one `Cdn` URL whole. `HttpObsClient` implements it on the same reqwest client
+(native-tls, the `trust_only` certificates, `CONNECT_TIMEOUT`, `OBS_READ_TIMEOUT`): a plain
+`GET` with no LINE headers and no token, because the CDN hosts are public
+([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).
+The response head must arrive within `RPC_TIMEOUT`; any `2xx` succeeds, every other status is
+`ObsError::Status`, and the body is read up to 16 MiB (**[INFERENCE]**: stickers, emoji and
+profile pictures are a few MiB at most), beyond which it is `Unparsable`. No URL appears in an
+error. Sending no identity headers to the CDN is **[INFERENCE]**: no reference shows what the
+official client sends there.
+
 ## Fakes
 
 `transport::FakeTransport` routes calls to in-process async handlers by `Endpoint`:
@@ -339,7 +357,10 @@ decodes it with `thrift::decode_call` and answers `NoopArgs::encode_reply` (a vo
 a rotated token, or a `TalkException` 119 for an unknown token), and the client decodes it
 with `NoopArgs::decode_reply`.
 
-`obs::FakeObs` stores objects in memory by path. Uploads to `reqseq` or `reqid-…` get a
-synthetic OID; other uploads keep theirs; identical re-uploads report `created: false`.
-Downloads stream in 64 KiB chunks; missing objects are `404`. `insert` seeds objects,
-`fail_next` queues errors, `take_uploads` / `take_downloads` return what was received.
+`obs::FakeObs` stores objects in memory by path (clones share them). Uploads to `reqseq` or
+`reqid-…` get a synthetic OID; other uploads keep theirs, except that `<OID>__ud-preview` and
+`<OID>__ud-hash` companions answer `<OID>`, as OBS does; identical re-uploads report
+`created: false`. Downloads stream in 64 KiB chunks; missing objects are `404`. `insert` seeds
+objects and `insert_url` CDN objects (`CdnClient::get` of a missing URL is `404`), `fail_next`
+queues errors for the next operation of any kind, and `take_uploads` / `take_downloads` /
+`take_cdn_requests` return what was received.

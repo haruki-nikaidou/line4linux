@@ -12,8 +12,9 @@ use line_core::{
 use line_protocol::e2ee::{KeyId, Secret32};
 
 use super::{
-    AccountRepo, ChatRepo, ContactRepo, E2eeRepo, MediaKeyRepo, MessageRepo, OutboxRepo,
-    ReplayCheck, StoreError, SyncChange, SyncRepo, Upsert, preview, search_hit,
+    AccountRepo, AttachmentRecord, CacheKind, ChatRepo, ContactRepo, E2eeRepo, MediaKeyRepo,
+    MediaRepo, MessageRepo, OutboxRepo, ReplayCheck, StoreError, SyncChange, SyncRepo, Upsert,
+    preview, search_hit,
 };
 use crate::sync::SyncCursor;
 
@@ -40,6 +41,9 @@ struct Inner {
     nonces: BTreeMap<ChatId, u64>,
     /// `(chat, from, salt)` → message, seen at.
     replay: BTreeMap<(ChatId, Mid, Vec<u8>), (MessageId, Timestamp)>,
+    attachments: BTreeMap<MessageId, AttachmentRecord>,
+    /// `media_cache`: path → (bytes, last access).
+    media_cache: BTreeMap<String, (u64, Timestamp)>,
 }
 
 /// An in-memory store that follows every repository contract of [`Store`](super::Store).
@@ -189,6 +193,7 @@ impl Inner {
             removed = true;
             for (_, mid) in line {
                 self.messages.remove(&mid);
+                self.attachments.remove(&mid);
             }
         }
         let before = self.markers.len();
@@ -726,11 +731,70 @@ impl E2eeRepo for FakeStore {
     }
 }
 
+impl MediaRepo for FakeStore {
+    async fn attachment(&self, message: MessageId) -> Result<Option<AttachmentRecord>, StoreError> {
+        Ok(self.lock().attachments.get(&message).cloned())
+    }
+
+    async fn upsert_attachment(&self, record: AttachmentRecord) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        if !inner.messages.contains_key(&record.message) {
+            return Err(StoreError::NotFound);
+        }
+        inner.attachments.insert(record.message, record);
+        Ok(())
+    }
+
+    async fn touch_cache(
+        &self,
+        path: &str,
+        _kind: CacheKind,
+        bytes: u64,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock().media_cache.insert(path.to_owned(), (bytes, at));
+        Ok(())
+    }
+
+    async fn cache_total(&self) -> Result<u64, StoreError> {
+        Ok(self
+            .lock()
+            .media_cache
+            .values()
+            .map(|(bytes, _)| bytes)
+            .sum())
+    }
+
+    async fn oldest_cache_entry(&self) -> Result<Option<(String, u64)>, StoreError> {
+        Ok(self
+            .lock()
+            .media_cache
+            .iter()
+            .min_by_key(|(path, (_, at))| (*at, *path))
+            .map(|(path, (bytes, _))| (path.clone(), *bytes)))
+    }
+
+    async fn remove_cache_entry(&self, path: &str) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        inner.media_cache.remove(path);
+        for record in inner.attachments.values_mut() {
+            if record.local_path.as_deref() == Some(path) {
+                record.local_path = None;
+            }
+            if record.thumb_path.as_deref() == Some(path) {
+                record.thumb_path = None;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::contract::{TestStore, store_contract_tests};
     use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
+    use crate::store::contract_media::media_contract_tests;
 
     impl TestStore for FakeStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -755,4 +819,5 @@ mod tests {
 
     store_contract_tests!(open);
     e2ee_contract_tests!(open);
+    media_contract_tests!(open);
 }

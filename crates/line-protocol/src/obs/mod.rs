@@ -19,6 +19,7 @@ use futures::Stream;
 use line_core::Redacted;
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub use cdn::CdnClient;
 pub use fake::FakeObs;
 pub use https::{HttpObsClient, HttpObsClientBuilder, OBS_READ_TIMEOUT, ObsBuildError};
 

@@ -6,6 +6,7 @@
 //! keyring item `db-key`).
 
 mod e2ee;
+mod media;
 mod media_key;
 mod repos;
 

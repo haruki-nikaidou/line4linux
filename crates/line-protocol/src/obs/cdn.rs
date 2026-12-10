@@ -1,6 +1,10 @@
 //! Public CDN URLs of profile pictures, stickers and emoji (sticons)
-//! (docs/src/prepare/line-protocol.md §7.6). These hosts need no token: fetch them with a
-//! plain HTTPS client.
+//! (docs/src/prepare/line-protocol.md §7.6) and [`CdnClient`], which fetches them. These hosts
+//! need no token: fetch them with a plain HTTPS client.
+
+use bytes::Bytes;
+
+use super::ObsError;
 
 /// Host of profile pictures.
 pub const PROFILE_CDN_HOST: &str = "profile.line-scdn.net";
@@ -81,6 +85,16 @@ impl Cdn {
             self.sticker_base
         )
     }
+}
+
+/// Fetches public CDN objects ([`Cdn`] URLs) without a token.
+///
+/// Contract for implementations: a plain `GET` with no LINE headers and no token; any `2xx`
+/// is success, every other status is [`ObsError::Status`]; error messages never contain the
+/// URL or the body.
+pub trait CdnClient: Send + Sync {
+    /// The whole body of `url`.
+    fn get(&self, url: &str) -> impl Future<Output = Result<Bytes, ObsError>> + Send;
 }
 
 #[cfg(test)]

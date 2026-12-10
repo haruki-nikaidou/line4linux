@@ -769,14 +769,26 @@ crypto-relevant parts follow, from linejs `uploadMediaByE2EE` ([lj-obs-upload]) 
 Steps:
 
 1. Upload the blob to `POST https://obs.line-apps.com/r/talk/{SID}/reqid-{uuid}` with params
-   `{"type":"file","ver":"2.0","name":…}`. The response header `x-obs-oid` gives the OID.
+   `{"type":"file","ver":"2.0","name":…}`. The response header `x-obs-oid` gives the OID. A
+   video goes up under its file name with its video MIME type (`video/mp4`) as `content-type`,
+   because LINE clients stream it from OBS and give up on an anonymous
+   `application/octet-stream` object
+   ([linejs obs/mod.ts L352-L360](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L352-L360),
+   checked 2026-12-11).
 2. Upload the preview and/or hash sidecar to `talk/{SID}/{OID}__ud-preview|__ud-hash`. The
-   preview's returned OID must equal the main one.
+   preview's returned OID must equal the main one. linejs uploads a video's preview only when
+   there is a thumbnail, and its `__ud-hash` (named `hash`) only when the ciphertext is not
+   empty
+   ([L362-L407](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L362-L407),
+   checked 2026-12-11).
 3. `sendMessage(contentType=N, chunks=seal({"keyMaterial":b64(KM),"fileName":name}),
    contentMetadata={SID, OID, FILE_SIZE, e2eeVersion:"2", …})`. For video add
    `e2eeMark:"2", contentType:"2", DURATION:<ms>`, and set `FILE_SIZE = len(C)` (without the
-   tag). For images add `MEDIA_CONTENT_INFO = {"category":"original","fileSize":…,"extension":…,"animated":bool}`
-   ([lj-obs-meta]).
+   tag). Other media send `FILE_SIZE = len(C ‖ tag)`, "the historical full length"; `DURATION`
+   is sent only when the caller knows the clip length
+   ([L415-L426](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L415-L426),
+   checked 2026-12-11). For images add `MEDIA_CONTENT_INFO = {"category":"original","fileSize":…,"extension":…,"animated":bool}`
+   with the same `fileSize` ([lj-obs-meta]).
 4. Download:
    1. Decrypt the chunks to get `keyMaterial` and `fileName`.
    2. `GET /r/talk/{SID}/{OID}` with header

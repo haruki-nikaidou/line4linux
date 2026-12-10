@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE attachment SET kind = ?2, obs_oid = ?3, obs_service = ?4, size = ?5,\n                 file_name = ?6, local_path = ?7, thumb_path = ?8, state = ?9\n             WHERE message_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "1bc64771a47d325f97c79226a7d60f14707fe40f35f5c5ae306633393f1666c3"
+}
