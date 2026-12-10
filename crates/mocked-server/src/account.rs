@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use bytes::Bytes;
-use line_protocol::e2ee::{Secret32, public_key};
+use line_protocol::e2ee::{Secret32, public_key, wrap_group_key};
 use line_protocol::idl::sync_service::SyncArgs;
 use line_protocol::idl::talk_service::{
     CancelReactionArgs, DetermineMediaMessageFlowArgs, GetAllChatMidsArgs, GetChatsArgs,
@@ -95,6 +95,10 @@ struct State {
     unsent: Vec<String>,
     reactions: HashMap<String, i32>,
     read_marks: Vec<(String, String)>,
+    /// Message box id → the last message we have read there (`lastSeenMessageId`).
+    last_seen: BTreeMap<String, i64>,
+    /// The raw private keys of the seeded group keys, by (chat mid, group key id).
+    group_privates: BTreeMap<(String, i32), [u8; 32]>,
 }
 
 /// The synthetic account of one test. Cloning shares the state.
@@ -143,7 +147,8 @@ impl Account {
     /// - group `me` (members `me`, `me+1`, `me+2`) and an invitation to group `me+1`;
     /// - five text messages each in the 1:1 chat with `me+1` and in group `me`;
     /// - identity key generations 1 and 2 (current), one key per friend, group key 1 of the
-    ///   member group;
+    ///   member group, wrapped for our current key by ourselves (its private key:
+    ///   [`group_private_key`](Account::group_private_key));
     /// - every media type on [`MediaMessageFlow::V2`];
     /// - last op revision 100 and an empty operation log: operations up to 100 are forgotten,
     ///   so a cursor below 100 gets a full sync; `sync` holds idle requests for
@@ -223,6 +228,14 @@ impl Account {
                 )
             })
             .collect();
+        let group_private = seeded_group_key(me);
+        let own_current = Secret32::from_bytes(fixtures::identity_private_key(me, 2));
+        let wrapped = wrap_group_key(
+            &own_current,
+            &public_of(fixtures::identity_private_key(me, 2)),
+            &Secret32::from_bytes(group_private),
+        )
+        .expect("wraps a fixed key");
         let group_key = E2EEGroupSharedKey {
             key_version: Some(1),
             group_key_id: Some(1),
@@ -230,7 +243,7 @@ impl Account {
             creator_key_id: Some(fixtures::key_id(2)),
             receiver: Some(mid.clone()),
             receiver_key_id: Some(fixtures::key_id(2)),
-            encrypted_shared_key: Some(Bytes::from(fixtures::image_bytes(me ^ 0x9e7, 32))),
+            encrypted_shared_key: Some(Bytes::copy_from_slice(&wrapped)),
             allowed_types: Some(sealable_types()),
             spec_version: Some(2),
         };
@@ -258,7 +271,7 @@ impl Account {
                 own_keys,
                 foreign_published: false,
                 peer_keys,
-                group_keys: BTreeMap::from([(member_mid, vec![group_key])]),
+                group_keys: BTreeMap::from([(member_mid.clone(), vec![group_key])]),
                 registered_group_keys: 0,
                 media_flow,
                 last_op_revision: 100,
@@ -272,9 +285,79 @@ impl Account {
                 unsent: Vec::new(),
                 reactions: HashMap::new(),
                 read_marks: Vec::new(),
+                last_seen: BTreeMap::new(),
+                group_privates: BTreeMap::from([((member_mid, 1), group_private)]),
                 mid,
             })),
         }
+    }
+
+    /// [`synthetic`](Account::synthetic) with more friends and groups, for sync tests at
+    /// scale:
+    /// - friends `me+1..=me+friends`, each with one key at generation 1;
+    /// - member groups `me+2..=me+1+groups` (group `k` has us and two friends), each with one
+    ///   text message from a member;
+    /// - a 1:1 message box with three text messages (friend, us, friend) for friends
+    ///   `me+2..=me+1+min(friends-1, groups)`.
+    ///
+    /// Panics unless `3 <= friends <= 1000` and `groups <= 200`.
+    pub fn synthetic_sized(me: u64, friends: u64, groups: u64) -> Account {
+        assert!((3..=1000).contains(&friends) && groups <= 200);
+        let account = Account::synthetic(me);
+        {
+            let mut state = account.lock();
+            let own = state.mid.clone();
+            for n in me + 4..=me + friends {
+                state.contacts.insert(user(n), fixtures::contact(n));
+                let public = public_of(fixtures::identity_private_key(n, 1));
+                state.peer_keys.insert(
+                    user(n),
+                    vec![wire_key(
+                        fixtures::key_id(1),
+                        &public,
+                        fixtures::time_millis(n),
+                    )],
+                );
+            }
+            // `synthetic` seeded messages 1..=10.
+            let mut next_message = 10;
+            let friend_of = |k: u64| me + 1 + (k % friends);
+            for n in me + 2..=me + 1 + (friends - 1).min(groups) {
+                let peer = user(n);
+                let messages = [(&peer, &own), (&own, &peer), (&peer, &own)]
+                    .into_iter()
+                    .map(|(from, to)| {
+                        next_message += 1;
+                        delivered(fixtures::text_message(
+                            next_message,
+                            from,
+                            to,
+                            MidKind::User,
+                        ))
+                    })
+                    .collect();
+                state.boxes.insert(peer, messages);
+            }
+            for k in 1..=groups {
+                let chat = fixtures::group_chat(me + 1 + k, me, &[friend_of(k), friend_of(k + 1)]);
+                let chat_mid = chat.chat_mid.clone().unwrap_or_default();
+                next_message += 1;
+                let message = delivered(fixtures::text_message(
+                    next_message,
+                    &user(friend_of(k)),
+                    &chat_mid,
+                    MidKind::Group,
+                ));
+                state.boxes.insert(chat_mid.clone(), vec![message]);
+                state.member_chats.insert(chat_mid.clone());
+                state.chats.insert(chat_mid, chat);
+            }
+            assert!(
+                next_message < state.next_message,
+                "seeded ids reach sent ids"
+            );
+        }
+        account
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -405,6 +488,51 @@ impl Account {
     pub fn registered_group_keys(&self) -> usize {
         self.lock().registered_group_keys
     }
+
+    /// Marks everything in message box `chat` up to `message_id` as read by us
+    /// (`lastSeenMessageId`); the mark never moves back.
+    pub fn set_last_seen(&self, chat: &str, message_id: i64) {
+        self.lock().see(chat, message_id);
+    }
+
+    /// The raw private key of seeded group key `group_key_id` of `chat`, to seal group
+    /// messages as a member. `None` for keys created through `registerE2EEGroupKey`, whose
+    /// private keys the server never sees.
+    pub fn group_private_key(&self, chat: &str, group_key_id: i32) -> Option<[u8; 32]> {
+        self.lock()
+            .group_privates
+            .get(&(chat.to_owned(), group_key_id))
+            .copied()
+    }
+
+    /// Gives friend `friend` a new current key: generation `g` = its key count + 1, key id
+    /// [`fixtures::key_id`]`(g)`, private key [`fixtures::identity_private_key`]`(friend, g)`.
+    /// Older generations stay available through `getE2EEPublicKey`.
+    pub fn rotate_peer_key(&self, friend: u64) {
+        let mut state = self.lock();
+        let keys = state.peer_keys.entry(user(friend)).or_default();
+        let generation = u32::try_from(keys.len()).expect("few generations") + 1;
+        let public = public_of(fixtures::identity_private_key(friend, generation));
+        keys.push(wire_key(
+            fixtures::key_id(generation),
+            &public,
+            fixtures::time_millis(friend) + i64::from(generation),
+        ));
+    }
+
+    /// Sets the media flow `determineMediaMessageFlow` answers for `content_type`.
+    pub fn set_media_flow(&self, content_type: ContentType, flow: MediaMessageFlow) {
+        self.lock().media_flow.insert(content_type, flow);
+    }
+}
+
+/// The private key of the seeded group key of account `me`, clamped like a generated one.
+fn seeded_group_key(me: u64) -> [u8; 32] {
+    let mut key = fixtures::identity_private_key(me ^ 0x9e7, 1);
+    key[0] &= 248;
+    key[31] &= 127;
+    key[31] |= 64;
+    key
 }
 
 fn delivered(mut message: Message) -> Message {
@@ -422,6 +550,15 @@ fn newest(messages: &[Message], count: Option<i32>) -> Vec<Message> {
         .and_then(|c| usize::try_from(c).ok())
         .unwrap_or(messages.len());
     messages[messages.len().saturating_sub(count)..].to_vec()
+}
+
+/// Messages of `messages` from others after `last_seen`.
+fn unread(messages: &[Message], me: &str, last_seen: Option<i64>) -> i64 {
+    let last_seen = last_seen.unwrap_or(0);
+    messages
+        .iter()
+        .filter(|m| m.from.as_deref() != Some(me) && id_of(m) > last_seen)
+        .count() as i64
 }
 
 /// The Talk and Sync handlers.
@@ -506,6 +643,7 @@ impl Account {
             .and_then(|n| usize::try_from(n).ok())
             .unwrap_or(usize::MAX);
         let state = self.lock();
+        let me = state.mid.clone();
         let mut remaining = state
             .boxes
             .iter()
@@ -533,7 +671,8 @@ impl Account {
                     delivered_time: m.delivered_time,
                     message_id: Some(id_of(m)),
                 }),
-                unread_count: Some(0),
+                last_seen_message_id: Some(state.last_seen.get(id).copied().unwrap_or(0)),
+                unread_count: Some(unread(messages, &me, state.last_seen.get(id).copied())),
                 last_messages: Some(newest(
                     messages,
                     request.last_messages_per_message_box_count,
@@ -650,10 +789,13 @@ impl Account {
     }
 
     pub(crate) fn send_chat_checked(&self, args: SendChatCheckedArgs) -> TalkReply<()> {
-        self.lock().read_marks.push((
-            args.chat_mid.unwrap_or_default(),
-            args.last_message_id.unwrap_or_default(),
-        ));
+        let chat = args.chat_mid.unwrap_or_default();
+        let last = args.last_message_id.unwrap_or_default();
+        let mut state = self.lock();
+        if let Ok(id) = last.parse() {
+            state.see(&chat, id);
+        }
+        state.read_marks.push((chat, last));
         Reply::Void
     }
 
@@ -885,6 +1027,11 @@ impl Account {
 }
 
 impl State {
+    fn see(&mut self, chat: &str, message_id: i64) {
+        let seen = self.last_seen.entry(chat.to_owned()).or_insert(0);
+        *seen = (*seen).max(message_id);
+    }
+
     fn queue(&mut self, op: Operation) {
         if let Some(revision) = op.revision {
             self.last_op_revision = self.last_op_revision.max(revision);
