@@ -31,7 +31,7 @@ use tokio::time::{sleep, sleep_until};
 use crate::call::{RpcClient, TokenStore};
 use crate::error::{ApiError, CallContext, LogoutReason};
 use crate::obs::{ObsTokenSource, parse_obs_token};
-use crate::token::{RefreshSchedule, SessionRefresher, SessionSink, deadline, jitter_unit};
+use crate::token::{RefreshSchedule, SessionRefresher, SessionSink, deadline};
 
 pub use login::QrLoginSession;
 
@@ -190,7 +190,7 @@ impl<T: RpcTransport + Clone + 'static> LineClient<T> {
             match refresh_now(&session).await {
                 Ok(()) => attempt = 0,
                 Err(error) if transient(&error) => {
-                    let wait = plan.retry_policy.delay(attempt, jitter_unit());
+                    let wait = plan.retry_policy.jittered(attempt);
                     attempt = attempt.saturating_add(1);
                     tokio::select! {
                         changed = schedule.changed() => {

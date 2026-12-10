@@ -45,7 +45,7 @@ mod thrift;
 mod tls;
 mod tokens;
 
-pub use account::{Account, IdentityKey};
+pub use account::{Account, DEFAULT_SYNC_HOLD, IdentityKey};
 pub use fault::{Fault, FaultPlan, FaultRule, LogoutReason, RateLimit, TalkError};
 pub use headers::HeaderRules;
 pub use obs::{ObsStore, StoredUpload};

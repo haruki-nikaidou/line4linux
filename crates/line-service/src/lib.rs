@@ -8,8 +8,10 @@
 //! - [`rich`]: Flex, rich and HTML messages parsed into the `line_core::RichContent` tree the
 //!   GUI draws, within fixed limits.
 //! - [`sync`]: [`EventSource`], one batch of sync operations plus the new cursor,
-//!   [`LongPollSource`] over `line_api::TalkApi::sync`, and [`FakeEventSource`]. Errors are
-//!   `line_api::ApiError`; `reqSeq` values reach `line-api` through [`StoreReqSeq`].
+//!   [`LongPollSource`] over `line_api::TalkApi::sync`, and [`FakeEventSource`];
+//!   [`SyncLoop`], the task that applies batches through a [`SyncHandler`] and stores the
+//!   cursor, with [`FakeSyncHandler`]. Errors are `line_api::ApiError`; `reqSeq` values reach
+//!   `line-api` through [`StoreReqSeq`].
 //! - `demo` (feature `demo`): `DemoBackend`, a deterministic synthetic [`Backend`].
 //!
 //! Contract: `docs/src/architecture/service.md`.
@@ -33,8 +35,9 @@ pub use store::{
     TALK_REQ_SEQ_COUNTER, Upsert,
 };
 pub use sync::{
-    EventSource, FakeEventFeed, FakeEventSource, LongPollSource, Resync, SYNC_BATCH_COUNT,
-    SyncBatch, SyncCursor,
+    EventSource, FakeEventFeed, FakeEventSource, FakeSyncHandler, LongPollSource, RATE_LIMIT_PAUSE,
+    Resync, SYNC_BACKOFF, SYNC_BATCH_COUNT, SyncBatch, SyncCursor, SyncError, SyncExit,
+    SyncHandler, SyncLog, SyncLoop,
 };
 
 #[cfg(feature = "demo")]

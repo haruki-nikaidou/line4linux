@@ -34,6 +34,10 @@ libsqlite3-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# The sync loop's end-to-end tests run `LineClient` over `LegyTransport` against the fake LEGY.
+mocked-server.workspace = true
+# Paused-clock tests of the sync back-off.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

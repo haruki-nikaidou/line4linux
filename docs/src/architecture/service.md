@@ -3,17 +3,18 @@
 `line-service` is the daemon engine. It holds the engine's contracts, an in-memory fake for
 each of them, the real implementations as they land in M3 (the SQLCipher store
 [`SqlStore`](#sqlstore-the-sqlcipher-store), the Secret Service store
-[`KeyringSecretStore`](#keyringsecretstore-oo7), the `/SYNC4` long-poll), and `DemoBackend`,
+[`KeyringSecretStore`](#keyringsecretstore-oo7), the `/SYNC4` long-poll and the
+[`SyncLoop`](#syncloop-the-sync-task) that drives it), and `DemoBackend`,
 a synthetic engine that lets `line-daemon --demo` and `line-gui` run end to end before the
 real engine exists.
 
 Dependencies: `line-core` (all view and domain types), [`line-api`](api.md) (`ApiError`,
-`ReqSeqSource`, `TalkApi::sync`), `line-protocol` (the generated sync types in
-`line_protocol::idl`), tokio, sqlx with SQLCipher (`libsqlite3-sys` feature
-`bundled-sqlcipher`), oo7 and zbus, aws-lc-rs (the database key). `line-service` does **not**
-depend on `line-ipc`: the daemon adapts `Backend` to the IPC `Handler`. All async traits use
-return-position `impl Future<Output = …> + Send` and take `&self` (or `&mut self` for the
-single-owner `EventSource`).
+`ReqSeqSource`, `TalkApi::sync` and `get_last_op_revision`, `RetryPolicy`), `line-protocol`
+(the generated sync types in `line_protocol::idl`), tokio, sqlx with SQLCipher
+(`libsqlite3-sys` feature `bundled-sqlcipher`), oo7 and zbus, aws-lc-rs (the database key).
+`line-service` does **not** depend on `line-ipc`: the daemon adapts `Backend` to the IPC
+`Handler`. All async traits use return-position `impl Future<Output = …> + Send` and take
+`&self` (or `&mut self` for the single-owner `EventSource` and `SyncHandler`).
 
 ## `Backend` (`line_service::backend`)
 
@@ -404,18 +405,76 @@ or decode cause. A separate enum would either copy it or lose detail (a `LoggedO
 cannot produce the kick reason). With `ApiError`, the sync loop uses the same
 error-handling table as every other call ([api.md](api.md#apierror--user-visible-state)):
 
-| `ApiError` from `next_batch` | Sync loop |
+| `ApiError` from the loop's calls | Sync loop |
 |---|---|
-| `LoggedOut { reason }` | stop; `SessionState::Kicked { reason: reason.kick_reason() }` |
-| `MustUpgrade` | stop; `SessionState::UpgradeRequired`, no retry |
-| `Retryable(RefreshToken)` | refresh the token, poll again; a failed refresh is `LoggedOut` |
-| `Retryable(Once \| BackOff \| RefreshMediaFlow)`, `RateLimited(_)`, `Transport(_)`, `Protocol(_)` | `SyncState::Offline`, exponential backoff with jitter ([§5.6](../prepare/line-protocol.md#56-intervals-and-backoff)), then poll again |
-| `NotCapable`, `InvalidRequest`, `NotFound`, `E2ee`, `LoginRejected`, `LoginExpired` | not expected from `sync`; treated like a transport error (back off) |
+| `LoggedOut { reason }` | stop: `SyncExit::LoggedOut(reason)` → `SessionState::Kicked { reason: reason.kick_reason() }` (`NoSession` after the engine ended the session itself) |
+| `MustUpgrade` | stop: `SyncExit::MustUpgrade` → `SessionState::UpgradeRequired`, no retry |
+| `RateLimited(_)` | `SyncState::Offline`, pause for `RATE_LIMIT_PAUSE` (5 min ± 20 %), then poll again |
+| `Retryable(_)`, `Transport(_)`, `Protocol(_)` | `SyncState::Offline`, back off by `SYNC_BACKOFF` ([§5.6](../prepare/line-protocol.md#56-intervals-and-backoff)), then poll again. `Retryable(RefreshToken)` means `line-api` already refreshed and replayed once; the next poll refreshes again |
+| `NotCapable`, `InvalidRequest`, `NotFound`, `E2ee`, `LoginRejected`, `LoginExpired`, `KeyHandOver` | not expected from `sync`; treated like a transport error (back off) |
 
 Contract: the source never persists anything. The task that owns it is the only writer of
 the cursor: it applies the batch and stores `SyncBatch::cursor` with `apply_sync`, then
 passes that cursor to the next call. Dropping a pending `next_batch` loses nothing. The
 source never retries (hard rule 5); the caller decides by the error class.
+
+### `SyncLoop`: the sync task
+
+```rust,ignore
+pub enum Resync { Initial, Full { reasons }, Partial { categories } }   // Initial: fresh account
+pub enum SyncError { Api(line_api::ApiError), Store(StoreError) }
+
+pub trait SyncHandler: Send {                       // implemented by the engine
+    fn decode(&mut self, operations: Vec<idl::Operation>) -> impl Future<Output = Result<Vec<SyncChange>, SyncError>> + Send;
+    fn resync(&mut self, resync: &Resync) -> impl Future<Output = Result<(), SyncError>> + Send;
+    fn publish(&mut self, events: Vec<DomainEvent>) -> impl Future<Output = ()> + Send;
+    fn set_state(&mut self, state: SyncState);
+}
+
+pub const SYNC_BACKOFF: RetryPolicy;                // 1.5 s × 2ⁿ, max 60 s, jitter 0.2
+pub const RATE_LIMIT_PAUSE: RetryPolicy;            // 5 min, jitter 0.2
+pub enum SyncExit { Shutdown, LoggedOut(LogoutReason), MustUpgrade }
+
+impl<E: EventSource, S: SyncRepo, H: SyncHandler, A: TalkApi> SyncLoop<E, S, H, A> {
+    pub fn new(source: E, store: S, handler: H, api: A) -> Self;   // api: getLastOpRevision
+    pub async fn run(self, shutdown: watch::Receiver<bool>) -> SyncExit;
+}
+```
+
+One `SyncLoop` per account runs as its own task
+([§9.3](../prepare/line-protocol.md#93-concurrency-design-line-service-engine-inside-line-daemon)).
+The engine implements `SyncHandler`: `decode` is the `OpType` mapping and the E2EE receive
+pipeline, `resync` rebuilds local state, `publish` emits the events (and the chat-list rows
+they touch) on the `Backend` channel, `set_state` emits `AppEvent::Sync`. Each step:
+
+1. Resume from the stored cursor (read again after every error, so nothing unstored is
+   skipped). With an all-zero cursor (a fresh account), bootstrap first: `getLastOpRevision`,
+   then `resync(Resync::Initial)`, then store that revision, in this order, so operations
+   between the two are replayed rather than lost
+   ([§5.3](../prepare/line-protocol.md#53-revision-bookkeeping)). A non-positive revision is
+   ignored: the loop polls from zero and the server's full sync sets the cursor.
+2. `next_batch(&cursor)`. A requested resync runs before anything is stored.
+3. `decode` the operations, then `apply_sync(changes, batch.cursor)`: changes and cursor in one
+   transaction. An idle batch stores nothing. Replayed operations (the `nextRevision - 1`
+   overlap, or a batch polled again after a failure) change nothing, because applying is
+   idempotent, and are not published twice.
+4. `publish` what changed; poll again at once, both after an idle poll and with `has_more`.
+
+Partial full syncs are part of the stored cursor, so they go back to the server in every later
+`SyncRequest` (`lastPartialFullSyncs`). Failures follow the table above: the back-off counts
+failed steps and resets after the next successful one, so an error storm waits 1.5 s, 3 s, 6 s,
+… up to 60 s between polls and never loops hot. A failed `decode` or `resync` stores nothing;
+the same cursor is polled again after the back-off.
+
+States: `Connecting` until the first answer, `CatchingUp` during a resync and while
+`has_more`, `Live` otherwise, `Offline { retry_in_secs }` while waiting, `Idle` when `run`
+returns; each change is reported once. `shutdown` turning `true` (logout, daemon exit) or its
+sender being dropped ends the loop at once with `SyncExit::Shutdown`: the pending poll or
+back-off is dropped, which loses nothing because the cursor only moves inside `apply_sync`.
+
+The loop never shares a connection with RPCs while it polls: `LegyTransport` opens another
+pooled connection whenever every pooled one is busy, so a held `/SYNC4` request never delays a
+send ([transport.md](transport.md)).
 
 ## Rich content (`line_service::rich`)
 
@@ -474,6 +533,7 @@ show is `Empty`. On any error `Message::rich` stays `None` and the GUI shows `AL
 | `FakeSecretStore` | In-memory keyring with a scripted state: `new(state)`, `set_state` (provider appears, collection re-locks; items survive), `dismiss_unlock(bool)`, `item_count()`, `display_name(account)`. `unlock` moves `NeedsUnlock` to `Ready` and wakes `wait_unlocked`. It keeps no in-memory copies, so a locked keyring refuses every `get`. Clones share the keyring. |
 | `FakeStore` | Implements all six repositories with the invariants above; one lock per call, so `apply_sync` is trivially atomic. Clones share data. |
 | `FakeEventSource` | `FakeEventSource::new() -> (source, FakeEventFeed)`. The feed `push`es answers (`Result<SyncBatch, ApiError>`); `next_batch` waits for the next one, records the cursor it was asked with (`requested_cursors()`), and returns `feed_dropped()` (an `ApiError::Transport` connection error, like `FakeLineApi`'s unscripted calls) once the feed is dropped and drained. |
+| `FakeSyncHandler` | `new()` (decodes every operation into nothing) or `with_decoder(fn(&Operation) -> Option<SyncChange>)`. Records a `SyncLog` (`decoded` operations, `resyncs`, `published` events, `states`; `log()`), and `wait_until(|log| …)` waits for a condition on it. `fail_decode(err)` / `fail_resync(err)` queue one failure per call. Clones share the log. |
 
 `LongPollSource` needs no fake of its own: its test runs it over `line_api::fake::FakeLineApi`.
 
@@ -481,7 +541,13 @@ Unit tests next to each fake cover: keyring isolation per (account, kind), repla
 the no-provider and locked/dismissed flows and the attribute schema; `SyncBatch::from_response`
 for operations, replays, idle polls, full and partial resyncs; and `LongPollSource` over a
 scripted `FakeLineApi` (idle 410 and 408 as empty batches, the advanced cursor in the next
-request, `RateLimited` and `LoggedOut` passed through unchanged).
+request, `RateLimited` and `LoggedOut` passed through unchanged). `SyncLoop`'s unit tests run
+it over `FakeEventSource`, `FakeStore` and `FakeSyncHandler`: the bootstrap, a replayed
+operation stored and published once, the restart from the stored cursor, a failed resync or
+decode that stores nothing, partial full syncs kept in the cursor, the exits on `LoggedOut`
+and `MustUpgrade`, shutdown during a poll and during a back-off, and on tokio's paused clock
+an error storm whose polls are spaced by `SYNC_BACKOFF` (reset by a success) and a rate limit
+that pauses for minutes.
 
 The storage contract is one set of tests (`store::contract`, `store_contract_tests!`) run
 against both `FakeStore` and `SqlStore`: history paging with equal timestamps, the derived
@@ -495,7 +561,12 @@ Integration tests run the real stores: `tests/storage.rs` migrates an empty data
 shows that a wrong or missing key fails with SQLite code 26; `tests/keyring.rs` runs
 `KeyringSecretStore` against gnome-keyring on a private session bus (schema, label,
 replacement, deletion, the `ServiceUnknown` path, a locked collection, a dismissed prompt and
-`wait_unlocked` waking on an unlock by someone else).
+`wait_unlocked` waking on an unlock by someone else); `tests/sync.rs` runs `SyncLoop` with
+`LongPollSource` over `LineClient` against `mocked-server` into a `SqlStore`: restarts that
+resume from the stored cursor with no lost or repeated operation (catching up with
+`hasMoreOps`, then live through held polls), a forgotten cursor answered by a full resync, an
+RPC that is not held up by a held poll and runs on another connection, and a kicked session
+that ends the loop by itself (`SyncExit::LoggedOut`).
 
 ## `DemoBackend` (feature `demo`)
 

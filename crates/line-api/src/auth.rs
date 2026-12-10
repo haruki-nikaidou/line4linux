@@ -174,6 +174,12 @@ impl RetryPolicy {
         Duration::try_from_secs_f64((base * factor).max(0.0)).unwrap_or(self.max_delay)
     }
 
+    /// [`delay`](Self::delay) with a fresh random `unit`, from the standard library's randomly
+    /// keyed hasher (not for cryptography).
+    pub fn jittered(&self, attempt: u32) -> Duration {
+        self.delay(attempt, crate::token::jitter_unit())
+    }
+
     /// A policy from the wire fields (milliseconds), or `None` unless all four are present
     /// and sensible: a positive initial delay, a maximum not below it, a finite multiplier of at
     /// least 1 and a jitter rate in `[0, 1]`.

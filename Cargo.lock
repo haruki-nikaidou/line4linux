@@ -4515,6 +4515,7 @@ dependencies = [
  "line-api",
  "line-core",
  "line-protocol",
+ "mocked-server",
  "oo7 0.7.3",
  "png",
  "serde",

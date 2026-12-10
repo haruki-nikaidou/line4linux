@@ -1,10 +1,11 @@
 //! A synthetic account: our profile, friends, groups, message boxes, identity keys and the
-//! operation feed the [`services::talk`](crate::services::talk) and
+//! operation log the [`services::talk`](crate::services::talk) and
 //! [`services::sync`](crate::services::sync) fakes serve, plus records of what clients sent.
 //! Every value comes from [`fixtures`] (AGENTS.md hard rule 3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use bytes::Bytes;
 use line_protocol::e2ee::{Secret32, public_key};
@@ -20,17 +21,24 @@ use line_protocol::idl::talk_service::{
 use line_protocol::idl::{
     Chat, Contact, ContactEntry, ContentType, DetermineMediaMessageFlowResponse,
     E2EEGroupSharedKey, E2EENegotiationResult, E2EEPublicKey, ErrorCode, ExtendedMessageBox,
-    GetAllChatMidsResponse, GetChatsResponse, GetContactsV2Response, MIDType, MediaMessageFlow,
-    Message, MessageBoxList, MessageBoxV2MessageId, Operation, OperationResponse, Profile,
-    SyncResponse, TGlobalEvents, TIndividualEvents, TMessageReadRange, TMessageReadRangeEntry,
-    TalkException,
+    FullSyncResponse, GetAllChatMidsResponse, GetChatsResponse, GetContactsV2Response, MIDType,
+    MediaMessageFlow, Message, MessageBoxList, MessageBoxV2MessageId, OpType, Operation,
+    OperationResponse, Profile, SyncRequest, SyncResponse, SyncTriggerReason, TGlobalEvents,
+    TIndividualEvents, TMessageReadRange, TMessageReadRangeEntry, TalkException,
 };
 use line_protocol::thrift::Reply;
+use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
 
 use crate::fixtures::{self, MidKind};
 
 /// Most mids or chats one `getContactsV2` / `getChats` call accepts; more is `INVALID_LENGTH`.
 const MAX_TARGETS: usize = 100;
+
+/// How long `sync` holds a request without news before it answers `410`, unless
+/// [`Account::set_sync_hold`] changes it. Synthetic: LINE's own hold is unverified, only known
+/// to be shorter than the client's 180 s (docs/src/prepare/line-protocol.md §3.6).
+pub const DEFAULT_SYNC_HOLD: Duration = Duration::from_secs(30);
 
 /// One generation of our identity key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,7 +81,15 @@ struct State {
     registered_group_keys: usize,
     media_flow: BTreeMap<ContentType, MediaMessageFlow>,
     last_op_revision: i64,
+    /// The operation log, oldest first.
     operations: Vec<Operation>,
+    /// Operations up to this revision are no longer in the log: an older cursor gets a full
+    /// sync.
+    forgotten_through: i64,
+    sync_hold: Duration,
+    sync_requests: Vec<SyncRequest>,
+    /// Signalled whenever an operation is queued, to wake held `sync` requests.
+    ops_queued: watch::Sender<()>,
     next_message: u64,
     sent: Vec<(i32, Message)>,
     unsent: Vec<String>,
@@ -128,7 +144,10 @@ impl Account {
     /// - five text messages each in the 1:1 chat with `me+1` and in group `me`;
     /// - identity key generations 1 and 2 (current), one key per friend, group key 1 of the
     ///   member group;
-    /// - every media type on [`MediaMessageFlow::V2`]; last op revision 100.
+    /// - every media type on [`MediaMessageFlow::V2`];
+    /// - last op revision 100 and an empty operation log: operations up to 100 are forgotten,
+    ///   so a cursor below 100 gets a full sync; `sync` holds idle requests for
+    ///   [`DEFAULT_SYNC_HOLD`].
     pub fn synthetic(me: u64) -> Account {
         let mid = user(me);
         let friends = [me + 1, me + 2, me + 3];
@@ -244,6 +263,10 @@ impl Account {
                 media_flow,
                 last_op_revision: 100,
                 operations: Vec::new(),
+                forgotten_through: 100,
+                sync_hold: DEFAULT_SYNC_HOLD,
+                sync_requests: Vec::new(),
+                ops_queued: watch::channel(()).0,
                 next_message: 1000,
                 sent: Vec::new(),
                 unsent: Vec::new(),
@@ -299,13 +322,58 @@ impl Account {
         self.lock().foreign_published = true;
     }
 
-    /// Queues an operation for `sync`; the last op revision follows it.
+    /// Queues an operation for `sync` and wakes held requests; the last op revision follows
+    /// it.
     pub fn push_operation(&self, op: Operation) {
+        self.lock().queue(op);
+    }
+
+    /// Delivers `message` from a peer (to us, a group or a room): it joins its message box and
+    /// a `RECEIVE_MESSAGE` operation carrying it is queued at the next revision, which is
+    /// returned.
+    pub fn deliver(&self, message: Message) -> i64 {
+        let message = delivered(message);
+        let chat = if message.to_type == Some(MIDType::USER) {
+            message.from.clone()
+        } else {
+            message.to.clone()
+        };
         let mut state = self.lock();
-        if let Some(revision) = op.revision {
-            state.last_op_revision = state.last_op_revision.max(revision);
-        }
-        state.operations.push(op);
+        state
+            .boxes
+            .entry(chat.unwrap_or_default())
+            .or_default()
+            .push(message.clone());
+        let revision = state.last_op_revision + 1;
+        state.queue(Operation {
+            revision: Some(revision),
+            created_time: message.created_time,
+            r#type: Some(OpType::RECEIVE_MESSAGE),
+            message: Some(message),
+            ..Operation::default()
+        });
+        revision
+    }
+
+    /// Drops the operations up to and including `revision` from the log, as the server
+    /// forgets old operations: a client whose cursor is older then gets a full sync.
+    pub fn forget_operations_through(&self, revision: i64) {
+        let mut state = self.lock();
+        state
+            .operations
+            .retain(|op| op.revision.unwrap_or(0) > revision);
+        state.forgotten_through = state.forgotten_through.max(revision);
+        state.last_op_revision = state.last_op_revision.max(revision);
+    }
+
+    /// Sets how long `sync` holds a request without news before it answers `410`.
+    pub fn set_sync_hold(&self, hold: Duration) {
+        self.lock().sync_hold = hold;
+    }
+
+    /// Every `SyncRequest` received, oldest first.
+    pub fn sync_requests(&self) -> Vec<SyncRequest> {
+        self.lock().sync_requests.clone()
     }
 
     /// The current op revision (`getLastOpRevision`).
@@ -792,17 +860,62 @@ impl Account {
         Reply::Success(key)
     }
 
-    /// Operations after `last_revision`; `None` when there are none (the idle `410`).
-    pub(crate) fn sync(&self, args: SyncArgs) -> Option<SyncResponse> {
+    /// Answers a `sync` request ([`State::sync_answer`]). With nothing to answer, holds it until
+    /// an operation is queued or the hold ends; `None` is the idle `410`.
+    pub(crate) async fn sync(&self, args: SyncArgs) -> Option<SyncResponse> {
         let request = args.request.unwrap_or_default();
+        // Subscribe before the first look, so an operation queued in between still wakes us.
+        let (mut queued, hold) = {
+            let mut state = self.lock();
+            state.sync_requests.push(request.clone());
+            (state.ops_queued.subscribe(), state.sync_hold)
+        };
+        let deadline = Instant::now() + hold;
+        loop {
+            let answer = self.lock().sync_answer(&request);
+            if answer.is_some() {
+                return answer;
+            }
+            match timeout_at(deadline, queued.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) | Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl State {
+    fn queue(&mut self, op: Operation) {
+        if let Some(revision) = op.revision {
+            self.last_op_revision = self.last_op_revision.max(revision);
+        }
+        self.operations.push(op);
+        self.ops_queued.send_replace(());
+    }
+
+    /// What `sync` answers now:
+    /// - a full sync (`REVISION_GAP_TOO_LARGE_SERVER`, `nextRevision` = last op revision + 1)
+    ///   when `lastRevision` is older than the log;
+    /// - else the operations after `lastRevision`, at most `count` (100 when unset), with
+    ///   `hasMoreOps` and the last op revision as global and individual revision;
+    /// - `None` when there are none.
+    fn sync_answer(&self, request: &SyncRequest) -> Option<SyncResponse> {
         let after = request.last_revision.unwrap_or(0);
+        if after < self.forgotten_through {
+            return Some(SyncResponse {
+                full_sync_response: Some(FullSyncResponse {
+                    reasons: Some([SyncTriggerReason::REVISION_GAP_TOO_LARGE_SERVER].into()),
+                    next_revision: Some(self.last_op_revision + 1),
+                }),
+                ..SyncResponse::default()
+            });
+        }
         let count = request
             .count
             .and_then(|c| usize::try_from(c).ok())
             .filter(|&c| c > 0)
             .unwrap_or(100);
-        let state = self.lock();
-        let pending: Vec<&Operation> = state
+        let pending: Vec<&Operation> = self
             .operations
             .iter()
             .filter(|op| op.revision.unwrap_or(0) > after)
@@ -816,11 +929,11 @@ impl Account {
                 has_more_ops: Some(pending.len() > count),
                 global_events: Some(TGlobalEvents {
                     events: None,
-                    last_revision: Some(state.last_op_revision),
+                    last_revision: Some(self.last_op_revision),
                 }),
                 individual_events: Some(TIndividualEvents {
                     events: None,
-                    last_revision: Some(state.last_op_revision),
+                    last_revision: Some(self.last_op_revision),
                 }),
             }),
             ..SyncResponse::default()

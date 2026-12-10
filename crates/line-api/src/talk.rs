@@ -4,6 +4,8 @@
 //! model), §8.3 (behavioural defaults); docs/src/prepare/line-protocol.md §5 (sync and
 //! revisions).
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use line_core::{Chat, ChatId, Contact, MessageId, Mid, PredefinedReaction, Profile, Timestamp};
 use line_protocol::idl;
@@ -108,6 +110,110 @@ pub trait TalkApi: Send + Sync {
     /// One `/SYNC4` long-poll. `Ok(None)` is the idle `410`: poll again at once. Dropping the
     /// future cancels the poll.
     async fn sync(&self, request: idl::SyncRequest) -> Result<Option<idl::SyncResponse>, ApiError>;
+}
+
+/// One client shared by several users (the sync loop, sends, history).
+#[async_trait]
+impl<T: TalkApi + ?Sized> TalkApi for Arc<T> {
+    async fn get_profile(&self) -> Result<Profile, ApiError> {
+        (**self).get_profile().await
+    }
+
+    async fn get_all_contact_ids(&self) -> Result<Vec<Mid>, ApiError> {
+        (**self).get_all_contact_ids().await
+    }
+
+    async fn get_contacts(&self, mids: &[Mid]) -> Result<Vec<Contact>, ApiError> {
+        (**self).get_contacts(mids).await
+    }
+
+    async fn get_all_chat_mids(&self) -> Result<ChatMids, ApiError> {
+        (**self).get_all_chat_mids().await
+    }
+
+    async fn get_chats(&self, chats: &[ChatId]) -> Result<Vec<Chat>, ApiError> {
+        (**self).get_chats(chats).await
+    }
+
+    async fn get_message_boxes(
+        &self,
+        request: idl::MessageBoxListRequest,
+    ) -> Result<idl::MessageBoxList, ApiError> {
+        (**self).get_message_boxes(request).await
+    }
+
+    async fn get_recent_messages(
+        &self,
+        chat: &ChatId,
+        count: u16,
+    ) -> Result<Vec<idl::Message>, ApiError> {
+        (**self).get_recent_messages(chat, count).await
+    }
+
+    async fn get_previous_messages(
+        &self,
+        chat: &ChatId,
+        before: MessageAnchor,
+        count: u16,
+    ) -> Result<Vec<idl::Message>, ApiError> {
+        (**self).get_previous_messages(chat, before, count).await
+    }
+
+    async fn send_message(
+        &self,
+        seq: ReqSeq,
+        message: idl::Message,
+    ) -> Result<idl::Message, ApiError> {
+        (**self).send_message(seq, message).await
+    }
+
+    async fn unsend_message(&self, seq: ReqSeq, message: MessageId) -> Result<(), ApiError> {
+        (**self).unsend_message(seq, message).await
+    }
+
+    async fn react(
+        &self,
+        seq: ReqSeq,
+        message: MessageId,
+        reaction: PredefinedReaction,
+    ) -> Result<(), ApiError> {
+        (**self).react(seq, message, reaction).await
+    }
+
+    async fn cancel_reaction(&self, seq: ReqSeq, message: MessageId) -> Result<(), ApiError> {
+        (**self).cancel_reaction(seq, message).await
+    }
+
+    async fn send_chat_checked(
+        &self,
+        seq: ReqSeq,
+        chat: &ChatId,
+        last: MessageId,
+    ) -> Result<(), ApiError> {
+        (**self).send_chat_checked(seq, chat, last).await
+    }
+
+    async fn get_read_ranges(
+        &self,
+        chats: &[ChatId],
+    ) -> Result<Vec<idl::TMessageReadRange>, ApiError> {
+        (**self).get_read_ranges(chats).await
+    }
+
+    async fn determine_media_flow(
+        &self,
+        chat: &ChatId,
+    ) -> Result<idl::DetermineMediaMessageFlowResponse, ApiError> {
+        (**self).determine_media_flow(chat).await
+    }
+
+    async fn get_last_op_revision(&self) -> Result<i64, ApiError> {
+        (**self).get_last_op_revision().await
+    }
+
+    async fn sync(&self, request: idl::SyncRequest) -> Result<Option<idl::SyncResponse>, ApiError> {
+        (**self).sync(request).await
+    }
 }
 
 /// `getAllChatMids` result.

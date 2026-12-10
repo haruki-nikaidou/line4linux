@@ -137,6 +137,7 @@ pub struct RetryPolicy { pub initial_delay: Duration, pub max_delay: Duration,
 impl RetryPolicy {
     pub const DEFAULT: RetryPolicy;                       // 1 s, max 60 s, ×1.5, jitter 0.1
     pub fn delay(&self, attempt: u32, unit: f64) -> Duration;
+    pub fn jittered(&self, attempt: u32) -> Duration;     // delay with a random unit
 }
 ```
 
@@ -144,7 +145,9 @@ impl RetryPolicy {
 keys are `Secret32`). `RetryPolicy::DEFAULT` is line-rs's default
 ([`request/mod.rs` L654-L660](https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/src/request/mod.rs#L654-L660))
 and applies when the server sends no usable policy; `delay(attempt, unit)` is
-`min(initial × multiplier^attempt, max) × (1 + jitter_rate × unit)` with `unit` in `[-1, 1]`.
+`min(initial × multiplier^attempt, max) × (1 + jitter_rate × unit)` with `unit` in `[-1, 1]`;
+`jittered(attempt)` draws `unit` at random (the proactive refresh and the
+[sync loop](service.md#syncloop-the-sync-task) back off with it).
 
 Login is QR + PIN only (owner decision; no password handling). The engine drives it one step at
 a time ([line-api.md §3.2](../prepare/line-api.md#32-qr-login-forsecure-current-needed-for-line-26)):
@@ -194,7 +197,9 @@ Invariants:
 
 `MessageAnchor { delivered_at: Timestamp, id: MessageId }` is `MessageBoxV2MessageId`. Dropping
 a `sync` future cancels the poll. Persisting revisions is the engine's job
-([line-protocol.md §5.3](../prepare/line-protocol.md#53-revision-bookkeeping)).
+([line-protocol.md §5.3](../prepare/line-protocol.md#53-revision-bookkeeping)). `Arc<T>`
+implements `TalkApi` for every `T: TalkApi`, so one client serves the sync loop and every other
+caller.
 
 ## `E2eeKeyApi` (`line_api::e2ee`)
 

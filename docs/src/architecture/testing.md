@@ -90,10 +90,10 @@ The ready-made pieces the `LineClient` tests build on. Every value comes from
 
 | Piece | What it serves |
 |---|---|
-| `Account::synthetic(n)` | our profile, three friends, a member group and an invitation, two message boxes of five messages, identity keys of two generations, one key per friend, a group key, the media flow, an operation feed (`push_operation`); records sends, unsends, reactions, read marks and group-key registrations; `publish_foreign_key()` makes the published key differ from the handed-over one |
+| `Account::synthetic(n)` | our profile, three friends, a member group and an invitation, two message boxes of five messages, identity keys of two generations, one key per friend, a group key, the media flow, an operation log (`push_operation`, or `deliver(message)`, which also adds the message to its box and returns the new revision; last op revision 100, older revisions forgotten); records sends, unsends, reactions, read marks, group-key registrations and every `SyncRequest` (`sync_requests()`); `publish_foreign_key()` makes the published key differ from the handed-over one; `forget_operations_through(rev)` drops older operations; `set_sync_hold(d)` sets how long an idle `/SYNC4` poll is held (`DEFAULT_SYNC_HOLD`, 30 s) |
 | `Phone::new(&account)` | the primary device of a QR login: `scan(url)`, `enter_pin(pin)`, the keychain hand-over encrypted for the QR key; knobs `disallow_login`, `require_upgrade`, `withhold_keychain`, `set_long_polling`; `logins()`, `issued_certificates()` |
 | `services::{secondary_qr_login, secondary_qr_login_permit_notice}(&phone)` | the login RPCs; a long-poll without news ends at once with `410` |
-| `services::{talk, sync}(&account)` | every MVP TalkService RPC (`INVALID_LENGTH` above 100 ids, `NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NOT_YOUR_MESSAGE`), `acquireEncryptedAccessToken`, and `/SYNC4` (`410` when idle) |
+| `services::{talk, sync}(&account)` | every MVP TalkService RPC (`INVALID_LENGTH` above 100 ids, `NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NOT_YOUR_MESSAGE`), `acquireEncryptedAccessToken`, and `/SYNC4`: the operations after `lastRevision` (at most `count`, `hasMoreOps`, global and individual revisions), a full sync (`REVISION_GAP_TOO_LARGE_SERVER`) for a cursor older than the log, and otherwise a poll held until an operation arrives or the hold ends with `410` |
 | `services::{token_refresh, logout_v2, logout_z}()` | refresh (rotating the refresh token when `TokenStore::rotate_refresh_on_next_refresh` armed it), `reportRefreshedAccessToken` (`TokenStore::reported`), and logout (`TokenStore::logout`) |
 | `MockServerBuilder::obs(&ObsStore)` | OBS under `/r/`: upload-and-send, `reqid-` and `__ud-*` companions, dedup (`200`/`201`), `x-line-message-gid` for a grouped image with `GID` `"0"`, `object_info.obs`, expiry, `x-talk-meta` required for E2EE sids, `require_obs_token()` |
 | `MockServerBuilder::cdn()` | the sticker, emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)` |
@@ -102,10 +102,12 @@ Underneath: `MockServerBuilder::prefix_route` matches a path prefix when no exac
 (the longest prefix wins; fault rules stay exact-path), and `ThriftService::method_or_status`
 lets a handler answer a bare status, as a long-poll window does.
 
-Timing rules (the proactive token refresh, back-off) run on tokio's paused clock
-(`#[tokio::test(start_paused = true)]`, the `test-util` feature in `line-api`'s dev-dependencies)
-over `FakeTransport`, so an hour-long schedule takes no real time
-(`crates/line-api/tests/token_lifecycle.rs`).
+Timing rules (the proactive token refresh, the sync back-off) run on tokio's paused clock
+(`#[tokio::test(start_paused = true)]`, the `test-util` feature in the dev-dependencies of
+`line-api` and `line-service`) over in-memory fakes, so an hour-long schedule takes no real
+time (`crates/line-api/tests/token_lifecycle.rs`, `line_service::sync` unit tests). The sync
+loop runs end to end against `mocked-server` in `crates/line-service/tests/sync.rs`
+([#41](https://github.com/haruki-nikaidou/line4linux/issues/41)).
 
 ## Manual desktop checks
 

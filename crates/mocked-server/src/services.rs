@@ -455,20 +455,25 @@ pub fn talk(account: &Account) -> ThriftService {
     })
 }
 
-/// SyncService for `Endpoint::Sync` over `account` (docs/src/prepare/line-protocol.md §5):
-/// operations queued with [`Account::push_operation`] after the request's `lastRevision`, at
-/// most `count`; none ends the long-poll at once with `410`. Needs a valid access token.
+/// SyncService for `Endpoint::Sync` over `account` (docs/src/prepare/line-protocol.md §5): the
+/// operations of the log ([`Account::push_operation`], [`Account::deliver`]) after the
+/// request's `lastRevision`, at most `count` with `hasMoreOps`; a full sync when that revision
+/// is older than the log ([`Account::forget_operations_through`]). Without news the request
+/// is held until an operation is queued or [`Account::set_sync_hold`] ends it with `410`.
+/// Needs a valid access token.
 pub fn sync(account: &Account) -> ThriftService {
     let account = account.clone();
     ThriftService::new()
         .headers(HeaderRules::AUTHENTICATED)
         .method_or_status::<SyncArgs, _, _>(move |args, _| {
-            ready(
+            let account = account.clone();
+            async move {
                 account
                     .sync(args)
+                    .await
                     .map(Reply::Success)
-                    .ok_or(StatusCode::GONE),
-            )
+                    .ok_or(StatusCode::GONE)
+            }
         })
 }
 

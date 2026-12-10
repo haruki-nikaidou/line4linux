@@ -83,7 +83,8 @@ paths use the `line4linux` subdirectory, only the runtime directory is named aft
 sits at hue 160, and the 「暗号化されていません」 badge uses the warning tokens ([`ui-oklch.md` §5](docs/src/prepare/ui-oklch.md));
 the login QR code is black on white in both themes (`qr_dark` / `qr_light`). The first-run Terms of Use notice is
 accepted once and remembered in `$XDG_STATE_HOME/line4linux/terms-notice`.
-Event sync starts with long-poll `/SYNC4`; HTTP/2 push comes later. The identity profile (device type,
+Event sync starts with long-poll `/SYNC4`; HTTP/2 push comes later. A failed sync step backs off
+1.5 s × 2ⁿ (at most 60 s, ±20 %), and a rate-limit signal pauses sync for 5 minutes (±20 %). The identity profile (device type,
 app version, UA format) is a config value with a pinned default. `scripts/bump-identity` bumps the default
 from LINE's `update_info.json` (the newest x64 entry for region `*`, since newer versions are sometimes
 offered to one region first); the daemon never polls it. On a "must upgrade" error the daemon tells the

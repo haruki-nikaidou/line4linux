@@ -1,12 +1,17 @@
-//! In-memory [`EventSource`] fed by the test.
+//! In-memory [`EventSource`] fed by the test, and a [`SyncHandler`] that records.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use line_api::ApiError;
+use line_core::{DomainEvent, SyncState};
+use line_protocol::idl::Operation;
 use line_protocol::transport::TransportError;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
-use super::{EventSource, SyncBatch, SyncCursor};
+use super::{EventSource, Resync, SyncBatch, SyncCursor, SyncError, SyncHandler};
+use crate::store::SyncChange;
 
 type Answer = Result<SyncBatch, ApiError>;
 
@@ -80,6 +85,133 @@ impl EventSource for FakeEventSource {
             .recv()
             .await
             .unwrap_or_else(|| Err(feed_dropped()))
+    }
+}
+
+type Decoder = dyn Fn(&Operation) -> Option<SyncChange> + Send + Sync;
+
+/// Everything a [`FakeSyncHandler`] was handed, oldest first.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SyncLog {
+    /// Every operation passed to `decode`, also of batches that failed later.
+    pub decoded: Vec<Operation>,
+    /// Every resync asked for, also those that failed.
+    pub resyncs: Vec<Resync>,
+    /// Every published event.
+    pub published: Vec<DomainEvent>,
+    /// Every reported state.
+    pub states: Vec<SyncState>,
+}
+
+#[derive(Default)]
+struct HandlerState {
+    log: SyncLog,
+    decode_failures: VecDeque<SyncError>,
+    resync_failures: VecDeque<SyncError>,
+}
+
+/// A [`SyncHandler`] that records what the loop hands it ([`SyncLog`]) and decodes each
+/// operation with a closure (by default into nothing). `decode` and `resync` succeed unless a
+/// failure was queued. Clones share the log and the queued failures.
+#[derive(Clone)]
+pub struct FakeSyncHandler {
+    decoder: Arc<Decoder>,
+    state: Arc<Mutex<HandlerState>>,
+    changed: Arc<watch::Sender<()>>,
+}
+
+impl fmt::Debug for FakeSyncHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FakeSyncHandler")
+            .field("log", &self.lock().log)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for FakeSyncHandler {
+    fn default() -> Self {
+        FakeSyncHandler::new()
+    }
+}
+
+impl FakeSyncHandler {
+    /// A handler that decodes every operation into nothing.
+    pub fn new() -> Self {
+        FakeSyncHandler::with_decoder(|_| None)
+    }
+
+    /// A handler that decodes each operation with `decoder` (`None` skips it).
+    pub fn with_decoder(
+        decoder: impl Fn(&Operation) -> Option<SyncChange> + Send + Sync + 'static,
+    ) -> Self {
+        FakeSyncHandler {
+            decoder: Arc::new(decoder),
+            state: Arc::default(),
+            changed: Arc::new(watch::channel(()).0),
+        }
+    }
+
+    /// Makes the next `decode` call fail with `error` (queued: one failure per call).
+    pub fn fail_decode(&self, error: SyncError) {
+        self.lock().decode_failures.push_back(error);
+    }
+
+    /// Makes the next `resync` call fail with `error` (queued: one failure per call).
+    pub fn fail_resync(&self, error: SyncError) {
+        self.lock().resync_failures.push_back(error);
+    }
+
+    /// A copy of the log.
+    pub fn log(&self) -> SyncLog {
+        self.lock().log.clone()
+    }
+
+    /// Waits until `done` holds for the log.
+    pub async fn wait_until(&self, done: impl Fn(&SyncLog) -> bool) {
+        // Subscribed before the first look, so a change in between still wakes us.
+        let mut changed = self.changed.subscribe();
+        while !done(&self.lock().log) {
+            // The sender lives as long as `self`.
+            let _ = changed.changed().await;
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HandlerState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn record<T>(&self, edit: impl FnOnce(&mut HandlerState) -> T) -> T {
+        let result = edit(&mut self.lock());
+        self.changed.send_replace(());
+        result
+    }
+}
+
+impl SyncHandler for FakeSyncHandler {
+    async fn decode(&mut self, operations: Vec<Operation>) -> Result<Vec<SyncChange>, SyncError> {
+        let changes = operations
+            .iter()
+            .filter_map(|op| (self.decoder)(op))
+            .collect();
+        self.record(|state| {
+            state.log.decoded.extend(operations);
+            state.decode_failures.pop_front().map_or(Ok(changes), Err)
+        })
+    }
+
+    async fn resync(&mut self, resync: &Resync) -> Result<(), SyncError> {
+        self.record(|state| {
+            state.log.resyncs.push(resync.clone());
+            state.resync_failures.pop_front().map_or(Ok(()), Err)
+        })
+    }
+
+    async fn publish(&mut self, events: Vec<DomainEvent>) {
+        self.record(|state| state.log.published.extend(events));
+    }
+
+    fn set_state(&mut self, state: SyncState) {
+        self.record(|handler| handler.log.states.push(state));
     }
 }
 

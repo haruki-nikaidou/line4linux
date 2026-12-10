@@ -5,6 +5,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use common::{World, world};
@@ -18,8 +19,8 @@ use line_protocol::idl::talk_service::{
     GetChatsArgs, GetContactsV2Args, GetPreviousMessagesV2WithRequestArgs, SendChatCheckedArgs,
 };
 use line_protocol::idl::{
-    self, ContentType, ErrorCode, MediaMessageFlow, MessageBoxListRequest, OpType, Operation,
-    SyncRequest, TalkSyncReason,
+    self, ContentType, ErrorCode, MediaMessageFlow, MessageBoxListRequest, OpType, SyncRequest,
+    SyncTriggerReason, TalkSyncReason,
 };
 use mocked_server::fixtures::{self, MidKind};
 use mocked_server::{Fault, FaultRule, TalkError};
@@ -292,24 +293,116 @@ async fn read_ranges_media_flow_and_revision() {
 }
 
 #[tokio::test]
-async fn sync_is_none_when_idle_and_returns_queued_operations() {
+async fn sync_holds_until_an_operation_is_queued_or_ends_idle_with_410() {
     let (w, _, _) = session().await;
     let request = SyncRequest {
         last_revision: Some(100),
         count: Some(100),
         ..SyncRequest::default()
     };
+    w.account.set_sync_hold(Duration::from_millis(200));
+    let started = Instant::now();
     assert_eq!(w.client.sync(request.clone()).await.unwrap(), None);
+    assert!(started.elapsed() >= Duration::from_millis(200));
 
-    let op = Operation {
-        revision: Some(101),
-        r#type: Some(OpType::NOTIFIED_READ_MESSAGE),
-        ..Operation::default()
+    // A held request is answered as soon as an operation arrives.
+    w.account.set_sync_hold(Duration::from_secs(60));
+    let me = w.account.mid();
+    let peer = fixtures::mid(MidKind::User, 2);
+    let deliver = async {
+        while w.account.sync_requests().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        w.account
+            .deliver(fixtures::text_message(2000, &peer, &me, MidKind::User))
     };
-    w.account.push_operation(op.clone());
-    let response = w.client.sync(request).await.unwrap().expect("an operation");
-    let ops = response.operation_response.unwrap().operations.unwrap();
-    assert_eq!(ops, [op]);
+    let (response, revision) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(w.client.sync(request), deliver)
+    })
+    .await
+    .expect("answered before the hold ends");
+    assert_eq!(revision, 101);
+    let ops = response
+        .unwrap()
+        .expect("an operation")
+        .operation_response
+        .unwrap()
+        .operations
+        .unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].revision, Some(101));
+    assert_eq!(ops[0].r#type, Some(OpType::RECEIVE_MESSAGE));
+    let message = ops[0].message.as_ref().unwrap();
+    assert_eq!(message.id, Some(fixtures::message_id(2000)));
+    // The message also joined its message box.
+    assert_eq!(w.account.messages(&peer).last(), Some(message));
+}
+
+#[tokio::test]
+async fn sync_pages_with_has_more_ops_and_full_syncs_a_forgotten_cursor() {
+    let (w, _, _) = session().await;
+    w.account.set_sync_hold(Duration::ZERO);
+    let me = w.account.mid();
+    let peer = fixtures::mid(MidKind::User, 2);
+    for n in 0..150 {
+        w.account
+            .deliver(fixtures::text_message(3000 + n, &peer, &me, MidKind::User));
+    }
+    let sync = |last_revision: i64| {
+        w.client.sync(SyncRequest {
+            last_revision: Some(last_revision),
+            count: Some(100),
+            ..SyncRequest::default()
+        })
+    };
+    let operations = |response: Option<idl::SyncResponse>| {
+        response
+            .expect("a response")
+            .operation_response
+            .expect("operations")
+    };
+    let revisions = |ops: &idl::OperationResponse| -> Vec<i64> {
+        ops.operations
+            .iter()
+            .flatten()
+            .map(|op| op.revision.unwrap())
+            .collect()
+    };
+
+    let first = operations(sync(100).await.unwrap());
+    assert_eq!(revisions(&first), (101..=200).collect::<Vec<_>>());
+    assert_eq!(first.has_more_ops, Some(true));
+    assert_eq!(first.global_events.unwrap().last_revision, Some(250));
+    let rest = operations(sync(200).await.unwrap());
+    assert_eq!(revisions(&rest), (201..=250).collect::<Vec<_>>());
+    assert_eq!(rest.has_more_ops, Some(false));
+    assert_eq!(sync(250).await.unwrap(), None);
+
+    // Once the server forgot revisions up to 200, an older cursor gets a full sync; a cursor
+    // at the edge of the log still gets operations.
+    w.account.forget_operations_through(200);
+    let full = sync(150)
+        .await
+        .unwrap()
+        .unwrap()
+        .full_sync_response
+        .unwrap();
+    assert_eq!(full.next_revision, Some(251));
+    assert_eq!(
+        full.reasons,
+        Some([SyncTriggerReason::REVISION_GAP_TOO_LARGE_SERVER].into())
+    );
+    assert_eq!(revisions(&operations(sync(200).await.unwrap())).len(), 50);
+    // A fresh cursor is older than any log.
+    assert!(sync(0).await.unwrap().unwrap().full_sync_response.is_some());
+
+    let asked: Vec<Option<i64>> = w
+        .account
+        .sync_requests()
+        .iter()
+        .map(|r| r.last_revision)
+        .collect();
+    assert_eq!(asked, [100, 200, 250, 150, 200, 0].map(Some).to_vec());
 }
 
 #[tokio::test]
