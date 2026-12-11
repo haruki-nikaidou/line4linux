@@ -191,9 +191,13 @@ impl Element for MessageText {
             .insert(StyledText::new(self.text.clone()).with_runs(runs));
         let (text_id, ()) = styled.request_layout(global_id, inspector_id, window, cx);
         // A box of its own, as `SelectableText` does: text directly in a parent joins its
-        // inline layout and is then neither measured nor placed on its own.
+        // inline layout and is then neither measured nor placed on its own. A block box, not
+        // `SelectableText`'s flex box: a block stretches the text to the box's width, so it
+        // wraps there. As a flex item the text could not shrink below its min-content width,
+        // and gpui-ce 0.3.0 measures that without wrapping (`TextLayout::layout_options`
+        // ignores `evaluate_wrap_width`), so a long line ran out of its bubble.
         let style = gpui::Style {
-            display: gpui::Display::Flex,
+            display: gpui::Display::Block,
             ..Default::default()
         };
         (window.request_layout(style, [text_id], cx), state)
