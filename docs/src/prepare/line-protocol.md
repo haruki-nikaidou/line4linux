@@ -1090,9 +1090,12 @@ base64(JSON {"profileContext": {"storyShare": bool}})` ([object.py L70-L109][cl-
 | sized variant | `.../r/<svc>/<sid>/<oid>/<size>` e.g. `f482x482`, `m800x1200`, `w800` | token | [object.py L545-L554][cl-obs], [beeper client.go L35][bl-obs] |
 | profile picture | `https://profile.line-scdn.net<picturePath>` (+ `/small` thumbnail) | **none** | [OkLine media.md L140-L180][ok-media], [beeper userinfo.go L659][bl-avatar] |
 | sticker (static) | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<STKID>/android/sticker.png` | none | [talk.ts L174-L184][lj-sticker-url] |
-| sticker (animated, `STKOPT=A`) | `.../stickershop/v1/sticker/<STKID>/android/sticker_animation.png` | none | same |
+| sticker (animated, `STKOPT=A` or `AS`) | `.../stickershop/v1/sticker/<STKID>/android/sticker_animation.png` | none | same; `AS` from [beeper sticker.go L33-L60][bl-stk-recv] |
+| sticker (popup, `STKOPT=P` or `PS`) | `.../stickershop/v1/sticker/<STKID>/android/sticker_popup.png` | none | [beeper sticker.go L33-L60][bl-stk-recv] |
+| sticker with `STKHASH` | `.../stickershop/v2/sticker/<STKID>/<STKHASH>/android/{sticker,sticker_animation,sticker_popup}.png` | none | [beeper sticker.go L171-L176][bl-stk-url], [imagepack.go L306-L325][bl-stk-asset] |
 | sticker package archive | `.../stickershop/v1/product/<packageId>/iphone/stickers@2x.zip` | none | [LineStickersKit][stickerskit] **[UNVERIFIED by us]** |
-| sticon / LINE emoji | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<productId>/android/<sticonId>.png` | none | [talk.ts L186-L205][lj-sticker-url] |
+| sticon / LINE emoji | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<productId>/android/<sticonId>.png` (`<sticonId>_animation.png` when animated) | none | [talk.ts L186-L205][lj-sticker-url]; animated: [imagepack.go L306-L325][bl-stk-asset] |
+| sticon product metadata | `https://stickershop.line-scdn.net/sticonshop/v1/product/<productId>/android/meta.json` → `{orders, altTexts}` (emoji ids in display order) | none | [beeper imagepack.go L185-L245][bl-stk-meta] |
 
 Expired objects (past `FILE_EXPIRE_TIMESTAMP`) answer `404` with an empty body; error bodies
 can embed signed URLs, so do not log them ([obs/mod.ts L55-L71][lj-obs-urls],
@@ -1526,6 +1529,10 @@ binary for manual GUI runs.
 [bl-obs]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/line/client.go#L656-L831
 [bl-obs-test]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/line/obs_test.go#L55-L80
 [bl-avatar]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/userinfo.go#L655-L665
+[bl-stk-recv]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/handlers/sticker.go#L23-L60
+[bl-stk-url]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/handlers/sticker.go#L171-L176
+[bl-stk-asset]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/imagepack.go#L306-L325
+[bl-stk-meta]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/imagepack.go#L185-L245
 [thrift-binary-spec]: https://github.com/apache/thrift/blob/v0.21.0/doc/specs/thrift-binary-protocol.md
 [thrift-compact-spec]: https://github.com/apache/thrift/blob/v0.21.0/doc/specs/thrift-compact-protocol.md
 [lint-1]: https://revent.8card.net/columns/axzz8i1vrd
