@@ -387,7 +387,7 @@ async fn sync_pages_with_has_more_ops_and_full_syncs_a_forgotten_cursor() {
         .unwrap()
         .full_sync_response
         .unwrap();
-    assert_eq!(full.next_revision, Some(251));
+    assert_eq!(full.next_revision, Some(250));
     assert_eq!(
         full.reasons,
         Some([SyncTriggerReason::REVISION_GAP_TOO_LARGE_SERVER].into())

@@ -536,16 +536,16 @@ ties requests to a single connection and gains nothing over HPACK. CHRLINE ignor
 
 | Call | Client timeout | Server hint | Source |
 |---|---|---|---|
-| `sync` on `/SYNC4` | 180 s (`longTimeout`) | none sent; idle ⇒ 410 | [core/mod.ts L181-L184][lj-core-timeouts], [talk/mod.ts L42-L75][lj-sync], [linejs#280][lj-issue-280] |
+| `sync` on `/SYNC4` | 180 s (`longTimeout`) | none sent; idle ⇒ 410, after 110 s (live 2026-12-11: 8 of 8 idle polls) | [core/mod.ts L181-L184][lj-core-timeouts], [talk/mod.ts L42-L75][lj-sync], [linejs#280][lj-issue-280], [live test][live-50] |
 | `sync` on `/SYNC5` | 180 s | none | [TalkService.py L2717-L2724][cl-sync] |
 | `fetchOps` on `/P5` | 110 s | `x-lst: 110000` (commented out) | [TalkService.py L1790-L1808][cl-fetchops] |
 | QR / PIN verification long-poll | `x-lst` + 5 s | `x-lst: 150000` (CHRLINE) / 30000 (linejs) | [api.py L415-L441][cl-api-qr], [login/mod.ts L675-L707][lj-login-lst] |
 | other RPC | 30 s | — | [core/mod.ts L181-L184][lj-core-timeouts] |
 
-**[INFERENCE]** `/SYNC4` is a server-held long-poll (LINE describes `fetchOps` as LEGY-held
-long-polling that is answered when talk-server publishes new operations,
-[LINE DEVDAY 2021 part 1][lint-1]); the server's own hold time is **[UNVERIFIED]** (shorter
-than 180 s since idle 410s are observed).
+`/SYNC4` is a server-held long-poll (LINE describes `fetchOps` as LEGY-held long-polling that
+is answered when talk-server publishes new operations, [LINE DEVDAY 2021 part 1][lint-1]).
+The server holds an idle poll for 110 s and then answers `410` (live 2026-12-11,
+`DESKTOPWIN`, [issue #50][live-50]). A new operation ends the hold at once.
 
 ### 3.7 Compression
 
@@ -756,15 +756,21 @@ sends that map (and a pending `fullSyncRequestReason`) in the next `SyncRequest`
 ([line-rs push/manager.rs L99-L122, L589-L644][lr-sync]) — the only reference that handles
 partial full syncs, so the `st.partial` lines above follow it (still **[UNVERIFIED]** live).
 
-> **Divergence:** `nextRevision` (linejs, line-rs) vs `nextRevision - 1` (CHRLINE).
-> **[INFERENCE]** `- 1` replays at most one op, which is harmless if `apply` is idempotent by
-> `(revision)`/message id. Make `apply` idempotent and use `nextRevision - 1` to be safe.
-> Ignore `0` revisions in responses (line-rs does), so a missing field never rewinds the cursor.
+> **Divergence, settled live on 2026-12-11** ([issue #50][live-50], `DESKTOPWIN`): use
+> `nextRevision`, as linejs and line-rs do. `getLastOpRevision` answered `101`. A `sync` from
+> revision `0` right after answered `fullSyncResponse{reasons: {FORCE_TRIGGERED (5)},
+> nextRevision: 101}`, and `getLastOpRevision` still said `101`. Resuming at `101`, the next
+> operation was `102`. So `nextRevision` is the revision of the last existing operation,
+> `sync` returns operations *after* `lastRevision`, and CHRLINE's `- 1` would replay one
+> operation. Ignore `0` revisions in responses (line-rs does), so a missing field never rewinds
+> the cursor.
 
 Bootstrap: a fresh account has no revision. Options: (a) call
 `i64 getLastOpRevision()` ([chrline.thrift L4501][lj-idl-getlastop]) and start from it, the
 Chrome client does this ([OkLine operations.py L10-L13][ok-ops]); (b) `sync` with revision 0,
-which returns a `fullSyncResponse` with `nextRevision` **[INFERENCE from CHRLINE's handler]**.
+which returns a `fullSyncResponse` with `nextRevision` equal to `getLastOpRevision` (live
+2026-12-11, above). The first `sync` after (a) also carried `globalEvents` (59 entries) and
+the global and individual `lastRevision`s.
 Initial history then comes from message-box/history RPCs ([line-api.md](./line-api.md)).
 
 ### 5.4 What to persist (SQLite, same transaction as the applied ops)
@@ -990,8 +996,10 @@ with `FeatureType { OBS_VIDEO = 1, OBS_GENERAL = 2 }`
 thrift.ts calls the enum `Pb1_EnumC13222w4`).
 
 Start with the plain access token (what linejs does today) and fall back to the encrypted
-OBS token on 401/403 **[INFERENCE]**. `line_api::ObsSession` does this, with one acquire and
-one replay per request.
+OBS token on 401/403. `line_api::ObsSession` does this, with one acquire and one replay per
+request. Live on 2026-12-11 ([issue #50][live-50], `DESKTOPWIN`), OBS accepted the plain
+access token on the first try for every download of E2EE images in 1:1 chats, so the
+fallback never ran. Uploads were not tried.
 
 ### 7.2 Path grammar
 
@@ -1363,11 +1371,11 @@ binary for manual GUI runs.
 4. **Push protocol unknowns:** semantics of the status frame bytes, the 4th sign-on byte,
    service types 1/6/9/10, server behaviour when acks are missing. A wrong guess risks being
    disconnected, not account damage — but test against a throwaway account.
-5. **Sync edge cases:** `nextRevision` vs `nextRevision - 1`, `partialFullSync` handling,
-   `FullSyncResponse.reasons` enum, server long-poll hold time. Needs observation with a real
-   account (record fixtures, §10.2).
-6. **OBS token type** (plain access token vs `acquireEncryptedAccessToken`) differs between
-   references; detect at runtime (§7.1).
+5. **Sync edge cases:** `partialFullSync` handling and the `FullSyncResponse.reasons` enum
+   (seen live: `FORCE_TRIGGERED = 5` for a `sync` from revision 0). Settled on 2026-12-11:
+   resume at `nextRevision`, and the server holds an idle poll for 110 s (§3.6, §5.3).
+6. **OBS token type.** The plain access token works for downloads on `DESKTOPWIN` (live
+   2026-12-11, §7.1). Uploads are untested, and the fallback stays in place.
 7. **Account-safety risk:** LINE detects unofficial clients; the 2026-11 incident report also
    shows that QR re-login while the gateway misbehaves can log out the previous session
    ([linejs#280, @spinater][lj-issue-280]). Persist new tokens before any follow-up RPC.
@@ -1390,6 +1398,7 @@ binary for manual GUI runs.
 | [NiceDayZc/OkLine @ 2e34379][ok-root] (MIT) | Chrome-client behaviour used for comparison: revision seeding via `getLastOpRevision`, backoff, OBS hosts/CDN, profile picture URLs, media flows |
 | [beeper/line @ 6ea0619][bl-root] (MIT) | OBS upload paths (`reqid-`, `emi/emv/ema/emf`, plain `m`), encrypted OBS token, preview size `f482x482`, X-Talk-Meta absence on plain downloads, profile CDN |
 | [linejs issue #280][lj-issue-280] | 2026-11 `/enc` outage, plain `/S4` and `/SYNC4` working with V3 tokens, idle `410` on `/SYNC4`, gateway response headers, resume-from-revision behaviour |
+| [Live test on a throwaway account, issue #50][live-50] (owner-run, 2026-12-11, `DESKTOPWIN`) | `nextRevision` = last operation revision, idle `/SYNC4` hold of 110 s, OBS downloads with the plain access token |
 | [Apache Thrift binary spec][thrift-binary-spec], [compact spec][thrift-compact-spec] (v0.21.0) | standard byte layouts |
 | [LINE DEVDAY 2021 "LINT" part 1][lint-1], [part 2][lint-2] (Japanese transcript) | LEGY role, fetchOps long-polling, LEGY Encryption scope, header cache → HPACK, conn-info, Streaming Push design (sign-on, unsolicited push, acks), HTTP/2 + TLS adoption numbers |
 | [Adopting SPDY in LINE, part 2][spdy-2] | LEGY header cache (origin of `X-LS`), NOOP frame |
@@ -1482,6 +1491,7 @@ binary for manual GUI runs.
 [lj-idl-fetchops]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L7689
 [lj-idl-getlastop]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L4501
 [lj-issue-280]: https://github.com/evex-dev/linejs/issues/280
+[live-50]: https://github.com/haruki-nikaidou/line4linux/issues/50
 [cl-root]: https://github.com/DeachSword/CHRLINE/tree/3ee320668e2da6fc04b50e2054b880e86d23434d
 [cl-tmc-md]: https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/TMoreCompact.md#L1-L19
 [cl-xls-md]: https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/X-LS.md#L1-L56

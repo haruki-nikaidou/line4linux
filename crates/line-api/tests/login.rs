@@ -157,9 +157,10 @@ async fn a_saved_certificate_skips_the_pin() {
         1,
         "{methods:?}"
     );
+    // Asked by both logins: the first one has no certificate and falls back to the PIN.
     assert_eq!(
         methods.iter().filter(|m| *m == "verifyCertificate").count(),
-        1
+        2
     );
 }
 

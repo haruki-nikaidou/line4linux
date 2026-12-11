@@ -313,7 +313,8 @@ pub fn bar(ix: usize, target: Rc<Target>, row: &RowContext, t: &Tokens) -> AnyEl
         .into_any_element()
 }
 
-/// LINE's six predefined reactions; ours is selected, and choosing it again removes it.
+/// The predefined reactions the official app offers; ours is selected, and choosing it again
+/// removes it.
 fn reaction_picker(
     id: MessageId,
     current: Option<PredefinedReaction>,

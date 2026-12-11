@@ -15,6 +15,7 @@ bytes.workspace = true
 futures.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 # The call-layer scenarios run over `LegyTransport` against the fake LEGY.

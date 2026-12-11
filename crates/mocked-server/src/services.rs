@@ -105,7 +105,8 @@ fn with_session<S>(
 /// - `createQrCodeForSecure` answers the callback URL, the phone's long-poll budget and a nonce;
 /// - `verifyCertificate` accepts, once the QR code was scanned, a certificate the phone issued
 ///   (else `VERIFICATION_FAILED`);
-/// - `createPinCode` issues the session's PIN ([`fixtures::pin_code`]);
+/// - `createPinCode` issues the session's PIN ([`fixtures::pin_code`]) once `verifyCertificate`
+///   was asked after the scan (else `INVALID_CONTEXT`, as LINE answers);
 /// - `qrCodeLoginV2ForSecure` needs a scanned session, a verified certificate or PIN and the
 ///   session's nonce; it records the [`DeviceLogin`], issues tokens and a certificate, and hands
 ///   the keychain over (unless [`Phone::withhold_keychain`]).
@@ -136,6 +137,7 @@ pub fn secondary_qr_login(phone: &Phone) -> ThriftService {
                         nonce: fixtures::nonce(n),
                         client_public: None,
                         scanned: false,
+                        certificate_checked: false,
                         certificate_verified: false,
                         pin: None,
                         pin_verified: false,
@@ -169,8 +171,10 @@ pub fn secondary_qr_login(phone: &Phone) -> ThriftService {
                         .is_some_and(|c| state.certificates.contains(&c));
                     let session = state.sessions.get_mut(id).expect("checked");
                     if !session.scanned {
-                        qr_error(SecondaryQrCodeErrorCode::INVALID_CONTEXT)
-                    } else if known {
+                        return qr_error(SecondaryQrCodeErrorCode::INVALID_CONTEXT);
+                    }
+                    session.certificate_checked = true;
+                    if known {
                         session.certificate_verified = true;
                         Reply::Success(VerifyCertificateResponse::default())
                     } else {
@@ -183,7 +187,7 @@ pub fn secondary_qr_login(phone: &Phone) -> ThriftService {
             let id = args.request.and_then(|r| r.auth_session_id);
             ready(with_session(&pin, id, |state, id| {
                 let session = state.sessions.get_mut(id).expect("checked");
-                if !session.scanned {
+                if !session.scanned || !session.certificate_checked {
                     return qr_error(SecondaryQrCodeErrorCode::INVALID_CONTEXT);
                 }
                 let pin = fixtures::pin_code(session.n);

@@ -373,7 +373,7 @@ mod tests {
             ..SyncResponse::default()
         };
         let batch = SyncBatch::from_response(&previous, full);
-        assert_eq!(batch.cursor, cursor(499, 5, 7));
+        assert_eq!(batch.cursor, cursor(500, 5, 7));
         assert_eq!(
             batch.resync,
             Some(Resync::Full {

@@ -278,7 +278,7 @@ A thin [gpui-ce](../prepare/gpui-ce.md) client. It depends only on `line-ipc` an
   ([gpui-ce.md §4.4](../prepare/gpui-ce.md#44-selection-and-copy-of-message-text)). A right click
   on a bubble, or the 「…」 of the action bar that hovering it shows beside it (返信,
   リアクション, コピー, 「…」; none on call records, only コピー on unsent messages), offers
-  返信, the six predefined reactions (choosing ours again removes it), コピー of the whole
+  返信, the five predefined reactions the official app offers (choosing ours again removes it), コピー of the whole
   text, the link and media actions, and 送信取消 on our own messages after a confirmation; a
   refused reaction or unsend is a toast, never retried.
   Stickers (animated when they are), photos and videos stand without a bubble; inline LINE

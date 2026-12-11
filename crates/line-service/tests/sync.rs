@@ -296,7 +296,7 @@ async fn a_cursor_the_server_forgot_gets_a_full_resync() {
     );
     assert!(log.decoded.is_empty());
     assert!(log.states.contains(&SyncState::CatchingUp));
-    // `nextRevision - 1`: the loop resumes at the server's last revision.
+    // `nextRevision` is the server's last revision; the loop resumes there.
     let store = w.open().await;
     assert_eq!(store.cursor().await.unwrap().revision, 110);
     store.close().await;

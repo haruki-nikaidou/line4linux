@@ -417,8 +417,8 @@ impl<T: TalkApi> EventSource for LongPollSource<T> { /* see below */ }
 
 `SyncBatch::from_response` applies the §5.3 rules: `revision = max(revision,
 op.revision)`; `globalEvents.lastRevision` and `individualEvents.lastRevision` replace
-theirs; a full sync sets `revision = nextRevision - 1` (the safe side of the divergence
-note, harmless because applying is idempotent); a partial full sync merges
+theirs; a full sync sets `revision = nextRevision`, the server's last operation revision
+(the divergence note, settled live on 2026-12-11); a partial full sync merges
 `targetCategories` into `partial_full_syncs`; missing or non-positive revisions never move
 the cursor.
 
@@ -486,8 +486,8 @@ events (and the chat-list rows they touch) on the `Backend` channel, `set_state`
    ignored: the loop polls from zero and the server's full sync sets the cursor.
 2. `next_batch(&cursor)`. A requested resync runs before anything is stored.
 3. `decode` the operations, then `apply_sync(changes, batch.cursor)`: changes and cursor in one
-   transaction. An idle batch stores nothing. Replayed operations (the `nextRevision - 1`
-   overlap, or a batch polled again after a failure) change nothing, because applying is
+   transaction. An idle batch stores nothing. Replayed operations (a batch polled again after
+   a failure) change nothing, because applying is
    idempotent, and are not published twice.
 4. `publish` what changed; poll again at once, both after an idle poll and with `has_more`.
 

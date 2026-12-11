@@ -155,7 +155,7 @@ a time ([line-api.md §3.2](../prepare/line-api.md#32-qr-login-forsecure-current
 | Call | RPCs | Returns |
 |---|---|---|
 | `begin_login(saved certificate)` | `createSession`, `createQrCodeForSecure`; QR URL with our ephemeral `secret` (steps 1–3) | `ShowQr` → engine emits `LoginStep::Qr` |
-| `continue_login` after `ShowQr` | one `checkQrCodeVerified` long-poll; then `verifyCertificate` and `qrCodeLoginV2ForSecure`, or `createPinCode` (steps 4–6, 8–10) | `Waiting`, `Persist` (certificate accepted), or `ShowPin` → `LoginStep::Pin` |
+| `continue_login` after `ShowQr` | one `checkQrCodeVerified` long-poll; then `verifyCertificate` (always, with the saved certificate or none) and `qrCodeLoginV2ForSecure`, or `createPinCode` (steps 4–6, 8–10) | `Waiting`, `Persist` (certificate accepted), or `ShowPin` → `LoginStep::Pin` |
 | `continue_login` after `ShowPin` | one `checkPinCodeVerified` long-poll, then `qrCodeLoginV2ForSecure` and the keychain hand-over (steps 7–10) | `Waiting` or `Persist` |
 | `continue_login` after `Persist` | install the token, `getProfile`, compare our key with `getE2EEPublicKeys` (step 11, [e2ee contract](e2ee.md#login-key-hand-over-qr--pin)) | `Done` → `LoginStep::Done` |
 
@@ -392,8 +392,9 @@ long-polls carry the auth session id as `x-line-access` and `longPollingInterval
   `KeyHandOver(KeyGeneration)`), `ShowQr` with the callback URL plus `?secret=…&e2eeVersion=1`.
 - Each long-poll window that ends with a timeout, 408 or 410 uses one poll of the budget and
   answers `Waiting`; the last one is `LoginExpired`. The PIN wait gets a fresh budget.
-- Once the QR code is scanned, a saved certificate is tried with `verifyCertificate`; only
-  `LoginRejected` falls back to `createPinCode`, any other error ends the attempt.
+- Once the QR code is scanned, `verifyCertificate` is always asked, with the saved certificate
+  or without one: LINE issues a PIN only after it failed (`INVALID_CONTEXT` otherwise). Only
+  `LoginRejected` falls back to `createPinCode`; any other error ends the attempt.
 - `qrCodeLoginV2ForSecure` requires `certificate`, `tokenV3IssueResult.accessToken` and
   `.refreshToken` (`Protocol(MissingField)`) and a valid `mid` (`Protocol(InvalidField)`). Its
   `metaData` goes through `parse_login_metadata`: no keychain → `key_chain: None`; a keychain

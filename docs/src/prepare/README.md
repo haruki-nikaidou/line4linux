@@ -97,20 +97,28 @@ no-provider fallback, the TLS backend, the IDL source, branding and release bina
 
 ### Need one live test on a throwaway account (run manually by the owner)
 
-- The field ids of the QR login response and the key chain hand-over on a native
-  `DESKTOPWIN` login ([line-api.md §9](./line-api.md),
-  [e2ee.md §19](./e2ee.md)).
-- The `appVersion` strings the server accepts, and the "must upgrade" behaviour
-  ([line-api.md §1](./line-api.md)).
-- Whether `sync`, `fetchOps` and push are available on desktop device types;
-  whether to resume at `nextRevision` or `nextRevision - 1`; the TMoreCompact
-  prefix bytes; the push status frames ([line-protocol.md](./line-protocol.md)).
-- Decrypting one real v2 message, one group message and one E2EE image to confirm
-  the known-answer vectors ([e2ee.md §15](./e2ee.md)).
-- Whether OBS wants the plain token or `acquireEncryptedAccessToken`
-  ([line-protocol.md §7](./line-protocol.md)).
-- `x-line-next-access` adoption, and how long LINE waits before an inactivity
-  logout ([line-api.md §9](./line-api.md)).
+Settled by the live test of 2026-12-11
+([issue #50](https://github.com/haruki-nikaidou/line4linux/issues/50), `DESKTOPWIN`):
+
+- The QR login: `verifyCertificate` must come before `createPinCode`. The response uses
+  `9`/`10`, and the keychain hand-over works ([line-api.md §3.2](./line-api.md),
+  [e2ee.md §5.1](./e2ee.md)).
+- `appVersion`: 26.6.0.4004 logs in. Versions below 8.4 get an empty-body `403` from the
+  gateway, not a "must upgrade" code ([line-api.md §1.1.1](./line-api.md)).
+- `/SYNC4` works. Resume at `nextRevision`. An idle poll is held for 110 s
+  ([line-protocol.md §3.6, §5.3](./line-protocol.md)).
+- Real v2 1:1, group and E2EE image messages decrypt ([e2ee.md §15.3](./e2ee.md)).
+- OBS downloads take the plain access token ([line-protocol.md §7.1](./line-protocol.md)).
+- Mention offsets are UTF-16. The five standard reaction icons map to `NICE..SAD`
+  ([line-api.md §9](./line-api.md)).
+
+Still open:
+
+- `x-line-next-access` (none in the first 96 RPCs) and how long LINE waits before an
+  inactivity logout: they need a session that runs for days ([line-api.md §9](./line-api.md)).
+- `fetchOps` and push on desktop types, the TMoreCompact prefix bytes and the push status
+  frames ([line-protocol.md](./line-protocol.md)), once push is implemented.
+- A live v1 message, OBS uploads with the plain token.
 
 ### Watch
 

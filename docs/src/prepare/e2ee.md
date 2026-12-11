@@ -316,8 +316,11 @@ S = X25519(e_priv, p_pub); decrypt keychain (§5.4)
   - legacy `qrCodeLogin`: response field 4 ([lj-sqr] line 231);
   - `qrCodeLoginV2` / `…ForSecure`: field 10, or the `metaData` map (field 6) ([lj-sqr2] line
     297). OkLine reads `metaData.{keyId, publicKey, encryptedKeyChain}` ([ok-e2ee-load]).
-    Whether `metaData["e2eeInfo"]` is a nested JSON string or flat keys is **[UNVERIFIED]**;
-    accept both.
+    **Live 2026-12-11** (`qrCodeLoginV2ForSecure`, `DESKTOPWIN`,
+    [issue #50](https://github.com/haruki-nikaidou/line4linux/issues/50)): field 10 is the
+    `metaData` map with flat keys `encryptedKeyChain`, `hashKeyChain`, `keyId`, `publicKey` and
+    `e2eeVersion`, and there is no `e2eeInfo` key. The keychain held three key pairs, and the
+    current one matched `getE2EEPublicKeys`.
 - `publicKey` and `encryptedKeyChain` are base64 strings. beeper accepts a `publicKey` longer
   than 32 bytes and keeps the **last 32 bytes** ("type-prefix byte", [bl-normpub]). Do the
   same.
@@ -947,6 +950,14 @@ reproduces OkLine's pinned vector byte-for-byte, which cross-validates the HKDF/
 reading. The other vectors check *self-consistency with this spec*, not LINE servers. Validate
 them once against a real message ([§19](#19-open-questions--risks)).
 
+Live check, 2026-12-11 ([issue #50](https://github.com/haruki-nikaidou/line4linux/issues/50),
+`DESKTOPWIN`): the line4linux implementation of these formulas opened real Letter Sealing
+**v2** messages: 1:1 texts, 1:1 E2EE images (sealed metadata plus the §10 media decryption and
+MAC check of the OBS download) and group texts (`getE2EEGroupSharedKey`, group key unwrap,
+§9). Every sealed message had chunks of 16, *n*, 12, 4 and 4 bytes (§8.2). No v1 message
+arrived. No real vector is recorded here, because one would need real keys and mids (hard
+rule 3).
+
 ```text
 # Keys (beeper vector_test.go inputs)
 sender_priv   = a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4
@@ -1286,9 +1297,9 @@ and port the linejs negative cases (keychain validation, per-generation group ca
    sqlx integration (see [linux-platform.md](linux-platform.md) §4.8).
 3. **Fingerprint format** shown by the official app is unknown **[UNVERIFIED]**. Our D5 format
    will not match LINE's, so users cannot compare across clients until it is known.
-4. **Live validation of [§15.3](#153-known-answer-vectors-computed-for-this-page).** Decrypt one
-   real v2 message, one group message and one E2EE image on a test account, and record a
-   redacted vector (no real mids or keys in the repo).
+4. ~~**Live validation of [§15.3](#153-known-answer-vectors-computed-for-this-page).**~~
+   **Done 2026-12-11:** a real v2 1:1 text, a 1:1 E2EE image and a group text all decrypted
+   (§15.3). v1 is still unchecked against live traffic.
 5. **Gateway-surface keychain format** and the `publicKey` prefix byte
    ([§5.6](#56-gateway-surface-notes)). **Out of scope:** the owner chose the Native Thrift
    surface only (default `DESKTOPWIN`). Keep the "last 32 bytes" tolerance anyway, because it

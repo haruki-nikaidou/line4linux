@@ -105,8 +105,8 @@ impl SyncBatch {
     ///
     /// - operations: `revision = max(revision, op.revision)`; `globalEvents.lastRevision`
     ///   and `individualEvents.lastRevision` replace theirs;
-    /// - full sync: `revision = nextRevision - 1`, which replays at most one operation
-    ///   (the "divergence" note; applying is idempotent);
+    /// - full sync: `revision = nextRevision`, the server's last operation revision (the
+    ///   "divergence" note, settled live on 2026-12-11);
     /// - partial full sync: `targetCategories` are merged into `partial_full_syncs`;
     /// - a missing or non-positive revision never changes the cursor.
     pub fn from_response(previous: &SyncCursor, response: SyncResponse) -> SyncBatch {
@@ -138,7 +138,7 @@ impl SyncBatch {
             if let Some(next) = full.next_revision
                 && next > 0
             {
-                cursor.revision = next - 1;
+                cursor.revision = next;
             }
             batch.resync = Some(Resync::Full {
                 reasons: full.reasons.unwrap_or_default(),

@@ -774,10 +774,9 @@ pub const REACTION: &str = "リアクション";
 /// Action bar: the button that opens the message menu.
 pub const MORE: &str = "その他";
 
-/// The names of LINE's predefined reactions, in `PredefinedReaction` order (NICE, LOVE, FUN,
-/// AMAZING, SAD, OMG).
-pub const REACTION_NAMES: [&str; 6] =
-    ["いいね", "ハート", "笑い", "びっくり", "悲しい", "ショック"];
+/// The names of the predefined reactions the picker offers, in `rows::REACTIONS` order (NICE,
+/// LOVE, FUN, AMAZING, SAD).
+pub const REACTION_NAMES: [&str; 5] = ["いいね", "ハート", "笑い", "びっくり", "悲しい"];
 
 /// A reaction or its removal failed.
 pub const REACT_FAILED: &str = "リアクションできませんでした";

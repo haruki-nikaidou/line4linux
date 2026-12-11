@@ -1041,7 +1041,8 @@ impl State {
     }
 
     /// What `sync` answers now:
-    /// - a full sync (`REVISION_GAP_TOO_LARGE_SERVER`, `nextRevision` = last op revision + 1)
+    /// - a full sync (`REVISION_GAP_TOO_LARGE_SERVER`, `nextRevision` = the last op revision,
+    ///   as LINE answers; line-protocol.md §5.3)
     ///   when `lastRevision` is older than the log;
     /// - else the operations after `lastRevision`, at most `count` (100 when unset), with
     ///   `hasMoreOps` and the last op revision as global and individual revision;
@@ -1052,7 +1053,7 @@ impl State {
             return Some(SyncResponse {
                 full_sync_response: Some(FullSyncResponse {
                     reasons: Some([SyncTriggerReason::REVISION_GAP_TOO_LARGE_SERVER].into()),
-                    next_revision: Some(self.last_op_revision + 1),
+                    next_revision: Some(self.last_op_revision),
                 }),
                 ..SyncResponse::default()
             });

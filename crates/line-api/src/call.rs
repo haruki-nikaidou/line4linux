@@ -276,6 +276,8 @@ impl<T: RpcTransport, R: TokenRefresher> RpcClient<T, R> {
         let request = request.with_access(token.clone());
         let sent = send::<A, T>(&self.transport, context, request).await;
         if let Some(next_access) = sent.next_access {
+            // Rare enough to log; when LINE rotates tokens is still open (line-api.md §9).
+            tracing::debug!(method = A::NAME, "adopting a rotated access token");
             self.tokens.replace(next_access).await;
         }
         sent.result

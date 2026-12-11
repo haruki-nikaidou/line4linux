@@ -139,6 +139,16 @@ version. Vyline's "mismatch is rejected" note is about its setup, where it
 shares state with the official app on the same PC. We cannot tell from it
 whether a mismatch alone is rejected **[UNVERIFIED]**.
 
+Live test, 2026-12-11 ([issue #50][live-50]; `createSession` on `/acct/lgn/sq/v1` with the
+official header shape, only `appVersion` varied, no account involved): `26.6.0.4004`,
+`9.7.0.3556`, `9.0.0.0000`, `8.7.0.0000`, `8.5.0.0000`, `8.4.9.9999` and `8.4.0.0000` were
+accepted; `8.3.0.0000`, `8.0.0.0000`, `7.0.0.0000` and `5.0.0.0000` were refused. The QR login
+with `26.6.0.4004` went through to the end. The refusal is **not** an exception code: LEGY
+answers HTTP `403` with an empty body, `server: legy`, `x-lcr` and `x-line-http` and no `x-lc`,
+before any service sees the request. Today's floor is therefore far below the current
+version. The table below lists the codes the references document. None of them was seen, and
+an outdated version at login surfaces as a plain `403`.
+
 Decision (owner, 2026-12-03): **copy the official client**, i.e. profile C.
 
 - Send the official header shape with the current official version. Every
@@ -184,7 +194,9 @@ attempt is user-initiated):
    probably fine **[INFERENCE]**.
 
 "Must upgrade" signals to handle. Show 「LINEのバージョン設定を更新してください」 and
-stop, with no automatic retry. The user updates the setting or the app.
+stop, with no automatic retry. The user updates the setting or the app. A version below the
+floor got an empty-body `403` from the gateway instead (live 2026-12-11, above), which reads as
+an ordinary login failure.
 
 | Where | Value | Source |
 |---|---|---|
@@ -427,11 +439,11 @@ CHRLINE variant is [`requestSQR3` L361-L403][ch-api-sqr3].
 | 1 | `createSession()` | none | `1: string authSessionId` | No `x-line-access` ([L661-L663][lj-login-createsession]) |
 | 2 | `createQrCodeForSecure(1: Req{1: authSessionId})` | | `CreateQrCodeForSecureResponse{1: string callbackUrl, 2: i32 longPollingMaxCount, 3: i32 longPollingIntervalSec, 4: string nonce}` | [CHRLINE-Thrift ttypes L1-L6][ct-sqr-ttypes]. linejs falls back to 12 polls × 30 s when 2/3 are missing. |
 | 3 | client side | — | — | Create an X25519 (NaCl `box`) key pair. Append `?secret=<urlencode(base64(pub))>&e2eeVersion=1` to `callbackUrl` and render the result as a QR code ([e2ee/mod.ts L1195-L1204][lj-e2ee-sqrsecret]). Keep the private key for step 8. Crypto: [e2ee.md](./e2ee.md). |
-| 4 | `checkQrCodeVerified(1: Req{1: authSessionId})` on **`/acct/lp/lgn/sq/v1`** | | void | Long-poll. Headers: `x-line-access: <authSessionId>`, `x-lst: <intervalSec*1000>`. Client timeout = interval + 5 s. A timeout or HTTP **408/410** means "not scanned yet": poll again, up to `longPollingMaxCount` times. Any other error is fatal ([L675-L707][lj-login-checkqr]). |
-| 5 | `verifyCertificate(1: Req{1: authSessionId, 2: string certificate})` | | void or exception | Send the **certificate saved from an earlier login**. Success skips the PIN ([L709-L726][lj-login-verifycert]). |
-| 6 | `createPinCode(1: Req{1: authSessionId})` | | `1: string pinCode` | Only when step 5 failed. Show the 6-digit PIN; the user types it on the phone ([L728-L736][lj-login-createpin]). |
+| 4 | `checkQrCodeVerified(1: Req{1: authSessionId})` on **`/acct/lp/lgn/sq/v1`** | | void | Long-poll. Headers: `x-line-access: <authSessionId>`, `x-lst: <intervalSec*1000>`. Client timeout = interval + 5 s. A timeout or HTTP **408/410** means "not scanned yet": poll again, up to `longPollingMaxCount` times. Any other error is fatal ([L675-L707][lj-login-checkqr]). Live 2026-12-11 ([#50][live-50]): `createQrCodeForSecure` announced `longPollingMaxCount = 2` and `longPollingIntervalSec = 150`, and the call returned as soon as the phone scanned. |
+| 5 | `verifyCertificate(1: Req{1: authSessionId, 2: string certificate})` | | void or exception | **Always call it**, with the certificate saved from an earlier login or with field 2 left out. Success skips the PIN ([L709-L726][lj-login-verifycert]). Without a certificate it answers `SecondaryQrCodeException` code `2` `VERIFICATION_FAILED` (live 2026-12-11). linejs calls it unconditionally and treats any error as "ask for a PIN" ([L276-L282][lj-login-sqr2-verify]). |
+| 6 | `createPinCode(1: Req{1: authSessionId})` | | `1: string pinCode` | Only when step 5 failed. Show the 6-digit PIN; the user types it on the phone ([L728-L736][lj-login-createpin]). Called **without** step 5 first, it answers `SecondaryQrCodeException` code `100` `INVALID_CONTEXT`. The phone then reports a failed login on an "unknown" device (live 2026-12-11). An APK analysis reads `INVALID_CONTEXT` here as "not scanned yet" and says the app retries ([Tsubaki 2026-06-02][tsubaki-qr]); live, the scan had already been confirmed. |
 | 7 | `checkPinCodeVerified(1: Req{1: authSessionId})` on `/acct/lp/lgn/sq/v1` | | void | Same long-poll rules as step 4 ([L738-L768][lj-login-checkpin]). LINE's help page says the PIN must be entered **within 3 minutes** ([help 50001182][help-pc-login]). |
-| 8 | `qrCodeLoginV2ForSecure(1: Req{1: authSessionId, 2: string systemName, 3: string modelName, 4: bool autoLoginIsRequired, 5: string nonce})` | | `QrCodeLoginV2Response{1: string certificate, 2: string accessTokenV2, 3: TokenV3IssueResult tokenV3IssueResult, 4: string mid, 9: i64 lastBindTimestamp, 10: map<string,string> metaData}` | Request ids from linejs [L842-L881][lj-login-qrsecure-v2] and CHRLINE [LoginService.py L35-L54][ch-loginservice]. Response ids from [CHRLINE-Thrift ttypes L24-L31][ct-sqr-ttypes]. `nonce` comes from step 2. |
+| 8 | `qrCodeLoginV2ForSecure(1: Req{1: authSessionId, 2: string systemName, 3: string modelName, 4: bool autoLoginIsRequired, 5: string nonce})` | | `QrCodeLoginV2Response{1: string certificate, 2: string accessTokenV2, 3: TokenV3IssueResult tokenV3IssueResult, 4: string mid, 9: i64 lastBindTimestamp, 10: map<string,string> metaData}` | Request ids from linejs [L842-L881][lj-login-qrsecure-v2] and CHRLINE [LoginService.py L35-L54][ch-loginservice]. Response ids from [CHRLINE-Thrift ttypes L24-L31][ct-sqr-ttypes]. `nonce` comes from step 2. Live 2026-12-11 on `DESKTOPWIN`: the response held fields 1, 3, 4, 9 (`0`) and 10 only, with no 2, 5 or 6. The phone listed the session under the machine's hostname (`systemName`). |
 | 9 | client side | — | — | Save `certificate` (it skips the PIN next time). Access token = `tokenV3IssueResult.1`, refresh token = `.2`. linejs stores `expire = durationUntilRefreshInSec (3) + tokenIssueTimeEpochSec (6)` ([L299-L307][lj-login-sqr2]). |
 | 10 | E2EE hand-over | — | — | `metaData` (field 10) contains `encryptedKeyChain`, `publicKey`, `keyId`, `e2eeVersion` (and `hashKeyChain`). Decrypt it with the step-3 private key to get our Letter Sealing key pair ([CHRLINE `decodeE2EEKeyV1` L810-L829][ch-models-decodee2ee]; linejs [`decodeE2EEKeyV1` L495-L539][lj-e2ee-decode]). If `metaData` has no keychain (e.g. Letter Sealing is off), linejs registers a new key pair with `registerE2EEPublicKey` ([L1206-L1236][lj-e2ee-register]). Details: [e2ee.md](./e2ee.md). |
 | 11 | `getProfile()` on `/S4` | | `Profile` | Validates the token and gives `mid`/displayName ([`ready()` L130-L140][lj-login-ready]). linejs then checks the stored key against `getE2EEPublicKeys()` and refuses to rotate keys on mismatch ([`verifyLoginKey` L168-L179][lj-e2ee-verify]). **Persist the token, refresh token, certificate and keys *before* this call.** During the `/enc` outage, linejs users whose `getProfile` failed after a successful QR login lost both the new session and the old one (`V3_TOKEN_CLIENT_LOGGED_OUT`) ([issue #280][lj-issue-280]). |
@@ -439,9 +451,10 @@ CHRLINE variant is [`requestSQR3` L361-L403][ch-api-sqr3].
 Field-id conflict on `QrCodeLoginV2Response`: linejs's comment says
 `5: lastBindTimestamp, 6: metaData`, but its code reads `response[10] ??
 metaData["e2eeInfo"]` ([L285-L298][lj-login-sqr2]). CHRLINE reads field 10 as
-the metadata map, and CHRLINE-Thrift declares `9`/`10`. **Use 10 =
-`map<string,string> metaData`**, and fall back to the linejs heuristic if it is
-absent **[INFERENCE]**.
+the metadata map, and CHRLINE-Thrift declares `9`/`10`. **Settled live on 2026-12-11:
+`9: i64 lastBindTimestamp`, `10: map<string,string> metaData`** with the keys
+`encryptedKeyChain`, `hashKeyChain`, `keyId`, `publicKey` and `e2eeVersion` (no `e2eeInfo`).
+The keychain decrypted to three key pairs, and the current one matched `getE2EEPublicKeys`.
 
 `systemName` / `modelName` values:
 
@@ -581,6 +594,11 @@ durationUntilRefreshInSec, 4: RefreshApiRetryPolicy{1: initialDelayInMillis,
 2: maxDelayInMillis, 3: double multiplier, 4: double jitterRate}, 5:
 loginSessionId, 6: i64 tokenIssueTimeEpochSec}` ([thrift.ts L25042-L25073][lj-th-tokenv3],
 [L19001-L19022][lj-th-retrypolicy]).
+
+Values seen live on 2026-12-11 (QR login, `DESKTOPWIN`): `durationUntilRefreshInSec =
+395295` (about 4.6 days), and `RefreshApiRetryPolicy` = 200 ms initial delay, 104 857 600 ms
+(about 29 h) maximum delay, multiplier 2.0, jitter 0.3. The access token was 547 bytes and
+the refresh token 488 bytes long.
 
 ### 3.6 Refresh (`AccessTokenRefreshService`)
 
@@ -788,7 +806,7 @@ legacy room (§5.1).
 |---|---|
 | Text | `2: to` (user, group or room mid), `10: text`, `15: contentType = NONE (0)`, `18: contentMetadata = {}`. linejs also sends `5: createdTime=0, 6: deliveredTime=0, 14: hasContent=false, 19: sessionId=0` ([L130-L157][lj-talk-send]) |
 | Reply | `21: relatedMessageId = <target id>`, `22: messageRelationType = REPLY (3)`, `24: relatedMessageServiceCode = TALK (1)` (SQUARE=2 for OpenChat) ([L150-L156][lj-talk-send]; enums [L1048-L1053][lj-th-reltype], [L1000-L1004][lj-th-svccode]) |
-| Mention | text contains the visible `@name`. `contentMetadata["MENTION"] = '{"MENTIONEES":[{"S":"<start>","E":"<end>","M":"<mid>"}]}'`. Use `"A":"1"` instead of `M` for @all. S and E are offsets into `text` given as **strings** ([utils.ts L54-L81][lj-msg-mention]; CHRLINE [helpers.py L336-L375][ch-helpers-mention]). linejs computes them with JS `String.length`, so they are **UTF-16 code-unit** offsets **[INFERENCE]**. |
+| Mention | text contains the visible `@name`. `contentMetadata["MENTION"] = '{"MENTIONEES":[{"S":"<start>","E":"<end>","M":"<mid>"}]}'`. Use `"A":"1"` instead of `M` for @all. S and E are offsets into `text` given as **strings** ([utils.ts L54-L81][lj-msg-mention]; CHRLINE [helpers.py L336-L375][ch-helpers-mention]). They are **UTF-16 code-unit** offsets: linejs computes them with JS `String.length`, and on 2026-12-11 a mention placed right after 😀 (a surrogate pair) lined up both ways between the official phone app and our client ([#50][live-50]). |
 | Emoji (sticon) in text | `contentMetadata["REPLACE"] = {"sticon":{"resources":[{S,E,productId,sticonId,version,resourceType}]}}` and `STICON_OWNERSHIP = ["<productId>",…]` ([utils.ts L1-L103][lj-msg-mention]). linejs puts any text at `S..E` (default `(linejs)`). LINE's Messaging API marks each LINE emoji with a `$` in `text` ([Messaging API reference, text message](https://developers.line.biz/en/reference/messaging-api/#text-message), checked 2026-12-09); line4linux sends `$` the same way **[INFERENCE: the Talk wire accepts it like the official clients]**. |
 | Sticker | `contentType = STICKER (7)`, `contentMetadata = {STKPKGID, STKID, STKVER, STKTXT?, STKOPT?}` ([internal-types.ts][lj-msg-types]); beeper also sends `STKHASH` = the package's `stickerHash` ([send_message.go L305-L318][bl-stk-send]). `STKOPT` follows the package's resource type: none (static), `A` (animated), `S` (sound), `AS`, `P` (popup), `PS`; received messages also carry `T` and `CT` (name and custom-text stickers) ([sticker.go L23-L60][bl-stk-recv]). Image URLs: [line-protocol.md §7.6](./line-protocol.md#76-download-previews-metadata-cdn-patterns). Which packages the user can send from: §4.11. Whether an account can send stickers it does not own is **[UNVERIFIED]** (`USER_NOT_STICKER_OWNER` = 32 exists). |
 | Location | `contentType = LOCATION (15)`, `11: Location{1: title, 2: address, 3: double latitude, 4: double longitude, 5: phone, 6: categoryId, 7: provider, 8: accuracy, 9: altitudeMeters}` ([thrift.ts L14776-L14822][lj-th-location]; CHRLINE [L145-L147][ch-talk-sendlocation]) |
@@ -1388,21 +1406,21 @@ file and SHA, plus the license notice).
 | # | Question / risk | Why it matters | How to settle it |
 |---|---|---|---|
 | 1 | ~~Which device type to claim~~ **Resolved 2026-12-03:** `DESKTOPWIN` by default, configurable. Shares the PC slot with official LINE for Windows/Mac; the owner accepts that it logs that session out (§3.9). | — | Show a warning in the UI before login |
-| 2 | Which `appVersion` strings the server accepts today. **Partly answered:** both linejs `9.7.0.3556` and the official `26.x` shape were accepted in 2026; nothing shows the newest is required (§1.1.1). **Resolved 2026-12-03** as policy: copy the official client's current version. | Login may fail with 11/50/101 if LINE starts enforcing a minimum | Live test once with a test account |
+| 2 | Which `appVersion` strings the server accepts today. **Resolved 2026-12-03** as policy: copy the official client's current version. **Answered live 2026-12-11:** `26.6.0.4004` logs in. `createSession` accepts every version from `8.4.0.0000` up, and older ones get an empty-body HTTP `403` from the gateway, not 11/50/101 (§1.1.1). | A version under the floor reads as an ordinary login failure | Re-check the floor if logins start failing with `403` |
 | 2a | ~~Chrome gateway backend~~ **Resolved 2026-12-03:** not implemented (native only; LINE for Chrome ends 2027-01-26) | — | — |
 | 3 | ~~`systemName`/`modelName` shown on the phone's device list~~ **Resolved 2026-12-03:** copy the official client (hostname / DMI model, §3.2). Trade-off: harder for the user to tell this session apart. | — | — |
-| 4 | `x-line-next-access`: linejs/CHRLINE adopt it, line-rs ignores it by default | Ignoring it may leave us on a token the server considers stale; adopting it when line-rs does not suggests some risk **[UNVERIFIED]** | Live test |
-| 5 | `QrCodeLoginV2Response` field ids (5/6 vs 9/10) | E2EE keychain hand-over | Decode defensively; verify live |
+| 4 | `x-line-next-access`: linejs/CHRLINE adopt it, line-rs ignores it by default. We adopt it and log each adoption at debug level. **Live 2026-12-11:** no response carried it in the first 96 RPCs (about 35 minutes, `DESKTOPWIN`). | Ignoring it may leave us on a token the server considers stale; adopting it when line-rs does not suggests some risk **[UNVERIFIED]** | Watch the daemon's debug log over days |
+| 5 | ~~`QrCodeLoginV2Response` field ids (5/6 vs 9/10)~~ **Resolved live 2026-12-11:** 9/10 (§3.2) | — | — |
 | 6 | ~~Native `/JQ` vs `/Q` for LSOFF email login~~ **Resolved 2026-12-03:** moot for the MVP (no e-mail login); stays open for a later e-mail implementation | — | Live test if e-mail login is added |
 | 7 | ~~`getRSAKeyInfo` argument encoding~~ **Resolved 2026-12-03:** moot for the MVP (no e-mail login) | — | Use the IDL form if e-mail login is added |
-| 8 | `sync` vs `fetchOps` vs PUSH on desktop types. **Partly answered:** plain `/SYNC4` works on `DESKTOPWIN` (§4.7). MVP uses long-poll `/SYNC4`. | PUSH design later | Live test PUSH when implemented; see line-protocol.md |
-| 9 | Inactivity logout ("一定時間操作が確認されなかった場合") — how long? | The daemon may need periodic activity (`noop`?) **[INFERENCE]** | Unknown; watch logs |
+| 8 | `sync` vs `fetchOps` vs PUSH on desktop types. **Partly answered:** plain `/SYNC4` works on `DESKTOPWIN` (§4.7; again live on 2026-12-11, with the revision rules of [line-protocol.md §5.3](./line-protocol.md#53-revision-bookkeeping)). MVP uses long-poll `/SYNC4`. | PUSH design later | Live test PUSH when implemented; see line-protocol.md |
+| 9 | Inactivity logout ("一定時間操作が確認されなかった場合") — how long? Still open: a one-session test cannot settle it. The access token asks for a refresh after about 4.6 days (§3.5). | The daemon may need periodic activity (`noop`?) **[INFERENCE]** | Keep a session running for days; `sync stopped: logged out` in the log shows the reason |
 | 10 | ToS / account-ban risk | Users' real accounts | Show a clear warning in the UI; rate-limit; never auto-loop logins |
 | 11 | IDL drift (new LINE releases) | Decoding failures | Skip unknown fields; periodic diff against linejs thrift.ts (§7.3) |
-| 12 | Reaction label mismatch: the IDL names `NICE/LOVE/FUN/AMAZING/SAD/OMG`; beeper labels 2–7 as 👍❤️😆😮😢😡 ([reaction.go L105-L123][bl-reaction]) | UI mapping | Check the official client's icons |
-| 13 | Mention `S`/`E` units (UTF-16 inferred) | Mentions next to emoji or non-BMP characters | Live test with a non-BMP character |
+| 12 | ~~Reaction label mismatch~~ **Resolved live 2026-12-11:** the IDL names `NICE/LOVE/FUN/AMAZING/SAD/OMG`; beeper labels 2–7 as 👍❤️😆😮😢😡 ([reaction.go L105-L123][bl-reaction]). The official phone app offers five standard icons, sent as `2..6`: a face with a thumbs-up (`NICE`), a face with heart eyes (`LOVE`), a laughing face (`FUN`), a face with hands in front of it (`AMAZING`) and a face like 🥹 (`SAD`). `OMG = 7` is not offered. Paid and emoji-product reactions sit in further rows and arrive as `paidReactionType`. | — | line4linux shows 👍😍😆😲🥹 and offers only these five |
+| 13 | ~~Mention `S`/`E` units~~ **Resolved live 2026-12-11:** UTF-16 code units, checked with 😀 right before the mention in both directions (§4.4) | — | — |
 | 14 | LEGY `/enc` outage since 2026-11-18 ([issue #280][lj-issue-280]) | Encrypted transport fails at random; a login that fails at `getProfile` can kill both the new and the old session | Use plain HTTPS (§2.1); persist credentials before `getProfile` |
-| 15 | Owned sticker list on `DESKTOPWIN` (§4.11): is `getOwnedProductSummaries` allowed, are default and subscription packages listed, can a PC send subscription stickers? | The sticker picker's only data source | Live test with a test account that owns a free package |
+| 15 | Owned sticker list on `DESKTOPWIN` (§4.11): is `getOwnedProductSummaries` allowed, are default and subscription packages listed, can a PC send subscription stickers? **Partly answered live 2026-12-11:** allowed on `/TSHOP4` for `DESKTOPWIN`; it listed 7 sticker packages and 1 emoji package. | The sticker picker's only data source | Live test with a test account that owns a free package |
 
 ---
 
@@ -1422,6 +1440,8 @@ All repository links are pinned to the commits listed in the status note.
 | [softnetics/line-rs @ 884203c][lr-tree] (MIT; reference only) — `README.md`, `src/{device.rs,base/session.rs,base/mod.rs,service/auth.rs,service/mod.rs}` | Proactive refresh and reportRefreshedAccessToken, logout reasons from macOS RE, legy-backup host, logoutV2 on /AS4, honest device naming |
 | [nezumi0627/vyline @ 8b6b27e][vy-tree] (MIT) — `docs/login-flow.md`, `docs/analysis/dual-login-desktop.md`, `docs/development.md`, `docs/tools/vyline-search.md`, `docs/openchat-square.en.md`, `docs/selfhosting.md` | Real LINE for Windows 26.3.0.3916 headers (UA format, `x-lap`, `legy-jp` host); DESKTOPWIN/DESKTOPMAC share the official desktop slot while IOSIPAD coexists; version tracking and the `update_info.json` manifest |
 | [evex-dev/linejs issue #280][lj-issue-280] | LEGY `/enc` empty-404 outage since 2026-11-18; plain transport works; 9.7.0.3556 vs 26.5.0.3975 made no difference; QR re-login risk |
+| [Live test on a throwaway account, issue #50][live-50] (owner-run, 2026-12-11, `DESKTOPWIN` 26.6.0.4004) | `appVersion` floor and the gateway's `403`; `verifyCertificate` before `createPinCode`; `QrCodeLoginV2Response` and `TokenV3IssueResult` values; reaction icons; mention offsets; no `x-line-next-access` in the first 96 RPCs |
+| [Tsubaki, "Reverse Engineering LINE's QR Login Protocol" (2026-06-02)][tsubaki-qr] | APK view of the seven QR login stages and `INVALID_CONTEXT` on `createPinCode` |
 | [Impress ケータイ Watch 2026-11-24][chrome-eol] | LINE for Chrome ends 2027-01-26; remaining official sub-device apps |
 | [LINE Help: main and sub devices][help-main-sub] | Official main/sub device matrix, "Allow login" |
 | [LINE Help: sub-device login/logout problems][help-sub-logout] | Official auto-logout reasons (another sub device, inactivity, …) |
@@ -1492,6 +1512,7 @@ All repository links are pinned to the commits listed in the status note.
 [lj-login-ready]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L130-L140
 [lj-login-sqr1]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L216-L246
 [lj-login-sqr2]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L248-L310
+[lj-login-sqr2-verify]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L276-L282
 [lj-login-email]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L379-L504
 [lj-login-emailv2]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L506-L600
 [lj-login-rsa]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/login/mod.ts#L609-L617
@@ -1709,6 +1730,8 @@ All repository links are pinned to the commits listed in the status note.
 [vy-openchat]: https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/docs/openchat-square.en.md#L174
 [vy-selfhost]: https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/docs/selfhosting.md#L156
 [lj-issue-280]: https://github.com/evex-dev/linejs/issues/280
+[live-50]: https://github.com/haruki-nikaidou/line4linux/issues/50
+[tsubaki-qr]: https://tsubaki.dev/blog/line-reverse-engineering
 [chrome-eol]: https://k-tai.watch.impress.co.jp/docs/news/2158838.html
 [win-update-info]: https://desktop.line-scdn.net/win/v2/real/update_info.json
 [ch-client-initall]: https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/CHRLINE/client.py#L131-L140

@@ -317,14 +317,14 @@ impl fmt::Debug for Quote {
     }
 }
 
-/// The predefined reactions a user can choose, in the order the picker shows them.
-pub const REACTIONS: [PredefinedReaction; 6] = [
+/// The predefined reactions a user can choose, in the order the picker shows them: the five
+/// the official phone app offers (`OMG` is only shown when it arrives; line-api.md §9).
+pub const REACTIONS: [PredefinedReaction; 5] = [
     PredefinedReaction::Nice,
     PredefinedReaction::Love,
     PredefinedReaction::Fun,
     PredefinedReaction::Amazing,
     PredefinedReaction::Sad,
-    PredefinedReaction::Omg,
 ];
 
 /// One reaction kind on a message.
@@ -706,14 +706,15 @@ fn decrypt_failure(reason: DecryptFailure) -> &'static str {
     }
 }
 
-/// The emoji of a reaction (paid emoji reactions show one generic glyph).
+/// The emoji of a reaction (paid emoji reactions show one generic glyph): the Unicode emoji
+/// closest to the official icon (line-api.md §9).
 pub fn reaction_emoji(kind: &ReactionKind) -> &'static str {
     match kind {
         ReactionKind::Predefined(PredefinedReaction::Nice) => "👍",
-        ReactionKind::Predefined(PredefinedReaction::Love) => "❤️",
+        ReactionKind::Predefined(PredefinedReaction::Love) => "😍",
         ReactionKind::Predefined(PredefinedReaction::Fun) => "😆",
         ReactionKind::Predefined(PredefinedReaction::Amazing) => "😲",
-        ReactionKind::Predefined(PredefinedReaction::Sad) => "😢",
+        ReactionKind::Predefined(PredefinedReaction::Sad) => "🥹",
         ReactionKind::Predefined(PredefinedReaction::Omg) => "😱",
         ReactionKind::Predefined(PredefinedReaction::Unknown(_)) | ReactionKind::Paid(_) => "✨",
     }

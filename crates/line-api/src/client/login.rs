@@ -145,19 +145,20 @@ impl<T: RpcTransport + Clone + 'static> LineClient<T> {
             Err(error) if window_ended(&error) => return session.window_ended(),
             Err(error) => return Err(error),
         }
-        if let Some(certificate) = session.certificate.clone() {
-            let verify = VerifyCertificateArgs {
-                request: Some(VerifyCertificateRequest {
-                    auth_session_id: Self::session_id(&session),
-                    certificate: Some(certificate.into_inner()),
-                }),
-            };
-            match self.login_call(&verify).await {
-                Ok(_) => return self.login_v2(session).await,
-                // The server no longer accepts it: fall back to a PIN.
-                Err(ApiError::LoginRejected { .. }) => {}
-                Err(error) => return Err(error),
-            }
+        // Asked even without a saved certificate: LINE hands out a PIN only after
+        // `verifyCertificate` failed, else `createPinCode` answers `INVALID_CONTEXT`
+        // (line-api.md §3.2, live 2026-12-11).
+        let verify = VerifyCertificateArgs {
+            request: Some(VerifyCertificateRequest {
+                auth_session_id: Self::session_id(&session),
+                certificate: session.certificate.clone().map(Redacted::into_inner),
+            }),
+        };
+        match self.login_call(&verify).await {
+            Ok(_) => return self.login_v2(session).await,
+            // No certificate, or one the server no longer accepts: fall back to a PIN.
+            Err(ApiError::LoginRejected { .. }) => {}
+            Err(error) => return Err(error),
         }
         let create = CreatePinCodeArgs {
             request: Some(CreatePinCodeRequest {

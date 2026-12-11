@@ -34,6 +34,8 @@ pub(crate) struct LoginSession {
     /// The client's ephemeral public key from the QR code's `secret`.
     pub(crate) client_public: Option<[u8; 32]>,
     pub(crate) scanned: bool,
+    /// `verifyCertificate` was asked after the scan: LINE issues a PIN only then.
+    pub(crate) certificate_checked: bool,
     pub(crate) certificate_verified: bool,
     pub(crate) pin: Option<String>,
     pub(crate) pin_verified: bool,
