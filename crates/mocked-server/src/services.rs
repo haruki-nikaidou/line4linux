@@ -11,7 +11,9 @@
 //! | [`sync`] | `Endpoint::Sync` |
 //! | [`logout_v2`] | `Endpoint::Auth` |
 //! | [`logout_z`] | `Endpoint::AuthRs` |
+//! | [`shop`] | `Endpoint::Shop` |
 
+use std::collections::BTreeMap;
 use std::future::ready;
 
 use hyper::StatusCode;
@@ -26,6 +28,7 @@ use line_protocol::idl::secondary_qr_code_login_service::{
     CreatePinCodeArgs, CreateQrCodeForSecureArgs, CreateSessionArgs, QrCodeLoginV2ForSecureArgs,
     VerifyCertificateArgs,
 };
+use line_protocol::idl::shop_service::GetOwnedProductSummariesArgs;
 use line_protocol::idl::sync_service::SyncArgs;
 use line_protocol::idl::talk_service::{
     AcquireEncryptedAccessTokenArgs, CancelReactionArgs, DetermineMediaMessageFlowArgs,
@@ -41,8 +44,8 @@ use line_protocol::idl::{
     CheckQrCodeVerifiedResponse, CreatePinCodeResponse, CreateQrCodeForSecureResponse,
     CreateQrSessionResponse, QrCodeLoginV2Response, RefreshAccessTokenResponse,
     RefreshApiRetryPolicy, ReportRefreshedAccessTokenResponse, RetryPolicy,
-    SecondaryQrCodeErrorCode, SecondaryQrCodeException, TokenV3IssueResult,
-    VerifyCertificateResponse,
+    SecondaryQrCodeErrorCode, SecondaryQrCodeException, ShopErrorCode, ShopException,
+    TokenV3IssueResult, VerifyCertificateResponse,
 };
 use line_protocol::thrift::Reply;
 
@@ -498,4 +501,32 @@ fn log_out(request: &MockRequest) -> Reply<(), line_protocol::idl::TalkException
         request.tokens().logout(access);
     }
     Reply::Void
+}
+
+/// ShopService for `Endpoint::Shop` (docs/src/prepare/line-api.md §4.11):
+/// `getOwnedProductSummaries` pages [`fixtures::owned_products`] by the request's `offset` and
+/// `limit`. An unknown shop, a negative offset or a limit below 1 answers `ShopException`
+/// `ILLEGAL_ARGUMENT`. Needs an access token.
+pub fn shop() -> ThriftService {
+    ThriftService::new()
+        .headers(HeaderRules::AUTHENTICATED)
+        .method::<GetOwnedProductSummariesArgs, _, _>(|args, _| {
+            let page = args
+                .shop_id
+                .as_deref()
+                .and_then(fixtures::owned_products)
+                .and_then(|products| {
+                    let offset = usize::try_from(args.offset.unwrap_or(0)).ok()?;
+                    let limit = usize::try_from(args.limit?).ok().filter(|&l| l > 0)?;
+                    Some(fixtures::product_page(&products, offset, limit))
+                });
+            ready(match page {
+                Some(page) => Reply::Success(page),
+                None => Reply::Exception(ShopException {
+                    code: Some(ShopErrorCode::ILLEGAL_ARGUMENT),
+                    reason: Some("illegal argument".to_owned()),
+                    parameter_map: Some(BTreeMap::new()),
+                }),
+            })
+        })
 }

@@ -22,7 +22,7 @@ use line_core::{
     MediaRequest, MediaSource, MediaVariant, MentionTarget, Message, MessageId, Mid, OutboxEntry,
     Outgoing, OutgoingContent, PickerCatalog, PlaintextConsent, PredefinedReaction, Profile,
     ReactionKind, ReadMarker, RelatedMessage, RelationType, SealVersion, SearchHit, SearchQuery,
-    SendFailure, SendState, SessionState, Settings, Snapshot, SyncState, Timestamp,
+    SendFailure, SendState, SessionState, Settings, Snapshot, StickerImage, SyncState, Timestamp,
     objects::content::keys,
 };
 use tokio::sync::broadcast;
@@ -119,7 +119,7 @@ enum Decision {
     /// Start delivery, sealed or plain.
     Deliver { plain: bool },
     /// Stay in the outbox; `Some` carries a stored state change to publish.
-    Park(Option<OutboxEntry>),
+    Park(Option<Box<OutboxEntry>>),
 }
 
 #[derive(Debug)]
@@ -401,7 +401,7 @@ impl Shared {
             Ok(Decision::Park(update)) => {
                 self.release(id);
                 if let Some(entry) = update {
-                    self.emit(AppEvent::Outbox(entry));
+                    self.emit(AppEvent::Outbox(*entry));
                 }
                 Ok(())
             }
@@ -428,14 +428,14 @@ impl Shared {
                     .store
                     .set_outbox_state(id, SendState::AwaitingConsent)
                     .await?;
-                return Ok(Decision::Park(Some(waiting)));
+                return Ok(Decision::Park(Some(Box::new(waiting))));
             }
             ChatEncryption::NotSealed(PlaintextConsent::Refused) => {
                 let failed = SendState::Failed {
                     reason: SendFailure::PlaintextRefused,
                 };
                 let failed = self.store.set_outbox_state(id, failed).await?;
-                return Ok(Decision::Park(Some(failed)));
+                return Ok(Decision::Park(Some(Box::new(failed))));
             }
             ChatEncryption::NotSealed(PlaintextConsent::Granted) => true,
             ChatEncryption::Sealed | ChatEncryption::Unknown => false,
@@ -952,12 +952,17 @@ impl Shared {
             }
             MediaSource::Sticker {
                 sticker_id,
-                animated,
+                hash,
+                image,
             } => {
                 self.require_session()?;
-                let frames = if *animated { media::STICKER_FRAMES } else { 1 };
+                let frames = match image {
+                    StickerImage::Still => 1,
+                    StickerImage::Animation | StickerImage::Popup => media::STICKER_FRAMES,
+                };
+                let hash = hash.as_deref().unwrap_or("");
                 (
-                    format!("sticker:{sticker_id}:{animated}"),
+                    format!("sticker:{sticker_id}:{hash}:{image:?}"),
                     Kind::Character(STICKER_SIDE, frames),
                 )
             }
@@ -1446,7 +1451,7 @@ mod tests {
                 .metadata
                 .sticker()
                 .unwrap()
-                .is_some_and(|s: Sticker| s.is_animated())));
+                .is_some_and(|s: Sticker| s.kind().is_animated())));
             assert!(has(&|m| m
                 .metadata
                 .mentions()
@@ -1612,7 +1617,7 @@ mod tests {
         let chat = chats(&fixtures)[0].clone();
         let catalog = demo.picker().await.unwrap();
         assert_eq!(catalog, fixtures.picker);
-        assert!(catalog.stickers.iter().any(|p| p.animated));
+        assert!(catalog.stickers.iter().any(|p| p.kind.is_animated()));
         let product = &catalog.emojis[0];
         let sticon = line_core::Sticon {
             start: 3,
@@ -1639,7 +1644,11 @@ mod tests {
         };
         assert_eq!(message.metadata.sticons().unwrap(), [sticon]);
 
-        let package = catalog.stickers.iter().find(|p| p.animated).unwrap();
+        let package = catalog
+            .stickers
+            .iter()
+            .find(|p| p.kind.is_animated())
+            .unwrap();
         let mut sticker = text(&chat, "");
         sticker.content = OutgoingContent::Sticker(package.sticker(&package.stickers[0]));
         demo.send(sticker).await.unwrap();
@@ -1651,7 +1660,7 @@ mod tests {
             unreachable!()
         };
         let sent = message.metadata.sticker().unwrap().unwrap();
-        assert!(sent.is_animated());
+        assert_eq!(sent.kind(), package.kind);
         assert_eq!(sent.package_id, package.package_id);
 
         let image = demo
@@ -2349,7 +2358,8 @@ mod tests {
         ));
         let sticker = MediaSource::Sticker {
             sticker_id: "../../etc".into(),
-            animated: true,
+            hash: Some("../h".into()),
+            image: StickerImage::Animation,
         };
         let sticker = fetch(sticker, MediaVariant::Full).await.unwrap();
         assert_eq!(sticker.path.parent(), Some(dir.path()));
@@ -2362,7 +2372,8 @@ mod tests {
         );
         let still = MediaSource::Sticker {
             sticker_id: "1".into(),
-            animated: false,
+            hash: None,
+            image: StickerImage::Still,
         };
         let still = fetch(still, MediaVariant::Full).await.unwrap();
         assert!(!has_chunk(&still.path, b"acTL"));

@@ -11,8 +11,8 @@ use line_core::{
     ContentType, DecryptFailure, E2eeState, EmojiPackage, GroupExtra, Mention, MentionTarget,
     Message, MessageId, Mid, OutboxEntry, Outgoing, OutgoingContent, PickerCatalog,
     PlaintextConsent, PredefinedReaction, Profile, Reaction, ReactionKind, ReadMarker, Redacted,
-    RelatedMessage, RelationType, SealVersion, SendFailure, SendState, Sticker, StickerPackage,
-    Timestamp, objects::content::keys,
+    RelatedMessage, RelationType, SealVersion, SendFailure, SendState, Sticker, StickerKind,
+    StickerPackage, Timestamp, objects::content::keys,
 };
 use uuid::Uuid;
 
@@ -254,6 +254,7 @@ pub(crate) fn build_message(rng: &mut Rng, envelope: Envelope, content: Content)
                 version: Some("1".into()),
                 text: Some("[スタンプ]".into()),
                 option: animated.then(|| "A".into()),
+                hash: None,
             });
             (ContentType::Sticker, None, e2ee)
         }
@@ -931,7 +932,12 @@ impl Fixtures {
                 package_id: b.rng.between(1_000, 99_999).to_string(),
                 version: Some("1".into()),
                 name: (*name).to_owned(),
-                animated: ix == last,
+                kind: if ix == last {
+                    StickerKind::Animated
+                } else {
+                    StickerKind::Static
+                },
+                hash: None,
                 stickers: (0..STICKERS_PER_PACKAGE)
                     .map(|_| b.rng.between(100_000, 9_999_999).to_string())
                     .collect(),

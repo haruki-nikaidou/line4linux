@@ -217,14 +217,6 @@ impl Picker {
     }
 }
 
-/// The still image of a sticker (the panel does not animate).
-fn sticker_source(sticker_id: &str) -> MediaSource {
-    MediaSource::Sticker {
-        sticker_id: sticker_id.to_owned(),
-        animated: false,
-    }
-}
-
 /// The panel's image of `source`.
 pub fn thumbnail(source: MediaSource) -> MediaRequest {
     MediaRequest {
@@ -332,7 +324,7 @@ fn sticker_section(
     };
     let cells = package.stickers.iter().enumerate().map(|(cell_ix, id)| {
         let (view, sticker_id) = (view.clone(), id.clone());
-        let image = image(files, sticker_source(id));
+        let image = image(files, package.still_image(id));
         cell(STICKER, cell_ix, image, t).on_click(move |_, window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.send_sticker(ix, &sticker_id, window, cx)
@@ -414,7 +406,7 @@ impl ComposerView {
         }
         for package in &catalog.stickers {
             if let Some(id) = package.stickers.first() {
-                self.fetch_image(sticker_source(id), cx);
+                self.fetch_image(package.still_image(id), cx);
             }
         }
     }
@@ -436,7 +428,7 @@ impl ComposerView {
             Tab::Stickers => {
                 for package in &catalog.stickers[clamp(range, catalog.stickers.len())] {
                     for id in &package.stickers {
-                        self.fetch_image(sticker_source(id), cx);
+                        self.fetch_image(package.still_image(id), cx);
                     }
                 }
             }
@@ -571,7 +563,7 @@ impl ComposerView {
                 .stickers
                 .iter()
                 .map(|package| {
-                    let cover = package.stickers.first().map(|id| sticker_source(id));
+                    let cover = package.stickers.first().map(|id| package.still_image(id));
                     (package.name.as_str(), cover)
                 })
                 .collect(),

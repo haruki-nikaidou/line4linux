@@ -81,8 +81,10 @@ pub mod keys {
     pub const STKVER: &str = "STKVER";
     /// Sticker alt text.
     pub const STKTXT: &str = "STKTXT";
-    /// Sticker option (`A` = animated).
+    /// Sticker option: what the sticker shows and plays ([`StickerKind`]).
     pub const STKOPT: &str = "STKOPT";
+    /// Sticker package hash; selects the `stickershop/v2` image URLs.
+    pub const STKHASH: &str = "STKHASH";
     /// OBS object id.
     pub const OID: &str = "OID";
     /// OBS namespace.
@@ -226,6 +228,7 @@ impl ContentMetadata {
             version: self.get(keys::STKVER).map(str::to_owned),
             text: self.get(keys::STKTXT).map(str::to_owned),
             option: self.get(keys::STKOPT).map(str::to_owned),
+            hash: self.get(keys::STKHASH).map(str::to_owned),
         }))
     }
 
@@ -237,6 +240,7 @@ impl ContentMetadata {
             (keys::STKVER, &sticker.version),
             (keys::STKTXT, &sticker.text),
             (keys::STKOPT, &sticker.option),
+            (keys::STKHASH, &sticker.hash),
         ] {
             match value {
                 Some(v) => self.insert(key, v.clone()),
@@ -510,7 +514,7 @@ pub fn encode_mentions(mentions: &[Mention]) -> String {
         .expect("serializing strings to JSON cannot fail")
 }
 
-/// Sticker keys (`STKPKGID`, `STKID`, `STKVER`, `STKTXT`, `STKOPT`).
+/// Sticker keys (`STKPKGID`, `STKID`, `STKVER`, `STKTXT`, `STKOPT`, `STKHASH`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Sticker {
     /// Package id.
@@ -521,15 +525,89 @@ pub struct Sticker {
     pub version: Option<String>,
     /// Alt text.
     pub text: Option<String>,
-    /// Option letter; `A` means animated.
+    /// `STKOPT` as received; [`Sticker::kind`] interprets it.
     pub option: Option<String>,
+    /// `STKHASH`: the package's `stickerHash`.
+    pub hash: Option<String>,
 }
 
 impl Sticker {
-    /// Whether the sticker is animated (`STKOPT == "A"`).
-    pub fn is_animated(&self) -> bool {
-        self.option.as_deref() == Some("A")
+    /// What the sticker shows and plays, from `STKOPT`.
+    pub fn kind(&self) -> StickerKind {
+        StickerKind::from_option(self.option.as_deref())
     }
+}
+
+/// What a sticker shows and plays: a package's `StickerResourceType`, sent as `STKOPT`
+/// (`line-api.md` §4.4, §4.11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StickerKind {
+    /// A still image; no `STKOPT`.
+    #[default]
+    Static,
+    /// An animated image (`A`).
+    Animated,
+    /// A still image with sound (`S`).
+    Sound,
+    /// An animated image with sound (`AS`).
+    AnimatedSound,
+    /// A full-screen popup animation (`P`).
+    Popup,
+    /// A popup animation with sound (`PS`).
+    PopupSound,
+}
+
+impl StickerKind {
+    /// The `STKOPT` value sent with stickers of this kind.
+    pub const fn option(self) -> Option<&'static str> {
+        match self {
+            StickerKind::Static => None,
+            StickerKind::Animated => Some("A"),
+            StickerKind::Sound => Some("S"),
+            StickerKind::AnimatedSound => Some("AS"),
+            StickerKind::Popup => Some("P"),
+            StickerKind::PopupSound => Some("PS"),
+        }
+    }
+
+    /// The kind a received `STKOPT` names. Values this client does not send (`T` and `CT`,
+    /// name and custom-text stickers) and unknown ones are `Static`: their still image is
+    /// the plain `sticker.png`.
+    pub fn from_option(option: Option<&str>) -> StickerKind {
+        match option {
+            Some("A") => StickerKind::Animated,
+            Some("S") => StickerKind::Sound,
+            Some("AS") => StickerKind::AnimatedSound,
+            Some("P") => StickerKind::Popup,
+            Some("PS") => StickerKind::PopupSound,
+            _ => StickerKind::Static,
+        }
+    }
+
+    /// Whether the sticker moves (animation or popup).
+    pub const fn is_animated(self) -> bool {
+        !matches!(self, StickerKind::Static | StickerKind::Sound)
+    }
+
+    /// The image that shows the sticker in a message (`line-protocol.md` §7.6).
+    pub const fn image(self) -> StickerImage {
+        match self {
+            StickerKind::Static | StickerKind::Sound => StickerImage::Still,
+            StickerKind::Animated | StickerKind::AnimatedSound => StickerImage::Animation,
+            StickerKind::Popup | StickerKind::PopupSound => StickerImage::Popup,
+        }
+    }
+}
+
+/// Which CDN image of a sticker (`line-protocol.md` §7.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StickerImage {
+    /// `sticker.png`.
+    Still,
+    /// `sticker_animation.png` (APNG).
+    Animation,
+    /// `sticker_popup.png` (APNG).
+    Popup,
 }
 
 /// One inline LINE emoji from `REPLACE.sticon.resources`. Offsets are UTF-16 code units.
@@ -813,10 +891,25 @@ mod tests {
             version: Some("100".into()),
             text: None,
             option: Some("A".into()),
+            hash: Some("h1".into()),
         };
         metadata.set_sticker(&sticker);
+        assert_eq!(metadata.get(keys::STKHASH), Some("h1"));
         assert_eq!(metadata.sticker().unwrap(), Some(sticker.clone()));
-        assert!(sticker.is_animated());
+        assert_eq!(sticker.kind(), StickerKind::Animated);
+        for kind in [
+            StickerKind::Static,
+            StickerKind::Animated,
+            StickerKind::Sound,
+            StickerKind::AnimatedSound,
+            StickerKind::Popup,
+            StickerKind::PopupSound,
+        ] {
+            assert_eq!(StickerKind::from_option(kind.option()), kind);
+        }
+        assert_eq!(StickerKind::from_option(Some("CT")), StickerKind::Static);
+        assert_eq!(StickerKind::PopupSound.image(), StickerImage::Popup);
+        assert!(!StickerKind::Sound.is_animated());
 
         metadata.insert(
             keys::REPLACE,

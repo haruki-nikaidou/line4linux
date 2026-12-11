@@ -13,7 +13,7 @@ use line_protocol::e2ee::{
     ChunkedMediaDecryptor, E2eeError, MEDIA_CHUNK_LEN, MEDIA_TAG_LEN, Secret32, TagMode,
     media_verify_then_decrypt,
 };
-use line_protocol::obs::cdn::{PictureSize, StickerImage};
+use line_protocol::obs::cdn::PictureSize;
 use line_protocol::obs::{
     CdnClient, DownloadRequest, ObjectPath, ObsClient, ObsDownload, ObsError, TalkMeta,
 };
@@ -49,14 +49,10 @@ where
             MediaSource::Message(id) => self.message_media(id, request.variant).await?,
             MediaSource::Sticker {
                 sticker_id,
-                animated,
+                hash,
+                image,
             } => {
-                let image = if animated {
-                    StickerImage::Animated
-                } else {
-                    StickerImage::Static
-                };
-                let url = cdn.sticker(&sticker_id, image);
+                let url = cdn.sticker(&sticker_id, hash.as_deref(), image);
                 self.cdn_file(url, CacheKind::Sticker, "png").await?
             }
             MediaSource::Sticon {

@@ -55,6 +55,10 @@ and `line_protocol::e2ee` with synthetic keys, and emulates
 - a request log with the client address of each request's connection, so tests can tell
   keep-alive reuse from separate connections.
 
+Fixtures (`mocked_server::fixtures`) are deterministic builders of synthetic values: profiles,
+contacts, groups, messages, and the owned sticker and emoji products that `services::shop()`
+serves.
+
 M3 issues add endpoints as they need them; the engine's end-to-end tests run the real
 `line-service` → `line-api` → `line-protocol` stack against it
 ([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)). `LegyTransport` is tested
@@ -97,8 +101,9 @@ The ready-made pieces the `LineClient` tests build on. Every value comes from
 | `services::{secondary_qr_login, secondary_qr_login_permit_notice}(&phone)` | the login RPCs; a long-poll without news ends at once with `410` |
 | `services::{talk, sync}(&account)` | every MVP TalkService RPC (`INVALID_LENGTH` above 100 ids, `NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NOT_YOUR_MESSAGE`), `acquireEncryptedAccessToken`, and `/SYNC4`: the operations after `lastRevision` (at most `count`, `hasMoreOps`, global and individual revisions), a full sync (`REVISION_GAP_TOO_LARGE_SERVER`) for a cursor older than the log, and otherwise a poll held until an operation arrives or the hold ends with `410` |
 | `services::{token_refresh, logout_v2, logout_z}()` | refresh (rotating the refresh token when `TokenStore::rotate_refresh_on_next_refresh` armed it), `reportRefreshedAccessToken` (`TokenStore::reported`), and logout (`TokenStore::logout`) |
+| `services::shop()` | `getOwnedProductSummaries` on `/TSHOP4` ([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)): `fixtures::owned_products(shop)`, one sticker package of each sendable type plus one `NAME_TEXT` package the picker leaves out, and two emoji products, paged by `offset` and `limit`; an unknown shop or a limit below 1 answers `ShopException` `ILLEGAL_ARGUMENT` |
 | `MockServerBuilder::obs(&ObsStore)` | OBS under `/r/`: upload-and-send, `reqid-` and `__ud-*` companions, dedup (`200`/`201`), `x-line-message-gid` for a grouped image with `GID` `"0"`, `object_info.obs`, expiry, `x-talk-meta` required for E2EE sids, `require_obs_token()` |
-| `MockServerBuilder::cdn()` | the sticker, emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)` |
+| `MockServerBuilder::cdn()` | the sticker (v1, and v2 with a package hash; still, animation and popup), emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)` |
 
 Underneath: `MockServerBuilder::prefix_route` matches a path prefix when no exact path matches
 (the longest prefix wins; fault rules stay exact-path), and `ThriftService::method_or_status`

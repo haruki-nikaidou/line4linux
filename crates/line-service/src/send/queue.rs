@@ -1395,6 +1395,7 @@ mod tests {
             version: Some("1".into()),
             text: None,
             option: None,
+            hash: None,
         });
         let id = outgoing.client_msg_id;
         h.queue.send(outgoing).await.unwrap();

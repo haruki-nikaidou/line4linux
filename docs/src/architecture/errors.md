@@ -30,7 +30,7 @@ Two rules hold in every layer:
 | Type | Where | Classes | Page |
 |---|---|---|---|
 | `thrift::DecodeError` | codec, `decode_reply` | truncated or malformed bytes, depth limit, invalid UTF-8, `TypeMismatch`, `UnexpectedResultField`, `TooLarge` (the decode would exceed the reader's memory budget of 4 MiB + 64 bytes per input byte), and `Application(ApplicationException)` for a `TApplicationException` reply. `MissingField(name)` / `InvalidField(name)` are raised by `line-api` when a decoded struct lacks a field it needs or carries an unusable value (named by its IDL name; the value is never printed). `Display` prints no payload data. `Application` keeps the server's free-text `TApplicationException` message in `ApplicationException::message`; `Display` prints only its kind and length, and `Debug` shows the text, so log with `Display`. | [Thrift](thrift.md) |
-| `idl::ServiceException` | result field 1 | the endpoint's declared exception: `Talk(TalkException { code, reason, parameter_map })`, `SecondaryQrCode(..)`, `AccessTokenRefresh(..)`. A successful decode, not an error of the codec. | [Thrift](thrift.md#declared-exception-per-endpoint) |
+| `idl::ServiceException` | result field 1 | the endpoint's declared exception: `Talk(TalkException { code, reason, parameter_map })`, `SecondaryQrCode(..)`, `AccessTokenRefresh(..)`, `Shop(ShopException { code, reason, parameter_map })`. A successful decode, not an error of the codec. | [Thrift](thrift.md#declared-exception-per-endpoint) |
 | `transport::TransportError` | `RpcTransport::call` | `Status { status }` (non-200 effective status, via `error_for_status`), `Timeout`, `Connection`, `Unparsable`, `GatewayRejected`, `ResponseTooLarge { limit }` (body above `MAX_RESPONSE_BODY`, 16 MiB). A response LEGY answered is `Ok` whatever its status, and an error after the response head carries its token (`next_access()`), so `x-line-next-access` is never lost. | [Transport](transport.md) |
 | `obs::ObsError` | `ObsClient` | `Status` (404 = missing or expired), `Timeout`, `Connection`, `Unparsable`, `Body`, `BodyLength`. Handled by the engine's media pipeline; `line_api::ObsSession` wraps it in `MediaError::Obs` after its one token fallback. | [Transport](transport.md#obs-line_protocolobs) |
 | `e2ee::E2eeError` | `line_protocol::e2ee` (contract, M3) | malformed chunks, invalid keys or mids, `AuthenticationFailed`, keychain validation. The engine maps it to `line_core::DecryptFailure`. | [E2EE](e2ee.md#errors) |
@@ -50,7 +50,7 @@ believed from session and refresh calls) and for must-upgrade codes (11, 50: onl
 | `NotCapable` | the device type lacks the method | hide the feature |
 | `RateLimited(RateLimit)` | 4, 35, 58, 101, HTTP 429/5xx | back off for minutes |
 | `E2ee { code }` | a Letter Sealing code | the E2EE send policy |
-| `Retryable(Retry)` | refresh token / media flow, retry once, back off, poll again | that action, once |
+| `Retryable(Retry)` | refresh token / media flow, retry once, back off, poll again, the shop is down (`Later`) | that action, once; `Later` waits for the next trigger |
 | `InvalidRequest { code }` | refused as sent | drop it |
 | `NotFound { code }` | target missing | drop it |
 | `LoginRejected { code }`, `LoginExpired` | the QR login ended | end the attempt |

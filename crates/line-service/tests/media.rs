@@ -11,7 +11,7 @@ use line_core::objects::content::keys;
 use line_core::{
     AppError, ChatId, Contact, ContactStatus, ContentMetadata, ContentType, E2eeState,
     MediaRequest, MediaSource, MediaVariant, Message, MessageId, Mid, OutgoingContent, Redacted,
-    SealVersion, Timestamp,
+    SealVersion, StickerImage, Timestamp,
 };
 use line_protocol::endpoint::Endpoint;
 use line_protocol::identity::{DeviceNames, IdentityProfile};
@@ -314,7 +314,8 @@ async fn stickers_and_pictures_come_from_the_cdn_once() {
     let w = world().await;
     let sticker = MediaSource::Sticker {
         sticker_id: "52002734".into(),
-        animated: true,
+        hash: None,
+        image: StickerImage::Animation,
     };
     let first = w
         .fetch(sticker.clone(), MediaVariant::Full)
@@ -324,6 +325,16 @@ async fn stickers_and_pictures_come_from_the_cdn_once() {
     assert_eq!(std::fs::read(&first).unwrap(), fixtures::cdn_image(path));
     assert_eq!(w.fetch(sticker, MediaVariant::Full).await, Ok(first));
     assert_eq!(w.requests_to("/stickershop/"), 1);
+
+    let hashed = MediaSource::Sticker {
+        sticker_id: "52002734".into(),
+        hash: Some("h1".into()),
+        image: StickerImage::Popup,
+    };
+    let popup = w.fetch(hashed, MediaVariant::Full).await.expect("popup");
+    let path = "/stickershop/v2/sticker/52002734/h1/android/sticker_popup.png";
+    assert_eq!(std::fs::read(&popup).unwrap(), fixtures::cdn_image(path));
+    assert_eq!(w.requests_to("/stickershop/"), 2);
 
     let friend = w.peer();
     let picture = fixtures::picture_path(2);

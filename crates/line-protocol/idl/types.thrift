@@ -39,6 +39,13 @@ exception AccessTokenRefreshException {
     2: i64 reasonCode;
 }
 
+// Fields: linejs thrift.ts `ShopException` L3280-L3297 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L3280-L3297).
+exception ShopException {
+    1: ShopErrorCode code;
+    2: string reason;
+    3: map<string, string> parameterMap;
+}
+
 // ---- Login (SecondaryQrCodeLoginService, docs/src/prepare/line-api.md §3.2) ----
 
 // Name and fields: line-rs resources/line.thrift L18225-L18235 (https://github.com/softnetics/line-rs/blob/884203cb747193d83b476460a7a3a5e611f197bb/resources/line.thrift#L18225-L18235);
@@ -624,6 +631,72 @@ struct E2EEKey {
 // Fields: linejs thrift.ts `E2EEKeyChain` L7875-L7881 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L7875-L7881).
 struct E2EEKeyChain {
     1: list<E2EEKey> keychain;
+}
+
+// ---- Owned sticker and emoji products (ShopService, docs/src/prepare/line-api.md §4.11) ----
+
+// Fields: linejs thrift.ts `Locale` L14764-L14775 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L14764-L14775).
+struct Locale {
+    1: string language;
+    2: string country;
+}
+
+// Fields: linejs thrift.ts `ProductSummaryList` L17975-L17991 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L17975-L17991).
+struct ProductSummaryList {
+    1: list<ProductSummary> productList;
+    2: i32 offset;
+    3: i32 totalSize;
+}
+
+// Fields: linejs thrift.ts `ProductSummary` L17855-L17927 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L17855-L17927).
+// Omitted (skipped when decoding): 25 `applicationVersionRange`, 100 `promotionInfo`.
+struct ProductSummary {
+    1: string id;
+    11: string name;
+    21: i64 latestVersion;
+    32: bool grantedByDefault;
+    92: map<string, string> attributes;
+    93: ProductTypeSummary productTypeSummary;
+    94: i64 validUntil;
+    95: i32 validFor;
+    96: i64 installedTime;
+    97: ProductAvailability availability;
+    98: string authorId;
+    99: bool canAutoDownload;
+}
+
+// Fields: linejs thrift.ts `Ob1_P0` L16236-L16252 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L16236-L16252).
+// Name: CHRLINE-Thrift subs/ShopService/ttypes.thrift `ProductTypeSummary` L436-L440
+// (https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ttypes.thrift#L436-L440).
+// Omitted: 2 `themeSummary` (themes are not offered).
+struct ProductTypeSummary {
+    1: StickerSummary stickerSummary;
+    3: SticonSummary sticonSummary;
+}
+
+// Fields: linejs thrift.ts `StickerSummary` L24023-L24074 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L24023-L24074).
+// Omitted: 6 `nameTextProperty`, 8 `popupLayer`, 9 `stickerSize`.
+struct StickerSummary {
+    1: list<StickerIdRange> stickerIdRanges;
+    2: i64 suggestVersion;
+    3: string stickerHash;
+    4: bool defaultDisplayOnKeyboard;
+    5: StickerResourceType stickerResourceType;
+    7: bool availableForPhotoEdit;
+    10: bool availableForCombinationSticker;
+}
+
+// Fields: linejs thrift.ts `StickerIdRange` L23862-L23873 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L23862-L23873).
+struct StickerIdRange {
+    1: i64 start;
+    2: i32 size;
+}
+
+// Fields: linejs thrift.ts `SticonSummary` L24097-L24113 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L24097-L24113).
+struct SticonSummary {
+    1: i64 suggestVersion;
+    2: bool availableForPhotoEdit;
+    3: SticonResourceType sticonResourceType;
 }
 
 // ---- Enums ----
@@ -1292,4 +1365,62 @@ enum PictureSource {
 enum ProfileType {
     DEFAULT = 1;
     MULTI_PROFILE = 2;
+}
+
+// Values: linejs thrift.ts `Ob1_EnumC12652p1` L622-L646 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L622-L646).
+// Name: CHRLINE-Thrift subs/Types.thrift `ShopErrorCode` L518-L542
+// (https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/Types.thrift#L518-L542).
+enum ShopErrorCode {
+    UNKNOWN = 0;
+    NONE = 1;
+    ILLEGAL_ARGUMENT = 16641;
+    NOT_FOUND = 16642;
+    NOT_AVAILABLE = 16643;
+    NOT_PAID_PRODUCT = 16644;
+    NOT_FREE_PRODUCT = 16645;
+    ALREADY_OWNED = 16646;
+    ERROR_WITH_CUSTOM_MESSAGE = 16647;
+    NOT_AVAILABLE_TO_RECIPIENT = 16648;
+    NOT_AVAILABLE_FOR_CHANNEL_ID = 16649;
+    NOT_SALE_FOR_COUNTRY = 16650;
+    NOT_SALES_PERIOD = 16651;
+    NOT_SALE_FOR_DEVICE = 16652;
+    NOT_SALE_FOR_VERSION = 16653;
+    ALREADY_EXPIRED = 16654;
+    LIMIT_EXCEEDED = 16655;
+    MISSING_CAPABILITY = 16656;
+    AUTHENTICATION_FAILED = 16897;
+    BALANCE_SHORTAGE = 17153;
+    INTERNAL_SERVER_ERROR = 20737;
+    SERVICE_IN_MAINTENANCE_MODE = 20738;
+    SERVICE_UNAVAILABLE = 20739;
+}
+
+// Values: linejs thrift.ts `StickerResourceType` L1831-L1840 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L1831-L1840).
+enum StickerResourceType {
+    STATIC = 1;
+    ANIMATION = 2;
+    SOUND = 3;
+    ANIMATION_SOUND = 4;
+    POPUP = 5;
+    POPUP_SOUND = 6;
+    NAME_TEXT = 7;
+    PER_STICKER_TEXT = 8;
+}
+
+// Values: linejs thrift.ts `Ob1_F1` L687-L690 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L687-L690).
+// Name: CHRLINE-Thrift subs/ShopService/ttypes.thrift `SticonResourceType` L25-L28
+// (https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ttypes.thrift#L25-L28).
+enum SticonResourceType {
+    STATIC = 1;
+    ANIMATION = 2;
+}
+
+// Values: linejs thrift.ts `Ob1_D0` L591-L595 (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L591-L595).
+// Name: CHRLINE-Thrift subs/ShopService/ttypes.thrift `ProductAvailability` L326-L330
+// (https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ttypes.thrift#L326-L330).
+enum ProductAvailability {
+    PURCHASE_ONLY = 0;
+    PURCHASE_OR_SUBSCRIPTION = 1;
+    SUBSCRIPTION_ONLY = 2;
 }

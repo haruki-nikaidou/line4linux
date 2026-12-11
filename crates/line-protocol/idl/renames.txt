@@ -7,6 +7,10 @@
 # has one; see the provenance comment of each type in types.thrift.
 # Format: `<linejs name> <our name>`.
 
+Ob1_D0 ProductAvailability
+Ob1_EnumC12652p1 ShopErrorCode
+Ob1_F1 SticonResourceType
+Ob1_P0 ProductTypeSummary
 P70_g AccessTokenRefreshErrorCode
 P70_k ReportRefreshedAccessTokenResponse
 Pb1_A6 PeerExtra

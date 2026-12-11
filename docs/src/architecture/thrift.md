@@ -182,7 +182,7 @@ pub struct MethodInfo { pub service: &'static str, pub name: &'static str,
 pub const METHODS: &[MethodInfo];                              // allow-list order
 pub fn find_method(endpoint: Endpoint, name: &str) -> Option<&'static MethodInfo>;
 pub fn call(endpoint: Endpoint, method: &str, args: &BTreeMap<i16, Value>) -> Bytes;  // escape hatch
-pub enum ServiceException { Talk(TalkException), SecondaryQrCode(…), AccessTokenRefresh(…) }
+pub enum ServiceException { Talk(TalkException), SecondaryQrCode(…), AccessTokenRefresh(…), Shop(ShopException) }
 impl ServiceException { pub fn from_value(kind: DeclaredException, v: &Value) -> Result<Self, DecodeError>; }
 ```
 
@@ -202,6 +202,7 @@ A typed call: `SyncArgs { request: Some(req) }.encode_call()`, then
 | `Auth`, `AuthRs` | `/AS4`, `/RS4` (`logoutV2`, `logoutZ`) | `TalkException` |
 | `SecondaryQrLogin`, `SecondaryQrLoginPermitNotice` | `/acct/lgn/sq/v1`, `/acct/lp/lgn/sq/v1` | `SecondaryQrCodeException` |
 | `TokenRefresh` | `/EXT/auth/tokenrefresh/v1` | `AccessTokenRefreshException` |
+| `Shop` | `/TSHOP4` | `ShopException` |
 
 A test checks that every row of `METHODS` declares its endpoint's exception.
 
@@ -221,6 +222,8 @@ A test checks that every row of `METHODS` declares its endpoint's exception.
   `checkQrCodeVerified`, `checkPinCodeVerified`.
 - AccessTokenRefreshService: `refresh`, `reportRefreshedAccessToken`.
 - AuthService: `logoutV2` (`/AS4`), `logoutZ` (`/RS4`).
+- ShopService (`/TSHOP4`): `getOwnedProductSummaries`
+  ([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)).
 - Extra type: `E2EEKeyChain` (decoded from the decrypted QR-login key chain).
 
 Choices where the sources disagree, recorded in the IDL comments: `QrCodeLoginV2Response`
@@ -228,9 +231,14 @@ field 10 is `metaData` ([line-api.md §3.2](../prepare/line-api.md#32-qr-login-f
 `createSession` takes no arguments (linejs and CHRLINE send none); `registerE2EEPublicKey`
 uses chrline.thrift's `1: reqSeq, 2: publicKey` instead of thrift.ts's artefact;
 `TMessageReadRange.ranges` is `map<string, list<TMessageReadRangeEntry>>` from chrline.thrift;
-some `set<i32>` / `map<i32, …>` fields use chrline.thrift's enum types (same wire type).
-Names without a readable upstream name are ours: `FullSyncRequestReason`, `ProfileType`,
-`ReportRefreshedAccessTokenResponse`, `CreateQrSessionResponse`.
+some `set<i32>` / `map<i32, …>` fields use chrline.thrift's enum types (same wire type);
+`getOwnedProductSummaries` takes linejs's argument ids 2–5 without its stray `1:
+LiffViewWithoutUserContextRequest`, and its result (`ProductSummaryList`) and exception from
+CHRLINE-Thrift, because linejs's are unresolved. `ProductSummary`, `ProductTypeSummary` and
+`StickerSummary` leave out the fields nothing reads (promotion, theme, name-text and popup-layer
+details); the decoder skips them. Names without a readable upstream name are ours:
+`FullSyncRequestReason`, `ProfileType`, `ReportRefreshedAccessTokenResponse`,
+`CreateQrSessionResponse`.
 
 ## Keeping the IDL current: `scripts/idl-diff`
 

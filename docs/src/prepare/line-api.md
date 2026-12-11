@@ -935,7 +935,7 @@ calling it, and none reports "API method not capable" for it (§4.10): **[UNVERI
 | `ProductSummary` | `1: string id, 11: string name, 21: i64 latestVersion, 25: ApplicationVersionRange, 32: bool grantedByDefault, 92: map<string,string> attributes, 93: ProductTypeSummary productTypeSummary, 94: i64 validUntil, 95: i32 validFor, 96: i64 installedTime, 97: ProductAvailability availability (PURCHASE_ONLY=0, PURCHASE_OR_SUBSCRIPTION=1, SUBSCRIPTION_ONLY=2), 98: string authorId, 99: bool canAutoDownload, 100: PromotionInfo` |
 | `ProductTypeSummary` (`Ob1_P0` in linejs, [L8020-L8024][lj-th-producttypesummary]) | `1: StickerSummary stickerSummary, 2: ThemeSummary themeSummary, 3: SticonSummary sticonSummary`; one is set per product |
 | `StickerSummary` | `1: list<StickerIdRange{1: i64 start, 2: i32 size}> stickerIdRanges, 2: i64 suggestVersion, 3: string stickerHash, 4: bool defaultDisplayOnKeyboard, 5: StickerResourceType stickerResourceType, 6: ImageTextProperty nameTextProperty, 7: bool availableForPhotoEdit, 8: PopupLayer (FOREGROUND=0, BACKGROUND=1), 9: StickerSize (NORMAL=0, BIG=1), 10: bool availableForCombinationSticker` ([L10562-L10630][lj-th-stickersummary]) |
-| `StickerResourceType` | `STATIC=1, ANIMATION=2, SOUND=3, ANIMATION_SOUND=4, POPUP=5, POPUP_SOUND=6` ([L2045-L2052][lj-th-stickerrestype]) |
+| `StickerResourceType` | `STATIC=1, ANIMATION=2, SOUND=3, ANIMATION_SOUND=4, POPUP=5, POPUP_SOUND=6` ([line.thrift L2045-L2052][lj-th-stickerrestype]); the APK-synced thrift.ts adds `NAME_TEXT=7, PER_STICKER_TEXT=8` ([thrift.ts L1831-L1840][lj-ts-stickerrestype]; also CHRLINE-Thrift) |
 | `SticonSummary` | `1: i64 suggestVersion, 2: bool availableForPhotoEdit, 3: SticonResourceType (STATIC=1, ANIMATION=2)` |
 | `ShopException` | `1: code, 2: string reason, 3: map<string,string> parameterMap`; codes `NOT_FOUND=16642`, `NOT_AVAILABLE=16643`, `ALREADY_EXPIRED=16654`, `AUTHENTICATION_FAILED=16897`, `INTERNAL_SERVER_ERROR=20737`, `SERVICE_IN_MAINTENANCE_MODE=20738`, `SERVICE_UNAVAILABLE=20739`, … ([L796-L820][lj-th-shopcodes], [L3334-L3338][lj-th-shopexception]) |
 
@@ -948,7 +948,10 @@ calling it, and none reports "API method not capable" for it (§4.10): **[UNVERI
   metadata is needed for stickers.
 - `STKOPT` from `stickerResourceType`: 1 → none, 2 → `A`, 3 → `S`, 4 → `AS`, 5 → `P`,
   6 → `PS`. beeper also sends `STKHASH` = `stickerHash` and `STKTXT` = the package name
-  ([send_message.go L305-L318][bl-stk-send]).
+  ([send_message.go L305-L318][bl-stk-send]). beeper rejects types 7 and 8; their stickers
+  carry per-user text (`STKOPT` `T` and `CT` on receive), so line4linux leaves them out of the
+  picker **[INFERENCE]**. line4linux sends `STKHASH` but leaves `STKTXT` unset; what the
+  official client puts there, and whether peers need it, is **[UNVERIFIED]**.
 - `validUntil == -1` means no expiry; beeper skips products whose `validUntil` has passed.
 - Emoji products carry no ids in the summary. beeper fetches
   `https://stickershop.line-scdn.net/sticonshop/v1/product/<id>/android/meta.json` and reads
@@ -1731,3 +1734,4 @@ All repository links are pinned to the commits listed in the status note.
 [bl-stk-pack]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/imagepack.go#L79-L254
 [bl-stk-send]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/send_message.go#L305-L318
 [bl-stk-recv]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/handlers/sticker.go#L23-L60
+[lj-ts-stickerrestype]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L1831-L1840

@@ -14,7 +14,7 @@ use thiserror::Error;
 use crate::entities::message::Message;
 use crate::entities::profile::Profile;
 use crate::event::DomainEvent;
-use crate::objects::content::{ContentType, Mention, Sticker, Sticon};
+use crate::objects::content::{ContentType, Mention, Sticker, StickerImage, StickerKind, Sticon};
 use crate::objects::e2ee::{E2eeState, PlaintextConsent};
 use crate::objects::id::{ChatId, ClientMsgId, MessageId, Mid, Timestamp};
 use crate::objects::send::SendState;
@@ -206,8 +206,10 @@ pub enum MediaSource {
     Sticker {
         /// `STKID`.
         sticker_id: String,
-        /// Animated PNG instead of the static image.
-        animated: bool,
+        /// `STKHASH`, when the message or package carries one.
+        hash: Option<String>,
+        /// Which image.
+        image: StickerImage,
     },
     /// The profile or group picture of a mid.
     Picture(Mid),
@@ -229,8 +231,10 @@ pub struct StickerPackage {
     pub version: Option<String>,
     /// Display name.
     pub name: String,
-    /// Whether the stickers are animated (`STKOPT = "A"` when sent).
-    pub animated: bool,
+    /// What the stickers show and play; sent as `STKOPT`.
+    pub kind: StickerKind,
+    /// `STKHASH`: the package's `stickerHash`.
+    pub hash: Option<String>,
     /// `STKID`s, in display order.
     pub stickers: Vec<String>,
 }
@@ -243,7 +247,17 @@ impl StickerPackage {
             sticker_id: sticker_id.to_owned(),
             version: self.version.clone(),
             text: None,
-            option: self.animated.then(|| "A".to_owned()),
+            option: self.kind.option().map(str::to_owned),
+            hash: self.hash.clone(),
+        }
+    }
+
+    /// The still image of `sticker_id` of this package, as the picker shows it.
+    pub fn still_image(&self, sticker_id: &str) -> MediaSource {
+        MediaSource::Sticker {
+            sticker_id: sticker_id.to_owned(),
+            hash: self.hash.clone(),
+            image: StickerImage::Still,
         }
     }
 }
