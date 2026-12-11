@@ -1,12 +1,13 @@
 # line-service engine contracts
 
 `line-service` is the daemon engine. It holds the engine's contracts, an in-memory fake for
-each of them, the real implementations as they land in M3 (the SQLCipher store
+each of them, the real implementations (the SQLCipher store
 [`SqlStore`](#sqlstore-the-sqlcipher-store), the Secret Service store
 [`KeyringSecretStore`](#keyringsecretstore-oo7), the `/SYNC4` long-poll and the
-[`SyncLoop`](#syncloop-the-sync-task) that drives it), and `DemoBackend`,
-a synthetic engine that lets `line-daemon --demo` and `line-gui` run end to end before the
-real engine exists.
+[`SyncLoop`](#syncloop-the-sync-task) that drives it, the key store, the send queue, media,
+history and the [picker](#picker-service-line_servicepicker)), the [`Engine`](#engine-line_serviceengine)
+that composes them into the daemon's `Backend`, and `DemoBackend`, a synthetic engine for
+`line-daemon --demo`.
 
 Dependencies: `line-core` (all view and domain types), [`line-api`](api.md) (`ApiError`,
 `ReqSeqSource`, `TalkApi::sync` and `get_last_op_revision`, `RetryPolicy`), `line-protocol`
@@ -85,19 +86,24 @@ Every type comes from [`line_core::app`](core.md#app-facing-view-types-line_core
   `Unsupported` for what an implementation cannot do.
 - `fetch_media` returns an absolute path to a complete file that is never rewritten in
   place (media crosses IPC as paths).
-- `picker` lists the sticker packages and emoji products the user can send from; their images
+- `picker` lists the sticker packages and emoji products the user can send from, plus
+  `recent_used` (stickers we sent, newest first) and `recent_received` (stickers of the newest
+  sticker messages from others, distinct), each at most `RECENT_STICKERS` (24); their images
   come through `fetch_media` (`MediaSource::Sticker`, `MediaSource::Sticon`). The data source
   is ShopService `getOwnedProductSummaries`, mapped by
-  [`line_api::shop`](api.md#owned-sticker-and-emoji-products-line_apishop). Migration
-  `0003_owned_stickers.sql` gives the cache: `sticker_package` (now with `kind`, `hash` and
-  `valid_until`), `emoji_package` and `recent_sticker`, plus the `message_stickers` index for
-  recently received stickers.
+  [`line_api::shop`](api.md#owned-sticker-and-emoji-products-line_apishop), cached by
+  [`StickerRepo`](#storage-repositories-line_servicestore) (migration
+  `0003_owned_stickers.sql`: `sticker_package` with `kind`, `hash` and `valid_until`,
+  `emoji_package`, `recent_sticker`, and the `message_stickers` index) and refreshed by the
+  [picker service](#picker-service-line_servicepicker). `AppEvent::PickerUpdated` tells a shown
+  picker to ask again (after a refresh, and after a sticker was sent).
 - `set_settings` first runs `validate_settings`: `font_size` must lie in `FONT_SIZES`
   (14–20), and the device type's pinned identity profile with `identity` applied
   (`IdentityProfile::with_override`) must pass `IdentityProfile::validate`, so the client
   never claims values no official client sends. Otherwise it fails with `Invalid` and stores
-  nothing. The stored settings outlive GUI connections and sessions. A real engine applies
-  `device` at the next login and `identity` from the next request or login; the daemon, not
+  nothing. The stored settings outlive GUI connections and sessions. The engine applies
+  `device` and `identity` at the next login; a resumed session keeps the device type it logged
+  in as (stored in the `session` item) with the current identity override. The daemon, not
   the Backend, applies `autostart` to the daemon unit or the XDG autostart entry
   ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
 
@@ -141,7 +147,7 @@ until `set_display_name` names the account, `<表示名>` is the account id. Pay
 JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store)),
 the `e2ee-self` payload is the keychain JSON of the
 [E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee); the `session` payload
-belongs to the login issue.
+is [`SessionPayload`](#engine-line_serviceengine).
 
 **Finding the account at start-up.** The database is encrypted with the account's `db-key`,
 so the account id cannot be read from it. The keyring is the only record of it:
@@ -209,7 +215,7 @@ The repositories follow the schema sketch in
 [linux-platform.md §4.6](../prepare/linux-platform.md#46-schema-sketch-migration-0001_initsql-proposal).
 A store value is bound to one local account; each method is atomic and may run
 concurrently with the others. `Store` is implemented for every type that implements all
-nine traits.
+ten traits.
 
 | Trait | Methods |
 |---|---|
@@ -222,6 +228,7 @@ nine traits.
 | `MediaKeyRepo` | `put_media_key(MessageId, &Secret32)` (replaces an earlier key), `media_key(MessageId) → Option<Secret32>` |
 | `E2eeRepo` | `peer_key`, `put_peer_key`, `tofu_key`, `record_key_change`, `group_key`, `put_group_key`, `next_nonce`, `check_replay → ReplayCheck`, `prune_replay` (see [E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee)) |
 | `MediaRepo` | `attachment`, `upsert_attachment`, `touch_cache`, `cache_total`, `oldest_cache_entry`, `remove_cache_entry` (see [Media pipeline](#media-pipeline-and-cache-line_servicemedia)) |
+| `StickerRepo` | `replace_sticker_packages(Vec<(StickerPackage, Option<Timestamp>)>, at)`, `replace_emoji_packages`, `record_sticker_use(&Sticker, at)`, `picker(now) → PickerCatalog` |
 
 `Upsert` is `Inserted | Updated | Unchanged`. `StoreError` is `NotFound`,
 `ReqSeqExhausted(counter)` or `Backend(String)`; it maps to `AppError::NotFound` or
@@ -266,6 +273,14 @@ Invariants:
   messages by message id, written when such a message is opened or sent and read when its
   media is fetched ([e2ee.md §10](../prepare/e2ee.md)). They have no foreign key, because the
   receive pipeline writes one before the message row exists, and `remove_chat` leaves them.
+- **Owned products and recent stickers.** A replace keeps the given order and drops the
+  packages not given; `picker(now)` leaves out packages whose `valid_until` is at or before
+  `now` (`None` never expires). `record_sticker_use` keeps one entry per package and sticker
+  id, the newest use first, at most `RECENT_STICKERS`. `recent_received` takes the stickers of
+  the newest 200 sticker messages (content type 7) from others that are not unsent, distinct,
+  newest first, at most `RECENT_STICKERS`; it is empty while no profile is stored. The
+  contract tests (`contract_sticker`, both stores) cover order, expiry, replacement, a reused
+  sticker moving to the front, the received-sticker filter and both limits.
 
 ### `StoreReqSeq`: `reqSeq` for `line-api`
 
@@ -311,6 +326,7 @@ impl SqlStore {                                        // Clone shares the pools
     pub async fn open(path: &Path, key: &DbKey, account: &AccountId) -> Result<SqlStore, OpenError>;
     pub async fn close(&self);
     pub async fn destroy(self) -> std::io::Result<()>;   // close, delete the files (logout)
+    pub fn remove_files(path: &Path) -> std::io::Result<()>;   // a database no store has open
 }
 impl AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo for SqlStore
 ```
@@ -340,8 +356,8 @@ and re-sync.
   (`e2ee_peer_key.first_seen_at`, `e2ee_tofu_key`), the per-chat v2 nonce counter
   (`e2ee_nonce_counter`, never removed with its chat), per-chat capability and plaintext
   consent (`chat_e2ee`), the replay set (`e2ee_replay`), sticker packages and settings
-  (`kv`). Unsent messages keep their row with `unsent_at`. Applied migrations are never
-  edited.
+  (`kv`). Unsent messages keep their row with `unsent_at`. `0004_profile_region.sql` adds
+  `profile.region_code`. Applied migrations are never edited.
 - **Queries** are compile-time checked (`query!`), with the offline data committed in
   `.sqlx/`; `scripts/sqlx-prepare` regenerates it from a throwaway unencrypted database
   built from the migrations, and `scripts/sqlx-prepare --check` verifies it. The two search
@@ -1284,3 +1300,130 @@ mocked-server over TLS: sealed image, video, audio and file round trips are byte
 `NotFound`, a sticker and a picture come from the CDN once each, and the plain flow
 (`flow` is `Plain` after `set_media_flow(IMAGE, V1)`) uploads to `talk/m/<id>` and fetches
 back the same bytes.
+
+## Picker service (`line_service::picker`)
+
+```rust,ignore
+pub const PICKER_REFRESH_INTERVAL: Duration = Duration::from_secs(3600);
+impl<A: ShopApi, C: CdnClient, S: Store + Clone> PickerService<A, C, S> {   // Clone shares it
+    pub fn new(api: A, cdn_client: C, cdn: Cdn, store: S, limiter: RateLimiter,
+               events: broadcast::Sender<AppEvent>, fatal: mpsc::UnboundedSender<ApiError>) -> Self;
+    pub async fn catalog(&self) -> Result<PickerCatalog, AppError>;   // StickerRepo::picker(now)
+    pub fn refresh(&self);                                           // background refresh unless one runs
+    pub async fn refresh_now(&self);                                 // the refresh itself
+    pub fn stop(&self);                                              // aborts a background refresh
+}
+```
+
+- **When.** After a login (not after a resume), on `NOTIFIED_UPDATE_PURCHASES` (47), and when
+  `catalog` (every `GetPicker`) finds that no refresh runs and the last one began
+  `PICKER_REFRESH_INTERVAL` ago or never (tokio clock). At most one refresh runs.
+- **Owned products.** For `stickershop`, then `sticonshop`: `getOwnedProductSummaries` pages
+  from offset 0 by the page length until a page is empty, `totalSize` is reached or missing,
+  in the profile's `regionCode` (`Locale { "ja", country }`). Each page takes a limiter token.
+  A failed page keeps that shop's stored products; `LoggedOut` (not `NoSession`) and
+  `MustUpgrade` also go to `fatal`, which ends the session. `Retryable(Later)` and
+  `NotCapable` are logged at info level, other errors as warnings, never with values.
+- **Mapping.** Sticker summaries through `line_api::shop::sticker_package` (`validUntil` `-1`
+  is `None`). Each emoji product's ids are the `orders` of its CDN `meta.json`
+  (`Cdn::sticon_meta`, one limiter token each); a product whose `meta.json` fails or does not
+  parse is left out. Whatever was replaced emits `AppEvent::PickerUpdated`.
+
+Tests (`picker::tests`, `Limited<FakeLineApi>`, `FakeStore`, `FakeObs` as the CDN): 1001
+packages come in two pages in the profile's country; `Retryable(Later)` from the emoji shop
+keeps the stored emoji and still replaces the stickers; emoji ids come from `meta.json` and a
+failing product is left out; `catalog` twice within an hour refreshes once (paused clock).
+
+## Engine (`line_service::engine`)
+
+`Engine` is the real `Backend`: `line-daemon` serves it unless it runs with `--demo`.
+
+```rust,ignore
+pub enum Network { Line, Custom { host: String, ca_pem: String } }   // Custom: one host for LEGY, OBS, CDN
+pub struct EngineConfig {
+    pub data_dir: PathBuf,        // $XDG_DATA_HOME/line4linux; the database is data_dir/line4linux.db
+    pub cache_dir: PathBuf,       // $XDG_CACHE_HOME/line4linux: the media cache
+    pub network: Network,
+    pub secrets: KeyringSecretStore,
+    pub device_names: DeviceNames,
+}
+impl EngineConfig { pub fn new(data_dir: PathBuf, cache_dir: PathBuf) -> Self; }   // Line, session bus, detected names
+impl Engine {                                            // Clone shares it
+    pub async fn start(config: EngineConfig) -> Engine;  // never fails; problems are logged and shown as state
+    pub async fn shutdown(&self);                        // stops login and session, closes the database
+}
+impl Backend for Engine { /* … */ }
+
+pub struct SessionPayload {                     // the `session` keyring item, UTF-8 JSON
+    pub device: DeviceKind,                     // the device type the session logged in as
+    pub mid: Mid,
+    pub certificate: Option<Redacted<String>>,  // qrCert: skips the PIN at the next login
+    pub tokens: Option<SessionTokens>,          // None once the session ended
+}
+pub struct SessionTokens { pub access_token, pub refresh_token: Redacted<String>,
+                           pub refresh_at: Option<Timestamp>, pub retry: Option<StoredRetryPolicy> }
+```
+
+**Account and start-up.** The local account is the first `db-key` item
+(`accounts(SecretKind::DbKey)`; more than one is logged). With a ready keyring `start` loads it
+at once: `DbKey::load_or_create`, `SqlStore::open`, the settings, the `session` item. With
+tokens and a stored profile the session resumes (`LoggedIn`, sync from the stored cursor);
+otherwise the state is `LoggedOut`. Without a ready keyring a watcher waits for
+`wait_unlocked` (no provider: it stops), and `unlock_keyring` or `start_login` load the
+account once the keyring is ready, emitting `Keyring(Ready)` and a resumed `Session`. A
+database that does not open is logged; the engine stays `LoggedOut`. Settings live in memory
+until a database is open, then in it; a new database gets the in-memory settings.
+
+**Login** (`start_login`) checks the keyring (`NoSecretService`, `KeyringLocked`) and the
+session (`LoginState`, `UpgradeRequired`), builds a client for the settings' device type and
+identity, and runs `LineClient`'s QR + PIN steps as `LoginStep` events, with the stored
+certificate when its device type matches (the PIN is then skipped). At `Persist`, before the
+login continues: the open account is reused when its stored mid is unset or the same;
+otherwise the old database and keyring items are deleted and a new account (`AccountId`,
+`db-key`, database) is created. Then the `session` item and `e2ee-self` (the handed-over
+keychain, or deleted without one) are written; a keyring failure ends the login as
+`NoSecretService`, `KeyringLocked` or `Network`. A login without a refresh token stores no
+tokens (the session ends with the daemon). At `Done` the profile is stored, the keyring items
+are relabelled with the display name, the session's runtime starts, `LoginStep::Done` and
+`Session(LoggedIn)` are emitted and the picker refreshes. An error ends the attempt with
+`ApiError::login_failure` (`UpgradeRequired` makes the session `UpgradeRequired`), after
+forgetting tokens stored by that attempt; `cancel_login` forgets them too. Steps of a
+cancelled attempt are dropped.
+
+**Runtime.** One per session: a `RateLimiter` with `Limited<Arc<LineClient>>`, the key store
+(handed-over keychain, or `KeyStore::load` from `e2ee-self` on resume), media, the send queue
+(started, so the outbox recovers), history, the picker and the sync loop (`LongPollSource`)
+with the engine's `SyncHandler`. The handler refreshes the picker on 47, decodes through
+`OperationDecoder`, runs resyncs through `Resyncer`, and publishes stored events as
+`AppEvent::Domain` followed by the `ChatListUpdated` rows they touch (distinct, first-seen
+order); `ProfileUpdated` also replaces `me` in the session state. A supervisor ends the
+session on the first of: the sync loop stopping with a logout other than `NoSession`
+(`Kicked { reason.kick_reason() }`) or `MustUpgrade` (`UpgradeRequired`); the proactive token
+refresh stopping the same way; a session-ending `ApiError` of a command or the picker.
+Token changes reach the `session` item through the client's `SessionSink`, written while the
+session slot is locked.
+
+**Session end** (`Kicked`, `UpgradeRequired`): the runtime stops (sync loop awaited, send queue
+stopped, client session cleared), the tokens are removed from the `session` item (the
+certificate stays), and `Session(..)` then `Sync(Idle)` are emitted. The database stays open.
+
+**Commands.**
+
+| Command | Engine |
+|---|---|
+| `snapshot` | session, keyring state, sync state, `demo: false`, the last login step, settings; chat list and outbox while logged in |
+| `list_chats`, `get_contacts`, `search` | the store (`NotLoggedIn` without a session) |
+| `get_chat` | the stored group or room; `Ok(None)` for a known 1:1 chat, else `NotFound` |
+| `load_history` | known chat, then `HistoryLoader::load` |
+| `send`, `retry_send`, `discard_send`, `set_plaintext_consent` | the send queue |
+| `mark_read` | the message must be in the chat; no RPC when our marker is already there; else `sendChatChecked` with a fresh `reqSeq`, the marker, `Read` and the chat row |
+| `react`, `unreact` | `react` / `cancelReaction`, then the stored reaction and `ReactionChanged` |
+| `unsend` | our own message only (`Invalid`), a no-op when unsent; `unsendMessage`, then `mark_unsent`, `MessageUnsent` and the row |
+| `fetch_media` | `MediaService::fetch` |
+| `picker` | `PickerService::catalog` |
+| `logout` | needs a ready keyring (checked first); stops the runtime, `logoutV2` / `logoutZ` (errors logged), wipes the media cache, destroys the database, deletes the keyring items, then `Session(LoggedOut)` and `Sync(Idle)` |
+| `unlock_keyring` | `unlock`; `Keyring(..)` when the state changed, and the account loads once ready |
+| `settings`, `set_settings` | memory, and the database when one is open; `Settings(..)` |
+
+Login finish, session end, logout, keyring-ready and shutdown are serialized. Tests: the
+daemon's end-to-end tests ([testing.md](testing.md#layer-2-mocked-server)).

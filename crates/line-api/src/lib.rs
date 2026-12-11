@@ -12,8 +12,8 @@
 //!   token lifecycle of [`token`] ([`SessionSink`], [`RefreshSchedule`], the proactive
 //!   refresh).
 //! - [`ObsSession`]: OBS media with the plain → encrypted OBS token fallback.
-//! - [`shop`]: owned sticker and emoji products (`getOwnedProductSummaries`) as picker
-//!   packages.
+//! - [`ShopApi`] and [`shop`]: owned sticker and emoji products (`getOwnedProductSummaries`)
+//!   as picker packages.
 //! - [`ReqSeqSource`] / [`ReqSeq`]: persisted, never reused request sequence numbers.
 //! - [`fake::FakeLineApi`]: scripted in-memory implementation of the traits.
 //!
@@ -41,6 +41,7 @@ pub use error::{
 };
 pub use obs::{MediaError, ObsSession, ObsTokenSource};
 pub use req_seq::{MemoryReqSeqSource, ReqSeq, ReqSeqExhausted, ReqSeqSource};
+pub use shop::{OWNED_PAGE_SIZE, ShopApi};
 pub use talk::{ChatMids, MessageAnchor, TalkApi};
 pub use token::{RefreshSchedule, SessionSink};
 

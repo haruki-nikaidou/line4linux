@@ -861,6 +861,16 @@ where
                 .await?;
         }
         self.store.upsert_message(message.clone()).await?;
+        if let OutgoingContent::Sticker(sticker) = &outgoing.content {
+            match self
+                .store
+                .record_sticker_use(sticker, message.created_at)
+                .await
+            {
+                Ok(()) => self.emit(AppEvent::PickerUpdated),
+                Err(error) => warn!(%error, "send queue: recording the recent sticker failed"),
+            }
+        }
         let stored = self.store.message(message_id).await?.unwrap_or(message);
         self.transition(id, SendState::Sent { id: message_id })
             .await?;

@@ -7,7 +7,7 @@
 //! 119 refresh-once, 8 logged out) and §3.3 (statuses). Contract:
 //! docs/src/architecture/api.md and docs/src/architecture/errors.md.
 
-use line_core::{AppError, KickReason};
+use line_core::{AppError, KickReason, LoginFailure};
 use line_protocol::idl::{
     AccessTokenRefreshErrorCode, AccessTokenRefreshException, ErrorCode, SecondaryQrCodeErrorCode,
     SecondaryQrCodeException, ServiceException, ShopErrorCode, ShopException, TalkException,
@@ -462,6 +462,25 @@ impl From<ApiError> for AppError {
     }
 }
 
+impl ApiError {
+    /// The login-step column of the `ApiError` → user-visible state table
+    /// (`docs/src/architecture/api.md`): why a login attempt that failed with this error
+    /// ended.
+    pub fn login_failure(&self) -> LoginFailure {
+        match self {
+            ApiError::MustUpgrade => LoginFailure::UpgradeRequired,
+            ApiError::LoginExpired => LoginFailure::Timeout,
+            ApiError::LoginRejected { code: Some(code) } => {
+                LoginFailure::QrRejected { code: code.0 }
+            }
+            ApiError::InvalidRequest { code: Some(code) } => {
+                LoginFailure::Rejected { code: code.0 }
+            }
+            _ => LoginFailure::Network,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,5 +512,33 @@ mod tests {
             shop(ShopErrorCode::NOT_FOUND, ""),
             ApiError::InvalidRequest { code: None }
         );
+    }
+
+    #[test]
+    fn login_failures_follow_the_state_table() {
+        let cases = [
+            (ApiError::MustUpgrade, LoginFailure::UpgradeRequired),
+            (ApiError::LoginExpired, LoginFailure::Timeout),
+            (
+                ApiError::LoginRejected {
+                    code: Some(SecondaryQrCodeErrorCode(3)),
+                },
+                LoginFailure::QrRejected { code: 3 },
+            ),
+            (
+                ApiError::InvalidRequest {
+                    code: Some(ErrorCode(20)),
+                },
+                LoginFailure::Rejected { code: 20 },
+            ),
+            (
+                ApiError::LoginRejected { code: None },
+                LoginFailure::Network,
+            ),
+            (ApiError::Retryable(Retry::Later), LoginFailure::Network),
+        ];
+        for (error, failure) in cases {
+            assert_eq!(error.login_failure(), failure, "{error:?}");
+        }
     }
 }

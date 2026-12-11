@@ -37,4 +37,4 @@ pub use server::{
 /// Protocol version exchanged in `Hello` / `Welcome`. Bump it on any change to the encoded
 /// form of [`Frame`] or of a type it carries: postcard is not self-describing, so GUI and
 /// daemon must agree exactly.
-pub const PROTO_VERSION: u32 = 8;
+pub const PROTO_VERSION: u32 = 9;

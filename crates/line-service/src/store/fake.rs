@@ -4,17 +4,19 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use line_core::{
-    Chat, ChatEncryption, ChatId, ChatKind, ChatListEntry, ClientMsgId, Contact, DomainEvent,
-    GroupExtra, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage, HistoryRequest, KeyFingerprint,
-    MembershipChange, Message, MessageId, Mid, OutboxEntry, PlaintextConsent, Profile, Reaction,
-    ReactionKind, ReadMarker, SearchHit, SearchQuery, SendState, Settings, Timestamp,
+    Chat, ChatEncryption, ChatId, ChatKind, ChatListEntry, ClientMsgId, Contact, ContentType,
+    DomainEvent, EmojiPackage, GroupExtra, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage,
+    HistoryRequest, KeyFingerprint, MembershipChange, Message, MessageId, Mid, OutboxEntry,
+    PickerCatalog, PlaintextConsent, Profile, RECENT_STICKERS, Reaction, ReactionKind, ReadMarker,
+    SearchHit, SearchQuery, SendState, Settings, Sticker, StickerPackage, Timestamp,
 };
 use line_protocol::e2ee::{KeyId, Secret32};
 
+use super::sticker::{RECEIVED_SCAN, distinct_recent};
 use super::{
     AccountRepo, AttachmentRecord, CacheKind, ChatRepo, ContactRepo, E2eeRepo, MediaKeyRepo,
-    MediaRepo, MessageRepo, OutboxRepo, ReplayCheck, StoreError, SyncChange, SyncRepo, Upsert,
-    preview, search_hit,
+    MediaRepo, MessageRepo, OutboxRepo, ReplayCheck, StickerRepo, StoreError, SyncChange, SyncRepo,
+    Upsert, preview, search_hit,
 };
 use crate::sync::SyncCursor;
 
@@ -44,6 +46,10 @@ struct Inner {
     attachments: BTreeMap<MessageId, AttachmentRecord>,
     /// `media_cache`: path → (bytes, last access).
     media_cache: BTreeMap<String, (u64, Timestamp)>,
+    sticker_packages: Vec<(StickerPackage, Option<Timestamp>)>,
+    emoji_packages: Vec<(EmojiPackage, Option<Timestamp>)>,
+    /// `recent_sticker`: newest first, one per `(package_id, sticker_id)`.
+    recent_stickers: Vec<(Sticker, Timestamp)>,
 }
 
 /// An in-memory store that follows every repository contract of [`Store`](super::Store).
@@ -789,12 +795,88 @@ impl MediaRepo for FakeStore {
     }
 }
 
+/// Whether a package stored with `valid_until` is still owned at `now`.
+fn unexpired(valid_until: Option<Timestamp>, now: Timestamp) -> bool {
+    valid_until.is_none_or(|until| until > now)
+}
+
+impl StickerRepo for FakeStore {
+    async fn replace_sticker_packages(
+        &self,
+        packages: Vec<(StickerPackage, Option<Timestamp>)>,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock().sticker_packages = packages;
+        Ok(())
+    }
+
+    async fn replace_emoji_packages(
+        &self,
+        packages: Vec<(EmojiPackage, Option<Timestamp>)>,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock().emoji_packages = packages;
+        Ok(())
+    }
+
+    async fn record_sticker_use(&self, sticker: &Sticker, at: Timestamp) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        let recent = &mut inner.recent_stickers;
+        recent.retain(|(s, _)| {
+            (&s.package_id, &s.sticker_id) != (&sticker.package_id, &sticker.sticker_id)
+        });
+        let at_or_after = recent.partition_point(|(_, used)| *used > at);
+        recent.insert(at_or_after, (sticker.clone(), at));
+        recent.truncate(RECENT_STICKERS);
+        Ok(())
+    }
+
+    async fn picker(&self, now: Timestamp) -> Result<PickerCatalog, StoreError> {
+        let inner = self.lock();
+        let mut received: Vec<&Message> = match inner.me() {
+            Some(me) => inner
+                .messages
+                .values()
+                .filter(|m| m.content_type == ContentType::Sticker && m.from != *me && !m.unsent)
+                .collect(),
+            None => Vec::new(),
+        };
+        received.sort_by_key(|m| std::cmp::Reverse((m.created_at, m.id)));
+        received.truncate(usize::try_from(RECEIVED_SCAN).unwrap_or(usize::MAX));
+        Ok(PickerCatalog {
+            stickers: inner
+                .sticker_packages
+                .iter()
+                .filter(|(_, until)| unexpired(*until, now))
+                .map(|(package, _)| package.clone())
+                .collect(),
+            emojis: inner
+                .emoji_packages
+                .iter()
+                .filter(|(_, until)| unexpired(*until, now))
+                .map(|(package, _)| package.clone())
+                .collect(),
+            recent_used: inner
+                .recent_stickers
+                .iter()
+                .map(|(sticker, _)| sticker.clone())
+                .collect(),
+            recent_received: distinct_recent(
+                received
+                    .into_iter()
+                    .filter_map(|m| m.metadata.sticker().ok().flatten()),
+            ),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::contract::{TestStore, store_contract_tests};
     use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
     use crate::store::contract_media::media_contract_tests;
+    use crate::store::contract_sticker::sticker_contract_tests;
 
     impl TestStore for FakeStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -820,4 +902,5 @@ mod tests {
     store_contract_tests!(open);
     e2ee_contract_tests!(open);
     media_contract_tests!(open);
+    sticker_contract_tests!(open);
 }

@@ -777,7 +777,8 @@ async fn membership(
 
 async fn load_profile(conn: &mut SqliteConnection) -> Result<Option<Profile>, StoreError> {
     let row = sqlx::query!(
-        "SELECT mid, display_name, status_message, picture_path FROM profile WHERE id = 1"
+        "SELECT mid, display_name, status_message, picture_path, region_code
+         FROM profile WHERE id = 1"
     )
     .fetch_optional(&mut *conn)
     .await
@@ -788,6 +789,7 @@ async fn load_profile(conn: &mut SqliteConnection) -> Result<Option<Profile>, St
             display_name: row.display_name,
             status_message: row.status_message,
             picture_path: row.picture_path,
+            region_code: row.region_code,
         })
     })
     .transpose()
@@ -796,15 +798,17 @@ async fn load_profile(conn: &mut SqliteConnection) -> Result<Option<Profile>, St
 async fn store_profile(conn: &mut SqliteConnection, profile: &Profile) -> Result<(), StoreError> {
     let me = profile.mid.as_str();
     sqlx::query!(
-        "INSERT INTO profile (id, mid, display_name, status_message, picture_path)
-         VALUES (1, ?1, ?2, ?3, ?4)
+        "INSERT INTO profile (id, mid, display_name, status_message, picture_path, region_code)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5)
          ON CONFLICT (id) DO UPDATE SET
              mid = excluded.mid, display_name = excluded.display_name,
-             status_message = excluded.status_message, picture_path = excluded.picture_path",
+             status_message = excluded.status_message, picture_path = excluded.picture_path,
+             region_code = excluded.region_code",
         me,
         profile.display_name,
         profile.status_message,
-        profile.picture_path
+        profile.picture_path,
+        profile.region_code
     )
     .execute(&mut *conn)
     .await
@@ -1504,6 +1508,7 @@ mod tests {
     use crate::store::contract::{TestStore, store_contract_tests};
     use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
     use crate::store::contract_media::media_contract_tests;
+    use crate::store::contract_sticker::sticker_contract_tests;
 
     impl TestStore for SqlStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -1557,4 +1562,5 @@ mod tests {
     store_contract_tests!(open);
     e2ee_contract_tests!(open);
     media_contract_tests!(open);
+    sticker_contract_tests!(open);
 }

@@ -25,6 +25,7 @@ pub(super) fn profile(profile: idl::Profile) -> Result<Profile, ApiError> {
         display_name: profile.display_name.unwrap_or_default(),
         status_message: profile.status_message,
         picture_path: profile.picture_path,
+        region_code: profile.region_code.filter(|c| !c.is_empty()),
     })
 }
 

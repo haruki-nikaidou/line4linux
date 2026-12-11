@@ -25,6 +25,7 @@ fn profile() -> Profile {
         display_name: "デモ".into(),
         status_message: None,
         picture_path: None,
+        region_code: None,
     }
 }
 

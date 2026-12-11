@@ -201,6 +201,7 @@ fn snapshot(preview: NotificationPreview) -> Snapshot {
                     display_name: "自分".to_owned(),
                     status_message: None,
                     picture_path: None,
+                    region_code: None,
                 },
             },
             ..DaemonState::default()

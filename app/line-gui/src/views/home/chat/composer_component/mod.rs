@@ -55,6 +55,7 @@ use gpui_component::{
 };
 use line_core::{
     ChatId, ClientMsgId, DEFAULT_FONT_SIZE, EnterKey, Mid, Outgoing, OutgoingContent, Settings,
+    Sticker,
 };
 use line_ipc::{Request, Response};
 use tracing::{debug, warn};
@@ -226,6 +227,8 @@ impl ComposerView {
             self.font_size = font_size;
             self.picker.remeasure();
         }
+        let generation = self.store.read(cx).picker_generation();
+        self.picker_updated(generation, cx);
         let selected = self
             .store
             .read(cx)
@@ -447,23 +450,9 @@ impl ComposerView {
         cx.notify();
     }
 
-    /// Sends a sticker of sticker package `package` at once.
-    fn send_sticker(
-        &mut self,
-        package: usize,
-        sticker_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Sends `sticker` at once.
+    fn send_sticker(&mut self, sticker: Sticker, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.chat.clone().filter(|_| self.online()) else {
-            return;
-        };
-        let Some(sticker) = self
-            .picker
-            .catalog()
-            .and_then(|catalog| catalog.stickers.get(package))
-            .map(|package| package.sticker(sticker_id))
-        else {
             return;
         };
         let reply_to = self.store.read(cx).reply_target(&chat);
@@ -762,6 +751,7 @@ mod tests {
                         display_name: "自分".into(),
                         status_message: None,
                         picture_path: None,
+                        region_code: None,
                     },
                 },
                 ..DaemonState::default()

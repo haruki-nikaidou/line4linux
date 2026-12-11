@@ -15,7 +15,8 @@ X11), and the UI is Japanese only. Status: the research is done
 (`docs/src/prepare/`). Milestone M1 (issue #1) is done: every crate boundary has a
 contract page in `docs/src/architecture/` and an in-memory fake, and `line-daemon --demo`
 serves synthetic data to `line-gui`. Milestone M2 (issue #2) is done: every MVP user journey
-of the UI works against `line-daemon --demo`. The real engine (M3) is next.
+of the UI works against `line-daemon --demo`. Milestone M3 (issue #3) is done: `line-daemon`
+serves the real engine, proven end to end against `mocked-server`; M4 (live account) is next.
 
 ## Read before you write code
 

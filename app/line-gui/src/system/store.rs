@@ -139,6 +139,8 @@ pub struct Store {
     /// Our E2EE key changed on another device during this session (`OwnKeyChanged`): the
     /// banner asks the user to log in again.
     own_key_changed: bool,
+    /// Counts `AppEvent::PickerUpdated`: a shown picker reloads its catalog when it changes.
+    picker_generation: u64,
 }
 
 impl EventEmitter<RaiseWindow> for Store {}
@@ -190,6 +192,11 @@ impl Store {
     /// sealed messages cannot be opened until the user logs in again.
     pub fn own_key_changed(&self) -> bool {
         self.own_key_changed
+    }
+
+    /// How often the owned sticker and emoji products were refreshed in this GUI run.
+    pub fn picker_generation(&self) -> u64 {
+        self.picker_generation
     }
 
     /// Closes the settings screen and drops the re-login notice when the session ends.
@@ -328,6 +335,7 @@ impl Store {
                 }
             }
             AppEvent::Settings(settings) => self.settings = settings,
+            AppEvent::PickerUpdated => self.picker_generation += 1,
             AppEvent::Outbox(entry) => {
                 let id = entry.outgoing.client_msg_id;
                 match self
@@ -855,6 +863,7 @@ mod tests {
             display_name: "自分".to_owned(),
             status_message: None,
             picture_path: None,
+            region_code: None,
         }
     }
 

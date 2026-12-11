@@ -261,6 +261,7 @@ mod tests {
             display_name: "デモ".into(),
             status_message: None,
             picture_path: None,
+            region_code: None,
         };
         let done = LoginStep::Done { me: me.clone() };
         assert_eq!(screen(&running, Some(&done), &ready()), Screen::Done);

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM emoji_package",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "e27b835ba92254ab936c6d22d29c171be0c6f1444e589f8de133dbe66b59b4c4"
+}

@@ -676,6 +676,12 @@ pub const STICKERS: &str = "スタンプ";
 /// Emoji tab of the panel, and the label of an emoji whose image is not loaded.
 pub const EMOJI: &str = "絵文字";
 
+/// The stickers tab's first section: stickers we sent lately.
+pub const RECENT_USED_STICKERS: &str = "最近使ったスタンプ";
+
+/// The stickers tab's section of stickers others sent us lately.
+pub const RECENT_RECEIVED_STICKERS: &str = "最近受け取ったスタンプ";
+
 /// The daemon could not list stickers and emoji.
 pub const PICKER_FAILED: &str = "スタンプと絵文字を読み込めませんでした";
 

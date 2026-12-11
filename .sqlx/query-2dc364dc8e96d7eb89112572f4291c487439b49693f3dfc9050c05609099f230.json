@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO profile (id, mid, display_name, status_message, picture_path, region_code)\n         VALUES (1, ?1, ?2, ?3, ?4, ?5)\n         ON CONFLICT (id) DO UPDATE SET\n             mid = excluded.mid, display_name = excluded.display_name,\n             status_message = excluded.status_message, picture_path = excluded.picture_path,\n             region_code = excluded.region_code",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "2dc364dc8e96d7eb89112572f4291c487439b49693f3dfc9050c05609099f230"
+}

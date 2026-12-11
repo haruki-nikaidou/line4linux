@@ -4419,14 +4419,18 @@ name = "line-daemon"
 version = "0.0.1-alpha1"
 dependencies = [
  "anyhow",
+ "bytes",
  "clap",
  "dirs 7.0.0",
  "futures",
  "ksni",
  "libc",
+ "line-api",
  "line-core",
  "line-ipc",
+ "line-protocol",
  "line-service",
+ "mocked-server",
  "sd-notify",
  "tempfile",
  "tokio",

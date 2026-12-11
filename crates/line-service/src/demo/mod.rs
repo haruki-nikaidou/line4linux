@@ -33,8 +33,8 @@ use crate::secret::{
     AccountId, FakeSecretStore, Secret, SecretError, SecretKind, SecretStore, delete_account,
 };
 use crate::store::{
-    AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, SyncChange, SyncRepo,
-    Upsert,
+    AccountRepo, ChatRepo, ContactRepo, FakeStore, MessageRepo, OutboxRepo, StickerRepo,
+    SyncChange, SyncRepo, Upsert,
 };
 use crate::sync::SyncCursor;
 
@@ -131,7 +131,6 @@ struct Shared {
     me: Profile,
     peer_chats: Vec<ChatId>,
     group_chats: Vec<ChatId>,
-    picker: PickerCatalog,
     events: broadcast::Sender<AppEvent>,
     state: Mutex<State>,
 }
@@ -203,6 +202,13 @@ impl DemoBackend {
             for entry in &fixtures.outbox {
                 store.enqueue(entry.clone()).await?;
             }
+            let at = Timestamp::from_millis(fixtures::DEMO_EPOCH_MS);
+            let stickers = fixtures.picker.stickers.iter().map(|p| (p.clone(), None));
+            store
+                .replace_sticker_packages(stickers.collect(), at)
+                .await?;
+            let emojis = fixtures.picker.emojis.iter().map(|p| (p.clone(), None));
+            store.replace_emoji_packages(emojis.collect(), at).await?;
             Ok::<_, crate::store::StoreError>(())
         };
         fill.await.expect("the in-memory store does not fail");
@@ -248,7 +254,6 @@ impl DemoBackend {
             me: fixtures.me.clone(),
             peer_chats,
             group_chats,
-            picker: fixtures.picker.clone(),
             events: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
             state: Mutex::new(State {
                 session,
@@ -478,6 +483,12 @@ impl Shared {
         let chat = message.chat.clone();
         let sent = SendState::Sent { id: message.id };
         self.store.upsert_message(message.clone()).await?;
+        if let OutgoingContent::Sticker(sticker) = &entry.outgoing.content {
+            self.store
+                .record_sticker_use(sticker, message.created_at)
+                .await?;
+            self.emit(AppEvent::PickerUpdated);
+        }
         self.set_send_state(id, sent).await?;
         let stored = self.store.message(message.id).await?.unwrap_or(message);
         self.emit(AppEvent::Domain(DomainEvent::MessageUpserted(stored)));
@@ -1354,7 +1365,8 @@ impl Backend for DemoBackend {
 
     async fn picker(&self) -> Result<PickerCatalog, AppError> {
         self.shared.require_session()?;
-        Ok(self.shared.picker.clone())
+        let now = Timestamp::from_millis(now_millis());
+        Ok(self.shared.store.picker(now).await?)
     }
 }
 
@@ -1616,7 +1628,10 @@ mod tests {
         let fixtures = Fixtures::generate(10);
         let chat = chats(&fixtures)[0].clone();
         let catalog = demo.picker().await.unwrap();
-        assert_eq!(catalog, fixtures.picker);
+        assert_eq!(catalog.stickers, fixtures.picker.stickers);
+        assert_eq!(catalog.emojis, fixtures.picker.emojis);
+        assert!(catalog.recent_used.is_empty());
+        assert!(!catalog.recent_received.is_empty());
         assert!(catalog.stickers.iter().any(|p| p.kind.is_animated()));
         let product = &catalog.emojis[0];
         let sticon = line_core::Sticon {
@@ -1662,6 +1677,7 @@ mod tests {
         let sent = message.metadata.sticker().unwrap().unwrap();
         assert_eq!(sent.kind(), package.kind);
         assert_eq!(sent.package_id, package.package_id);
+        assert_eq!(demo.picker().await.unwrap().recent_used, [sent]);
 
         let image = demo
             .fetch_media(MediaRequest {

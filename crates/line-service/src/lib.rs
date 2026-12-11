@@ -1,6 +1,7 @@
 //! The daemon engine's contracts and their in-memory fakes.
 //!
 //! - [`backend`]: [`Backend`], what `line-daemon` serves over IPC.
+//! - [`engine`]: [`Engine`], the real [`Backend`] that composes everything below.
 //! - [`secret`]: [`SecretStore`], credentials in the Secret Service: [`KeyringSecretStore`]
 //!   (oo7) and [`FakeSecretStore`].
 //! - [`store`]: storage repository traits ([`Store`]): [`SqlStore`] (SQLCipher through sqlx,
@@ -27,14 +28,18 @@
 //!   retry table, and the [`MediaSend`] seam.
 //! - [`media`]: [`MediaService`], OBS and CDN media with the file cache; it implements
 //!   [`MediaSend`].
+//! - [`picker`]: [`PickerService`], the sticker and emoji picker over the stored owned
+//!   products, refreshed from ShopService.
 //!
 //! Contract: `docs/src/architecture/service.md`.
 
 pub mod backend;
 pub mod e2ee;
+pub mod engine;
 pub mod history;
 pub mod limit;
 pub mod media;
+pub mod picker;
 pub mod resync;
 pub mod rich;
 pub mod secret;
@@ -50,18 +55,21 @@ pub use e2ee::{
     Invalidate, KeyError, KeyPipeline, KeyStore, KeychainPayloadError, NotSealable, SealKey,
     SealKeys, SealPlan, decode_keychain, encode_keychain, fingerprint,
 };
+pub use engine::{Engine, EngineConfig, Network};
 pub use history::HistoryLoader;
 pub use limit::{Limited, LimiterState, RateLimiter};
 pub use media::MediaService;
+pub use picker::{PICKER_REFRESH_INTERVAL, PickerService};
 pub use resync::Resyncer;
 pub use secret::{
     AccountId, FakeSecretStore, KeyringSecretStore, Secret, SecretError, SecretKind, SecretStore,
+    SessionPayload, SessionTokens, StoredRetryPolicy,
 };
 pub use send::{MediaFlow, MediaSend, SealedUpload, SendQueue};
 pub use store::{
     AccountRepo, AttachmentKind, AttachmentRecord, CacheKind, ChatRepo, ContactRepo, DB_FILE_NAME,
     DbKey, E2eeRepo, FakeStore, MediaKeyRepo, MediaRepo, MessageRepo, OpenError, OutboxRepo,
-    ReplayCheck, SqlStore, Store, StoreError, StoreReqSeq, SyncChange, SyncRepo,
+    ReplayCheck, SqlStore, StickerRepo, Store, StoreError, StoreReqSeq, SyncChange, SyncRepo,
     TALK_REQ_SEQ_COUNTER, Upsert,
 };
 pub use sync::{

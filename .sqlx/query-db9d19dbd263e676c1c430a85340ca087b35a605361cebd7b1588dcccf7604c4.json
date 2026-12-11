@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT mid, display_name, status_message, picture_path FROM profile WHERE id = 1",
+  "query": "SELECT mid, display_name, status_message, picture_path, region_code\n         FROM profile WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "picture_path"
           }
         }
+      },
+      {
+        "name": "region_code",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "profile",
+            "name": "region_code"
+          }
+        }
       }
     ],
     "parameters": {
@@ -55,8 +66,9 @@
       false,
       false,
       true,
+      true,
       true
     ]
   },
-  "hash": "e86c551848a846e128f906411d1041cd36f4131e3a263aa52f71bbd2d87ece0c"
+  "hash": "db9d19dbd263e676c1c430a85340ca087b35a605361cebd7b1588dcccf7604c4"
 }

@@ -2,6 +2,7 @@
 //! starts its own `dbus-daemon` (from the dev shell) with a configuration that activates no
 //! services, so the user's real bus, notification server and systemd are never touched.
 
+pub mod keyring;
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
 

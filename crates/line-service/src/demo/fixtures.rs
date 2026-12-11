@@ -515,6 +515,7 @@ impl Fixtures {
             display_name: ME_NAME.into(),
             status_message: Some("line4linux のデモです".into()),
             picture_path: Some(format!("/demo/{}", rng.hex(16))),
+            region_code: None,
         };
 
         let mut nicknames = NICKNAMES;
@@ -964,7 +965,12 @@ impl Fixtures {
             messages: b.messages,
             read_markers: b.markers,
             outbox,
-            picker: PickerCatalog { stickers, emojis },
+            picker: PickerCatalog {
+                stickers,
+                emojis,
+                recent_used: Vec::new(),
+                recent_received: Vec::new(),
+            },
         }
     }
 

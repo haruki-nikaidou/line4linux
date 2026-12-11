@@ -5,6 +5,7 @@
 //! engine's.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -61,6 +62,63 @@ pub trait E2eeKeyApi: Send + Sync {
         &self,
         registration: GroupKeyRegistration,
     ) -> Result<idl::E2EEGroupSharedKey, ApiError>;
+}
+
+/// One client shared by several users (the key store, the send queue, the sync decoder).
+#[async_trait]
+impl<T: E2eeKeyApi + ?Sized> E2eeKeyApi for Arc<T> {
+    async fn get_own_public_keys(&self) -> Result<Vec<idl::E2EEPublicKey>, ApiError> {
+        (**self).get_own_public_keys().await
+    }
+
+    async fn get_public_key(
+        &self,
+        mid: &Mid,
+        key_version: i32,
+        key_id: i32,
+    ) -> Result<idl::E2EEPublicKey, ApiError> {
+        (**self).get_public_key(mid, key_version, key_id).await
+    }
+
+    async fn negotiate_public_key(
+        &self,
+        mid: &Mid,
+    ) -> Result<idl::E2EENegotiationResult, ApiError> {
+        (**self).negotiate_public_key(mid).await
+    }
+
+    async fn get_last_public_keys(
+        &self,
+        chat: &ChatId,
+    ) -> Result<BTreeMap<Mid, idl::E2EEPublicKey>, ApiError> {
+        (**self).get_last_public_keys(chat).await
+    }
+
+    async fn get_group_shared_key(
+        &self,
+        chat: &ChatId,
+        key_version: i32,
+        group_key_id: i32,
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError> {
+        (**self)
+            .get_group_shared_key(chat, key_version, group_key_id)
+            .await
+    }
+
+    async fn get_last_group_shared_key(
+        &self,
+        chat: &ChatId,
+        key_version: i32,
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError> {
+        (**self).get_last_group_shared_key(chat, key_version).await
+    }
+
+    async fn register_group_key(
+        &self,
+        registration: GroupKeyRegistration,
+    ) -> Result<idl::E2EEGroupSharedKey, ApiError> {
+        (**self).register_group_key(registration).await
+    }
 }
 
 /// Arguments of `registerE2EEGroupKey`: one wrapped copy of the new group key per member key.

@@ -88,6 +88,15 @@ impl Cdn {
             self.sticker_base
         )
     }
+
+    /// The `meta.json` of emoji product `product_id`, whose `orders` list its sticon ids in
+    /// display order (`line-api.md` §4.11, after beeper).
+    pub fn sticon_meta(&self, product_id: &str) -> String {
+        format!(
+            "{}/sticonshop/v1/product/{product_id}/android/meta.json",
+            self.sticker_base
+        )
+    }
 }
 
 /// `segment` with every byte outside RFC 3986's unreserved set percent-encoded.
@@ -143,6 +152,10 @@ mod tests {
         assert_eq!(
             cdn.sticon("5ac1bfd5040ab15980c9b435", "001"),
             "https://stickershop.line-scdn.net/sticonshop/v1/sticon/5ac1bfd5040ab15980c9b435/android/001.png"
+        );
+        assert_eq!(
+            Cdn::with_base("https://127.0.0.1:8443").sticon_meta("5ac1bfd5040ab15980c9b435"),
+            "https://127.0.0.1:8443/sticonshop/v1/product/5ac1bfd5040ab15980c9b435/android/meta.json"
         );
     }
 }

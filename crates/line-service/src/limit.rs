@@ -15,7 +15,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use line_api::{
     ApiError, ChatMids, E2eeKeyApi, GroupKeyRegistration, MessageAnchor, ObsTokenSource, RateLimit,
-    ReqSeq, TalkApi,
+    ReqSeq, ShopApi, TalkApi,
 };
 use line_core::{Chat, ChatId, Contact, MessageId, Mid, PredefinedReaction, Profile, Redacted};
 use line_protocol::idl::{self, ErrorCode};
@@ -416,6 +416,18 @@ impl<A: ObsTokenSource> ObsTokenSource for Limited<A> {
 
     async fn acquire_obs_token(&self) -> Result<Redacted<String>, ApiError> {
         limited!(self, self.api.acquire_obs_token())
+    }
+}
+
+#[async_trait]
+impl<A: ShopApi> ShopApi for Limited<A> {
+    async fn get_owned_products(
+        &self,
+        shop: &str,
+        offset: i32,
+        country: Option<&str>,
+    ) -> Result<idl::ProductSummaryList, ApiError> {
+        limited!(self, self.api.get_owned_products(shop, offset, country))
     }
 }
 

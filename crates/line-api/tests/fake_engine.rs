@@ -70,16 +70,11 @@ impl<A: LineApi> MiniEngine<A> {
                     return;
                 }
                 Err(error) => {
-                    let (failure, session) = match error {
-                        ApiError::MustUpgrade => {
-                            (LoginFailure::UpgradeRequired, SessionState::UpgradeRequired)
-                        }
-                        ApiError::LoginExpired => (LoginFailure::Timeout, SessionState::LoggedOut),
-                        ApiError::LoginRejected { code: Some(code) } => (
-                            LoginFailure::QrRejected { code: code.0 },
-                            SessionState::LoggedOut,
-                        ),
-                        _ => (LoginFailure::Network, SessionState::LoggedOut),
+                    let failure = error.login_failure();
+                    let session = if error == ApiError::MustUpgrade {
+                        SessionState::UpgradeRequired
+                    } else {
+                        SessionState::LoggedOut
                     };
                     self.shown.push(LoginStep::Error(failure));
                     self.session = session;
@@ -137,6 +132,7 @@ fn profile() -> Profile {
         display_name: "Synthetic User".into(),
         status_message: None,
         picture_path: None,
+        region_code: None,
     }
 }
 

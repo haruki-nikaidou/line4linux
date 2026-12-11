@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use line_core::{
     AppError, AppEvent, ClientMsgId, ColorScheme, DeviceKind, EnterKey, IdentityOverride,
-    NotificationPreview, Outgoing, OutgoingContent, Redacted, Settings,
+    KeyringState, NotificationPreview, Outgoing, OutgoingContent, Redacted, SessionState, Settings,
 };
-use line_daemon::{BUILD, EXIT_ALREADY_RUNNING, EXIT_USAGE, logging, strings};
+use line_daemon::{BUILD, EXIT_ALREADY_RUNNING, logging, strings};
 use line_ipc::{
     APP_ID, Connection, Event, EventFrame, Request, RequestError, Response, SOCKET_FILE,
 };
@@ -31,7 +31,7 @@ struct Env {
 impl Env {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for dir in ["run", "state", "cache", "config"] {
+        for dir in ["run", "state", "cache", "config", "data"] {
             fs::create_dir(root.path().join(dir)).unwrap();
         }
         fs::set_permissions(root.path().join("run"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -62,6 +62,7 @@ impl Env {
         command
             .env("XDG_RUNTIME_DIR", root.join("run"))
             .env("XDG_STATE_HOME", root.join("state"))
+            .env("XDG_DATA_HOME", root.join("data"))
             .env("XDG_CACHE_HOME", root.join("cache"))
             // The demo applies `Settings::autostart` (on by default) to the XDG autostart entry.
             .env("XDG_CONFIG_HOME", root.join("config"))
@@ -391,16 +392,31 @@ async fn serves_a_socket_activated_listener_and_leaves_it_in_place() {
     drop(listener);
 }
 
-#[test]
-fn without_demo_exits_with_a_clear_error() {
+/// Without a Secret Service the engine serves the logged-out state and refuses to log in
+/// (owner decision: no credential storage without a provider).
+#[tokio::test(flavor = "multi_thread")]
+async fn without_demo_serves_the_engine_without_a_keyring() {
     let env = Env::new();
-    let output = env.command(&[]).output().unwrap();
-    assert_eq!(output.status.code(), Some(i32::from(EXIT_USAGE)));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains(strings::NO_ENGINE), "{stderr}");
-    assert!(stderr.contains("--demo"), "{stderr}");
-    assert!(
-        !env.socket().exists(),
-        "the self-bound socket was left behind"
-    );
+    let daemon = Daemon::spawn(env.command(&[]));
+    env.wait_ready();
+
+    let mut connection = connect(&env.socket()).await;
+    let EventFrame {
+        event: Event::Snapshot(snapshot),
+        ..
+    } = next_event(&mut connection).await
+    else {
+        panic!("the first event is not the snapshot");
+    };
+    assert!(!snapshot.state.demo);
+    assert_eq!(snapshot.state.keyring, KeyringState::NoSecretService);
+    assert_eq!(snapshot.state.session, SessionState::LoggedOut);
+    assert!(matches!(
+        connection.client.start_login().await,
+        Err(RequestError::Daemon(AppError::NoSecretService))
+    ));
+    drop(connection);
+
+    let status = daemon.terminate();
+    assert!(status.success(), "{status}");
 }

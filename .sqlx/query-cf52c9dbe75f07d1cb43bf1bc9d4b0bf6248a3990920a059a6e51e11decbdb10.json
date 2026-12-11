@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM recent_sticker WHERE rowid NOT IN\n                 (SELECT rowid FROM recent_sticker ORDER BY used_at DESC LIMIT ?1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "cf52c9dbe75f07d1cb43bf1bc9d4b0bf6248a3990920a059a6e51e11decbdb10"
+}

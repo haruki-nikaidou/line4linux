@@ -48,7 +48,7 @@ Frame::Event   { seq: u64, body: Event }                            daemon → G
 
 - **Frozen handshake.** Postcard is not self-describing, so `Hello` (variant 0) and
   `Welcome` (variant 1) must keep their position and fields forever. New variants go at
-  the end. `PROTO_VERSION` (currently `8`) is bumped on **any** change to the encoded
+  the end. `PROTO_VERSION` (currently `9`) is bumped on **any** change to the encoded
   form of `Frame` or of a type it carries, including the `line-core` types.
 - **Handshake.** The daemon waits up to `HANDSHAKE_TIMEOUT` (10 s) for `Hello`. If the
   versions differ, it replies `Welcome { error: Some(..) }` and closes. The client checks

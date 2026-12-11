@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO emoji_package\n                     (product_id, version, name, emojis, position, valid_until, fetched_at)\n                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "dedbd7563891b54359c096f3dff96536a0bb1050cac8928999a70df5957f601a"
+}

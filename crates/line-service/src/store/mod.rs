@@ -17,11 +17,14 @@ mod contract;
 mod contract_e2ee;
 #[cfg(test)]
 mod contract_media;
+#[cfg(test)]
+mod contract_sticker;
 mod e2ee;
 pub mod fake;
 mod media;
 mod media_key;
 pub mod sql;
+mod sticker;
 
 use line_core::{
     AppError, Chat, ChatId, ChatListEntry, ClientMsgId, Contact, ContentType, DomainEvent,
@@ -38,6 +41,7 @@ pub use fake::FakeStore;
 pub use media::{AttachmentKind, AttachmentRecord, CacheKind, MediaRepo};
 pub use media_key::MediaKeyRepo;
 pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
+pub use sticker::StickerRepo;
 
 /// Characters of text kept in a chat-list preview.
 const PREVIEW_CHARS: usize = 100;
@@ -405,6 +409,7 @@ pub trait Store:
     + MediaKeyRepo
     + E2eeRepo
     + MediaRepo
+    + StickerRepo
 {
 }
 
@@ -418,5 +423,6 @@ impl<T> Store for T where
         + MediaKeyRepo
         + E2eeRepo
         + MediaRepo
+        + StickerRepo
 {
 }

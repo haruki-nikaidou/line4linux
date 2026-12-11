@@ -271,8 +271,21 @@ fn text(value: &str) -> HeaderValue {
 }
 
 /// The CDN answer for `path`: [`fixtures::cdn_image`] for the sticker, emoji and profile
-/// picture layouts of §7.6, `404` for anything else.
+/// picture layouts of §7.6, the `meta.json` of an owned emoji product
+/// ([`fixtures::sticon_orders`]), `404` for anything else.
 fn cdn(path: &str) -> MockResponse {
+    if let Some(rest) = path.strip_prefix("/sticonshop/v1/product/") {
+        let orders = rest
+            .strip_suffix("/android/meta.json")
+            .and_then(|id| Some((id, fixtures::sticon_orders(id)?)));
+        return match orders {
+            Some((id, orders)) => MockResponse::json(&serde_json::json!({
+                "productId": id,
+                "orders": orders,
+            })),
+            None => MockResponse::empty(StatusCode::NOT_FOUND),
+        };
+    }
     let sticker_file = |file: &str| {
         matches!(
             file,
@@ -351,13 +364,15 @@ impl MockServerBuilder {
     /// Serves the public CDN layouts of §7.6 without authentication: sticker images under
     /// `/stickershop/v1/sticker/` and, with a package hash, `/stickershop/v2/sticker/`, emoji
     /// under `/sticonshop/v1/sticon/` and profile pictures under `/0h…` (with an optional
-    /// `/small`), each [`fixtures::cdn_image`] of its path.
+    /// `/small`), each [`fixtures::cdn_image`] of its path; and the emoji products' `meta.json`
+    /// under `/sticonshop/v1/product/<id>/android/meta.json` ([`fixtures::sticon_orders`]).
     pub fn cdn(self) -> MockServerBuilder {
         let route =
             || PlainRoute::new(|request: MockRequest| std::future::ready(cdn(&request.path)));
         self.prefix_route(Method::GET, "/stickershop/v1/sticker/", route())
             .prefix_route(Method::GET, "/stickershop/v2/sticker/", route())
             .prefix_route(Method::GET, "/sticonshop/v1/sticon/", route())
+            .prefix_route(Method::GET, "/sticonshop/v1/product/", route())
             .prefix_route(Method::GET, "/0h", route())
     }
 }

@@ -59,9 +59,19 @@ Fixtures (`mocked_server::fixtures`) are deterministic builders of synthetic val
 contacts, groups, messages, and the owned sticker and emoji products that `services::shop()`
 serves.
 
-M3 issues add endpoints as they need them; the engine's end-to-end tests run the real
-`line-service` → `line-api` → `line-protocol` stack against it
-([#49](https://github.com/haruki-nikaidou/line4linux/issues/49)). `LegyTransport` is tested
+The engine's end-to-end tests (`app/line-daemon/tests/engine.rs`,
+[#49](https://github.com/haruki-nikaidou/line4linux/issues/49)) run `line_daemon::serve` over
+the real `Engine` (`line-service` → `line-api` → `line-protocol`) against it, with
+gnome-keyring on a private session bus (as for the keyring tests below), the database and cache
+in a temporary directory, `Network::Custom` pointing at the server and its test CA, and an IPC
+client. One test per journey: QR + PIN login with the keyring items and the first sync, a forced
+logout and the certificate login that skips the PIN, a refused refresh, a refreshed and
+persisted token, a restart that resumes the session and the stored cursor, sealed 1:1 and group
+texts both ways, a reply with a mention, the picker's owned packages and recent stickers, sealed
+image, video and file round trips, reactions, read receipts and unsends both ways, history
+paging back to the first message, must-upgrade at login and mid-session, and rate limits on
+sends and on `/SYNC4`. `app/line-daemon/tests/daemon.rs` also runs the binary without `--demo`
+and without a Secret Service (`NoSecretService`, login refused). `LegyTransport` is tested
 against it in `crates/line-protocol/tests/legy.rs`
 ([#28](https://github.com/haruki-nikaidou/line4linux/issues/28)), `HttpObsClient` and the CDN
 URLs in `crates/line-protocol/tests/obs.rs`, the `line-api` call layer (refresh and replay, token
@@ -100,10 +110,10 @@ The ready-made pieces the `LineClient` tests build on. Every value comes from
 | `Phone::new(&account)` | the primary device of a QR login: `scan(url)`, `enter_pin(pin)`, the keychain hand-over encrypted for the QR key; knobs `disallow_login`, `require_upgrade`, `withhold_keychain`, `set_long_polling`; `logins()`, `issued_certificates()` |
 | `services::{secondary_qr_login, secondary_qr_login_permit_notice}(&phone)` | the login RPCs; a long-poll without news ends at once with `410` |
 | `services::{talk, sync}(&account)` | every MVP TalkService RPC (`INVALID_LENGTH` above 100 ids, `NOT_FOUND`, `MESSAGE_NOT_FOUND`, `NOT_YOUR_MESSAGE`), `acquireEncryptedAccessToken`, and `/SYNC4`: the operations after `lastRevision` (at most `count`, `hasMoreOps`, global and individual revisions), a full sync (`REVISION_GAP_TOO_LARGE_SERVER`) for a cursor older than the log, and otherwise a poll held until an operation arrives or the hold ends with `410` |
-| `services::{token_refresh, logout_v2, logout_z}()` | refresh (rotating the refresh token when `TokenStore::rotate_refresh_on_next_refresh` armed it), `reportRefreshedAccessToken` (`TokenStore::reported`), and logout (`TokenStore::logout`) |
+| `services::{token_refresh, logout_v2, logout_z}()` | refresh (rotating the refresh token when `TokenStore::rotate_refresh_on_next_refresh` armed it), `reportRefreshedAccessToken` (`TokenStore::reported`), and logout (`TokenStore::logout`); issued and refreshed tokens carry the wall clock as `tokenIssueTimeEpochSec`, so the proactive refresh is due a day later |
 | `services::shop()` | `getOwnedProductSummaries` on `/TSHOP4` ([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)): `fixtures::owned_products(shop)`, one sticker package of each sendable type plus one `NAME_TEXT` package the picker leaves out, and two emoji products, paged by `offset` and `limit`; an unknown shop or a limit below 1 answers `ShopException` `ILLEGAL_ARGUMENT` |
 | `MockServerBuilder::obs(&ObsStore)` | OBS under `/r/`: upload-and-send, `reqid-` and `__ud-*` companions, dedup (`200`/`201`), `x-line-message-gid` for a grouped image with `GID` `"0"`, `object_info.obs`, expiry, `x-talk-meta` required for E2EE sids, `require_obs_token()` |
-| `MockServerBuilder::cdn()` | the sticker (v1, and v2 with a package hash; still, animation and popup), emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)` |
+| `MockServerBuilder::cdn()` | the sticker (v1, and v2 with a package hash; still, animation and popup), emoji and profile picture CDN layouts, each `fixtures::cdn_image(path)`; and the emoji products' `meta.json` (`/sticonshop/v1/product/<id>/android/meta.json`, `orders` `"001"`–`"008"` for the owned products, `404` for any other id) |
 
 Underneath: `MockServerBuilder::prefix_route` matches a path prefix when no exact path matches
 (the longest prefix wins; fault rules stay exact-path), and `ThriftService::method_or_status`

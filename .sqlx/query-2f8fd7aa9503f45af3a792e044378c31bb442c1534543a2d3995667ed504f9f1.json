@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT product_id, version, name, emojis FROM emoji_package\n             WHERE valid_until IS NULL OR valid_until > ?1\n             ORDER BY position",
+  "describe": {
+    "columns": [
+      {
+        "name": "product_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "emoji_package",
+            "name": "product_id"
+          }
+        }
+      },
+      {
+        "name": "version",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "emoji_package",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "emoji_package",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "emojis",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "emoji_package",
+            "name": "emojis"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "2f8fd7aa9503f45af3a792e044378c31bb442c1534543a2d3995667ed504f9f1"
+}

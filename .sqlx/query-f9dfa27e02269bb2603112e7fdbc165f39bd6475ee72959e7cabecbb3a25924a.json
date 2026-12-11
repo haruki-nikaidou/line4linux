@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT sticker FROM recent_sticker ORDER BY used_at DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "sticker",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "recent_sticker",
+            "name": "sticker"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "f9dfa27e02269bb2603112e7fdbc165f39bd6475ee72959e7cabecbb3a25924a"
+}

@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use crate::strings;
 
-/// Exit code of a usage error, including a run without `--demo` while no engine exists
-/// (`EX_USAGE`).
+/// Exit code of a usage error (`EX_USAGE`).
 pub const EXIT_USAGE: u8 = 64;
 
 /// Exit code when another daemon already owns the lock or the socket (`EX_TEMPFAIL`).
@@ -29,8 +28,6 @@ pub enum StartError {
         /// The socket.
         socket: PathBuf,
     },
-    /// No `--demo`: there is no LINE engine until milestone M3.
-    NoEngine,
 }
 
 impl StartError {
@@ -39,7 +36,6 @@ impl StartError {
         match self {
             StartError::AlreadyRunning { .. } => strings::ALREADY_RUNNING,
             StartError::SocketInUse { .. } => strings::SOCKET_IN_USE,
-            StartError::NoEngine => strings::NO_ENGINE,
         }
     }
 
@@ -49,7 +45,6 @@ impl StartError {
             StartError::AlreadyRunning { .. } | StartError::SocketInUse { .. } => {
                 EXIT_ALREADY_RUNNING
             }
-            StartError::NoEngine => EXIT_USAGE,
         }
     }
 }
@@ -73,9 +68,6 @@ impl fmt::Display for StartError {
                 "another process listens on {}; start the daemon through its systemd socket unit",
                 socket.display()
             ),
-            StartError::NoEngine => {
-                f.write_str("the LINE engine is not implemented yet; only --demo is available")
-            }
         }
     }
 }

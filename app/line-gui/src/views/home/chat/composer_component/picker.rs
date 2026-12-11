@@ -1,9 +1,12 @@
 //! The emoji and sticker panel above the input row, behind one button (after Telegram
 //! Desktop). It has an 絵文字 and a スタンプ tab; each tab is one scrolling list of all its
 //! packages, a header above each, with a nav row at the bottom: one thumbnail per package
-//! that jumps to it and marks the package in view.
+//! that jumps to it and marks the package in view. The スタンプ tab starts with the
+//! stickers we sent lately (最近使ったスタンプ) and those others sent us
+//! (最近受け取ったスタンプ), each shown only when it has any.
 //!
-//! The catalogue comes from the daemon (`Request::GetPicker`) when the panel first opens.
+//! The catalogue comes from the daemon (`Request::GetPicker`) when the panel first opens,
+//! and again after `AppEvent::PickerUpdated` (the owned products were refreshed).
 //! Images are fetched through `MediaFiles` as `MediaSource::Sticker` / `MediaSource::Sticon`
 //! thumbnails for the packages in view, plus the first one of every package for the nav. A
 //! sticker is sent at once; an emoji goes into the text as an atomic `$` token.
@@ -22,7 +25,9 @@ use gpui_component::{
     tab::{Tab as TabItem, TabBar},
     v_flex,
 };
-use line_core::{MediaRequest, MediaSource, MediaVariant, PickerCatalog};
+use line_core::{
+    MediaRequest, MediaSource, MediaVariant, PickerCatalog, Sticker, StickerImage, StickerPackage,
+};
 use line_ipc::{Request, Response};
 use tracing::{debug, warn};
 
@@ -72,9 +77,76 @@ impl Tab {
     fn packages(self, catalog: &PickerCatalog) -> usize {
         match self {
             Tab::Emoji => catalog.emojis.len(),
-            Tab::Stickers => catalog.stickers.len(),
+            Tab::Stickers => sticker_sections(catalog).len(),
         }
     }
+}
+
+/// One section of the stickers tab.
+enum StickerSection<'a> {
+    /// A recent list.
+    Recent {
+        name: &'static str,
+        stickers: &'a [Sticker],
+    },
+    /// An owned package.
+    Package(&'a StickerPackage),
+}
+
+impl<'a> StickerSection<'a> {
+    fn name(&self) -> &'a str {
+        match self {
+            StickerSection::Recent { name, .. } => name,
+            StickerSection::Package(package) => &package.name,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            StickerSection::Recent { stickers, .. } => stickers.len(),
+            StickerSection::Package(package) => package.stickers.len(),
+        }
+    }
+
+    /// The still image of sticker `cell`.
+    fn image(&self, cell: usize) -> Option<MediaSource> {
+        match self {
+            StickerSection::Recent { stickers, .. } => {
+                stickers.get(cell).map(|sticker| MediaSource::Sticker {
+                    sticker_id: sticker.sticker_id.clone(),
+                    hash: sticker.hash.clone(),
+                    image: StickerImage::Still,
+                })
+            }
+            StickerSection::Package(package) => {
+                package.stickers.get(cell).map(|id| package.still_image(id))
+            }
+        }
+    }
+
+    /// The sticker to send for `cell`.
+    fn sticker(&self, cell: usize) -> Option<Sticker> {
+        match self {
+            StickerSection::Recent { stickers, .. } => stickers.get(cell).cloned(),
+            StickerSection::Package(package) => {
+                package.stickers.get(cell).map(|id| package.sticker(id))
+            }
+        }
+    }
+}
+
+/// The stickers tab: the recent lists that have stickers, then every package.
+fn sticker_sections(catalog: &PickerCatalog) -> Vec<StickerSection<'_>> {
+    let recent = [
+        (strings::RECENT_USED_STICKERS, &catalog.recent_used),
+        (strings::RECENT_RECEIVED_STICKERS, &catalog.recent_received),
+    ];
+    recent
+        .into_iter()
+        .filter(|(_, stickers)| !stickers.is_empty())
+        .map(|(name, stickers)| StickerSection::Recent { name, stickers })
+        .chain(catalog.stickers.iter().map(StickerSection::Package))
+        .collect()
 }
 
 /// The catalogue as far as it is known.
@@ -172,6 +244,10 @@ pub struct Picker {
     stickers: Pane,
     /// The catalogue.
     catalog: Catalog,
+    /// The store's `picker_generation` the catalogue belongs to.
+    generation: u64,
+    /// A `GetPicker` is on its way.
+    requested: bool,
 }
 
 impl Picker {
@@ -183,6 +259,8 @@ impl Picker {
             emoji: Pane::new(Tab::Emoji, view.clone()),
             stickers: Pane::new(Tab::Stickers, view),
             catalog: Catalog::default(),
+            generation: 0,
+            requested: false,
         }
     }
 
@@ -190,6 +268,7 @@ impl Picker {
     pub fn reconnected(&mut self) {
         self.emoji.fetched = 0..0;
         self.stickers.fetched = 0..0;
+        self.requested = false;
         if matches!(self.catalog, Catalog::Failed | Catalog::Loading) {
             self.catalog = Catalog::Unloaded;
         }
@@ -311,27 +390,32 @@ fn emoji_section(
     section(ix, &package.name, px(4.), cells, t)
 }
 
-/// Package `ix` of the stickers tab.
+/// Section `ix` of the stickers tab.
 fn sticker_section(
-    catalog: &PickerCatalog,
+    catalog: &Rc<PickerCatalog>,
     ix: usize,
     files: &MediaFiles,
     view: &WeakEntity<ComposerView>,
     t: &Tokens,
 ) -> AnyElement {
-    let Some(package) = catalog.stickers.get(ix) else {
+    let sections = sticker_sections(catalog);
+    let Some(entry) = sections.get(ix) else {
         return div().into_any_element();
     };
-    let cells = package.stickers.iter().enumerate().map(|(cell_ix, id)| {
-        let (view, sticker_id) = (view.clone(), id.clone());
-        let image = image(files, package.still_image(id));
+    let cells = (0..entry.len()).map(|cell_ix| {
+        let (view, catalog) = (view.clone(), catalog.clone());
+        let image = entry.image(cell_ix).and_then(|source| image(files, source));
         cell(STICKER, cell_ix, image, t).on_click(move |_, window, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.send_sticker(ix, &sticker_id, window, cx)
-            });
+            let Some(sticker) = sticker_sections(&catalog)
+                .get(ix)
+                .and_then(|section| section.sticker(cell_ix))
+            else {
+                return;
+            };
+            let _ = view.update(cx, |this, cx| this.send_sticker(sticker, window, cx));
         })
     });
-    section(ix, &package.name, px(8.), cells, t)
+    section(ix, entry.name(), px(8.), cells, t)
 }
 
 impl ComposerView {
@@ -362,24 +446,29 @@ impl ComposerView {
         cx.notify();
     }
 
+    /// Asks the daemon for the catalogue (each time the panel opens, so the recent stickers
+    /// are current). A loaded catalogue stays shown until the answer replaces it.
     fn load_catalog(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.picker.catalog, Catalog::Unloaded | Catalog::Failed) {
+        if std::mem::replace(&mut self.picker.requested, true) {
             return;
         }
-        self.picker.catalog = Catalog::Loading;
+        if !matches!(self.picker.catalog, Catalog::Loaded(_)) {
+            self.picker.catalog = Catalog::Loading;
+        }
         let reply = cx.global::<Daemon>().request(Request::GetPicker);
         cx.spawn(async move |this, cx| {
             let reply = reply.await;
             this.update(cx, |this, cx| {
+                this.picker.requested = false;
                 match reply {
                     Ok(Response::Picker(catalog)) => this.catalog_loaded(catalog, cx),
                     Ok(_) => {
                         warn!("the daemon answered GetPicker with another kind");
-                        this.picker.catalog = Catalog::Failed;
+                        this.catalog_failed();
                     }
                     Err(error) => {
                         debug!("GetPicker failed: {error}");
-                        this.picker.catalog = Catalog::Failed;
+                        this.catalog_failed();
                     }
                 }
                 cx.notify();
@@ -388,12 +477,30 @@ impl ComposerView {
         .detach();
     }
 
-    /// Shows `catalog` from the top and fetches the nav's thumbnails.
+    /// A failed `GetPicker` keeps a catalogue that is shown already.
+    fn catalog_failed(&mut self) {
+        if !matches!(self.picker.catalog, Catalog::Loaded(_)) {
+            self.picker.catalog = Catalog::Failed;
+        }
+    }
+
+    /// Shows `catalog` and fetches the nav's thumbnails. A first catalogue shows from the
+    /// top; a refreshed one keeps the place, shifted by the sections added in front (the
+    /// recent lists).
     fn catalog_loaded(&mut self, catalog: PickerCatalog, cx: &mut Context<Self>) {
         let catalog = Rc::new(catalog);
+        let refreshed = matches!(self.picker.catalog, Catalog::Loaded(_));
         for tab in Tab::ALL {
             let pane = self.picker.pane_mut(tab);
-            pane.list.reset(tab.packages(&catalog));
+            let (top, before) = (pane.list.logical_scroll_top(), pane.list.item_count());
+            let count = tab.packages(&catalog);
+            pane.list.reset(count);
+            if refreshed && count > 0 {
+                pane.list.scroll_to(ListOffset {
+                    item_ix: (top.item_ix + count).saturating_sub(before).min(count - 1),
+                    offset_in_item: top.offset_in_item,
+                });
+            }
             pane.jumped = None;
             pane.marked = None;
             pane.fetched = 0..0;
@@ -404,10 +511,24 @@ impl ComposerView {
                 self.fetch_image(sticon_source(&package.product_id, id), cx);
             }
         }
-        for package in &catalog.stickers {
-            if let Some(id) = package.stickers.first() {
-                self.fetch_image(package.still_image(id), cx);
+        for section in sticker_sections(&catalog) {
+            if let Some(source) = section.image(0) {
+                self.fetch_image(source, cx);
             }
+        }
+    }
+
+    /// The catalogue changed in the daemon (`AppEvent::PickerUpdated`, counted by the store
+    /// as `generation`): an open panel asks again at once (also when a request is on its
+    /// way, as its answer may predate the change); a closed one asks when it opens.
+    pub(super) fn picker_updated(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if generation == self.picker.generation {
+            return;
+        }
+        self.picker.generation = generation;
+        if self.picker.open {
+            self.picker.requested = false;
+            self.load_catalog(cx);
         }
     }
 
@@ -426,9 +547,12 @@ impl ComposerView {
                 }
             }
             Tab::Stickers => {
-                for package in &catalog.stickers[clamp(range, catalog.stickers.len())] {
-                    for id in &package.stickers {
-                        self.fetch_image(package.still_image(id), cx);
+                let sections = sticker_sections(&catalog);
+                for section in &sections[clamp(range, sections.len())] {
+                    for cell in 0..section.len() {
+                        if let Some(source) = section.image(cell) {
+                            self.fetch_image(source, cx);
+                        }
                     }
                 }
             }
@@ -559,13 +683,9 @@ impl ComposerView {
                     (package.name.as_str(), cover)
                 })
                 .collect(),
-            Tab::Stickers => catalog
-                .stickers
-                .iter()
-                .map(|package| {
-                    let cover = package.stickers.first().map(|id| package.still_image(id));
-                    (package.name.as_str(), cover)
-                })
+            Tab::Stickers => sticker_sections(&catalog)
+                .into_iter()
+                .map(|section| (section.name(), section.image(0)))
                 .collect(),
         };
         let nav = h_flex()

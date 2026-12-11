@@ -1,5 +1,5 @@
 //! [`FakeLineApi`]: a scripted, in-memory implementation of [`AuthApi`], [`TalkApi`],
-//! [`E2eeKeyApi`] and [`ObsTokenSource`] for engine tests. Synthetic data only.
+//! [`E2eeKeyApi`], [`ShopApi`] and [`ObsTokenSource`] for engine tests. Synthetic data only.
 //!
 //! Every method records an [`ApiCall`] and answers with the oldest outcome scripted for it in
 //! [`Script`]. An unscripted call fails with [`ApiError::Transport`] naming the method, so a
@@ -18,6 +18,7 @@ use crate::e2ee::{E2eeKeyApi, GroupKeyRegistration};
 use crate::error::ApiError;
 use crate::obs::ObsTokenSource;
 use crate::req_seq::ReqSeq;
+use crate::shop::ShopApi;
 use crate::talk::{ChatMids, MessageAnchor, TalkApi};
 
 /// Scripted fake of the line-api traits. Clones share one script and one call log.
@@ -96,6 +97,7 @@ pub struct Script {
     pub register_group_key: VecDeque<Result<idl::E2EEGroupSharedKey, ApiError>>,
     pub access_token: VecDeque<Result<Redacted<String>, ApiError>>,
     pub acquire_obs_token: VecDeque<Result<Redacted<String>, ApiError>>,
+    pub owned_products: VecDeque<Result<idl::ProductSummaryList, ApiError>>,
 }
 
 /// A call the fake received, with its arguments.
@@ -192,6 +194,11 @@ pub enum ApiCall {
     },
     AccessToken,
     AcquireObsToken,
+    GetOwnedProducts {
+        shop: String,
+        offset: i32,
+        country: Option<String>,
+    },
 }
 
 impl ApiCall {
@@ -229,6 +236,7 @@ impl ApiCall {
             ApiCall::RegisterGroupKey { .. } => "register_group_key",
             ApiCall::AccessToken => "access_token",
             ApiCall::AcquireObsToken => "acquire_obs_token",
+            ApiCall::GetOwnedProducts { .. } => "get_owned_products",
         }
     }
 }
@@ -622,6 +630,23 @@ impl ObsTokenSource for FakeLineApi {
 
     async fn acquire_obs_token(&self) -> Result<Redacted<String>, ApiError> {
         self.answer(ApiCall::AcquireObsToken, |s| &mut s.acquire_obs_token)
+    }
+}
+
+#[async_trait]
+impl ShopApi for FakeLineApi {
+    async fn get_owned_products(
+        &self,
+        shop: &str,
+        offset: i32,
+        country: Option<&str>,
+    ) -> Result<idl::ProductSummaryList, ApiError> {
+        let call = ApiCall::GetOwnedProducts {
+            shop: shop.to_owned(),
+            offset,
+            country: country.map(str::to_owned),
+        };
+        self.answer(call, |s| &mut s.owned_products)
     }
 }
 

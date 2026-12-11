@@ -2,8 +2,8 @@
 # docs/src/architecture/README.md). Same base name as the .socket unit, so socket
 # activation finds it without Service=.
 #
-# There is no LINE engine until milestone M3: line-daemon without --demo exits with status 64.
-# To run the demo backend under systemd, add a drop-in (systemctl --user edit):
+# line-daemon serves the LINE engine. To run the synthetic demo backend under systemd instead,
+# add a drop-in (systemctl --user edit):
 #   [Service]
 #   ExecStart=
 #   ExecStart=%h/.cargo/bin/line-daemon --demo
@@ -23,7 +23,7 @@ NotifyAccess=main
 ExecStart=%h/.cargo/bin/line-daemon
 Restart=on-failure
 RestartSec=3s
-# 64: usage error or no engine; 75: another instance holds the lock or the socket.
+# 64: usage error; 75: another instance holds the lock or the socket.
 # Restarting cannot fix either.
 RestartPreventExitStatus=64 75
 TimeoutStopSec=10s

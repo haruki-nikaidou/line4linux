@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT metadata FROM message\n             WHERE content_type = 7 AND from_mid != (SELECT mid FROM profile WHERE id = 1)\n               AND unsent_at IS NULL\n             ORDER BY created_at DESC, id DESC LIMIT ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "metadata",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "message",
+            "name": "metadata"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "af5a9843f846a8388bf19ecbe1e1612d1e309e304a08fe137026b8cca359fe43"
+}

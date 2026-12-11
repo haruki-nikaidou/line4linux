@@ -5,9 +5,9 @@
 //! self-bound, 0600) → Backend → `READY=1` → serve until SIGTERM/SIGINT or the tray's 終了 →
 //! `STOPPING=1`, close clients, remove a self-bound socket, release the lock.
 //!
-//! The binary is generic over [`Backend`]: [`serve`] takes any implementation. Until
-//! milestone M3 only `--demo` (`DemoBackend`) exists; without it the daemon exits with
-//! [`StartError::NoEngine`].
+//! The binary is generic over [`Backend`]: [`serve`] takes any implementation. By default
+//! it serves the LINE engine (`line_service::Engine`); `--demo` serves the synthetic
+//! `DemoBackend` instead.
 
 pub mod adapter;
 pub mod autostart;
@@ -21,12 +21,13 @@ pub mod notifications;
 pub mod strings;
 pub mod tray;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use line_ipc::{Event, EventPublisher, RuntimeDir, RuntimeDirSource, Server};
-use line_service::{Backend, DemoBackend, DemoConfig};
+use line_service::{Backend, DemoBackend, DemoConfig, Engine, EngineConfig};
 use sd_notify::NotifyState;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Notify;
@@ -80,7 +81,25 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     let listener = IpcListener::open(&runtime_dir.socket_path())?;
 
     if !options.demo {
-        return Err(StartError::NoEngine.into());
+        let data_dir = dirs::data_dir()
+            .context("no data directory (XDG_DATA_HOME or HOME)")?
+            .join(line_ipc::XDG_SUBDIR);
+        let cache_dir = dirs::cache_dir()
+            .context("no cache directory (XDG_CACHE_HOME or HOME)")?
+            .join(line_ipc::XDG_SUBDIR);
+        logging::create_private_dir(&cache_dir)
+            .with_context(|| format!("creating the media cache {}", cache_dir.display()))?;
+        let engine = Engine::start(EngineConfig::new(data_dir, cache_dir)).await;
+        tracing::info!("serving the LINE engine");
+        let result = serve(
+            engine.clone(),
+            listener,
+            shutdown,
+            DesktopEnv::detect().await,
+        )
+        .await;
+        engine.shutdown().await;
+        return result;
     }
     // Decrypted-media stand-ins live here, so the directory is private like the real cache.
     let cache_dir = dirs::cache_dir()
@@ -93,7 +112,27 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     options.scenario.configure(&mut config);
     let backend = DemoBackend::new(config).await;
     tracing::info!("serving the demo backend");
-    serve(backend, listener, shutdown).await
+    serve(backend, listener, shutdown, DesktopEnv::detect().await).await
+}
+
+/// The desktop the daemon talks to: the D-Bus session bus (notifications, tray, badge,
+/// autostart) and the user's configuration directory (autostart's `.desktop` file).
+#[derive(Debug, Clone, Default)]
+pub struct DesktopEnv {
+    /// The session bus; `None` runs without notifications, tray and badge.
+    pub session_bus: Option<zbus::Connection>,
+    /// `$XDG_CONFIG_HOME`.
+    pub config_dir: Option<PathBuf>,
+}
+
+impl DesktopEnv {
+    /// The session bus of `DBUS_SESSION_BUS_ADDRESS` and `dirs::config_dir()`.
+    pub async fn detect() -> DesktopEnv {
+        DesktopEnv {
+            session_bus: session_bus().await,
+            config_dir: dirs::config_dir(),
+        }
+    }
 }
 
 /// Serves `backend` on `listener` until `shutdown` completes or the user picks 終了 in the
@@ -108,6 +147,7 @@ pub async fn serve<B: Backend>(
     backend: B,
     listener: IpcListener,
     shutdown: impl Future<Output = ()>,
+    desktop_env: DesktopEnv,
 ) -> anyhow::Result<()> {
     let publisher = EventPublisher::default();
     // Before the first connection and the first snapshot, so no event is lost.
@@ -122,8 +162,11 @@ pub async fn serve<B: Backend>(
     let host = DaemonHost::new(Arc::clone(&handler), Arc::clone(&gui));
     let quit = Notify::new();
     let desktop = async {
-        let session = session_bus().await;
-        let autostart = Autostart::new(session.clone(), dirs::config_dir());
+        let DesktopEnv {
+            session_bus: session,
+            config_dir,
+        } = desktop_env;
+        let autostart = Autostart::new(session.clone(), config_dir);
         tokio::join!(
             notify_desktop(session.as_ref(), &host, notifier_events),
             tray::run(

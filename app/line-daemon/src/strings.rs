@@ -62,10 +62,6 @@ pub const ALREADY_RUNNING: &str = "line-daemon はすでに起動しています
 pub const SOCKET_IN_USE: &str = "デーモンのソケットは別のプロセスが使用しています。\
 systemd のソケットユニットが有効な場合は systemctl --user で起動してください。";
 
-/// Started without `--demo` before the LINE engine exists (milestone M3).
-pub const NO_ENGINE: &str = "LINE への接続機能はまだ実装されていません。\
-現在は --demo（デモバックエンド）のみ使用できます。";
-
 /// Any other start-up or runtime failure; followed by the (English) error chain.
 pub const FAILED: &str = "line-daemon を実行できませんでした:";
 

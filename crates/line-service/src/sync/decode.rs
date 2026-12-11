@@ -1627,6 +1627,7 @@ mod tests {
             display_name: "わたし".into(),
             status_message: None,
             picture_path: None,
+            region_code: None,
         };
         h.api
             .script(|s| s.get_profile.push_back(Ok(profile.clone())));

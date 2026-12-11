@@ -56,8 +56,17 @@ use crate::phone::{DeviceLogin, LoginSession, Phone, PhoneState};
 use crate::route::MockRequest;
 use crate::thrift::ThriftService;
 
-/// `durationUntilRefreshInSec` of a refreshed token. Synthetic.
+/// `durationUntilRefreshInSec` of an issued or refreshed token. Synthetic.
 pub const REFRESH_DURATION_SECS: i64 = 24 * 60 * 60;
+
+/// `tokenIssueTimeEpochSec` of a token issued now: the wall clock, so the client's proactive
+/// refresh falls [`REFRESH_DURATION_SECS`] ahead instead of in the past (a fixed past issue
+/// time made every refresh due at once).
+fn issue_time_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
 
 /// `initialDelayInMillis`, `maxDelayInMillis`, `multiplier`, `jitterRate` of every retry
 /// policy the fakes send. Synthetic.
@@ -221,7 +230,7 @@ pub fn secondary_qr_login(phone: &Phone) -> ThriftService {
                                 jitter_rate: Some(jitter),
                             }),
                             login_session_id: Some(id.to_owned()),
-                            token_issue_time_epoch_sec: Some(fixtures::BASE_TIME_MILLIS / 1000),
+                            token_issue_time_epoch_sec: Some(issue_time_secs()),
                         }),
                         meta_data: Some(meta_data),
                         ..QrCodeLoginV2Response::default()
@@ -326,7 +335,7 @@ pub fn token_refresh() -> ThriftService {
                     access_token: Some(refreshed.access),
                     refresh_token: refreshed.refresh,
                     duration_until_refresh_in_sec: Some(REFRESH_DURATION_SECS),
-                    token_issue_time_epoch_sec: Some(fixtures::BASE_TIME_MILLIS / 1000),
+                    token_issue_time_epoch_sec: Some(issue_time_secs()),
                     retry_policy: Some(RetryPolicy {
                         initial_delay_in_millis: Some(initial),
                         max_delay_in_millis: Some(max),

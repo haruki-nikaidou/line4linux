@@ -9,6 +9,7 @@ mod e2ee;
 mod media;
 mod media_key;
 mod repos;
+mod sticker;
 
 use std::fmt;
 use std::fs::{self, DirBuilder, OpenOptions, Permissions};
@@ -267,8 +268,14 @@ impl SqlStore {
     /// starts with an empty database instead of a file no key opens.
     pub async fn destroy(self) -> io::Result<()> {
         self.close().await;
+        SqlStore::remove_files(&self.path)
+    }
+
+    /// Deletes the database file at `path` with its `-wal`, `-shm` and `-journal` files;
+    /// missing files are fine. For a database no store has open.
+    pub fn remove_files(path: &Path) -> io::Result<()> {
         for suffix in ["", "-wal", "-shm", "-journal"] {
-            let mut file = self.path.as_os_str().to_owned();
+            let mut file = path.as_os_str().to_owned();
             file.push(suffix);
             match fs::remove_file(&file) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),

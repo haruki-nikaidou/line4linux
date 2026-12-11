@@ -22,8 +22,8 @@ pub use app::{
     DeviceKind, EmojiPackage, EnterKey, FONT_SIZES, HISTORY_PAGE_SIZE, HistoryCursor, HistoryPage,
     HistoryRequest, IdentityOverride, KeyringState, KickReason, LocationShare, LoginFailure,
     LoginStep, MediaFile, MediaRequest, MediaSource, MediaVariant, MessagePreview,
-    NotificationPreview, OutboxEntry, Outgoing, OutgoingContent, PickerCatalog, SearchHit,
-    SearchQuery, SessionState, Settings, Snapshot, StickerPackage, SyncState, TextRange,
+    NotificationPreview, OutboxEntry, Outgoing, OutgoingContent, PickerCatalog, RECENT_STICKERS,
+    SearchHit, SearchQuery, SessionState, Settings, Snapshot, StickerPackage, SyncState, TextRange,
 };
 pub use entities::chat::{Chat, GroupExtra};
 pub use entities::contact::Contact;

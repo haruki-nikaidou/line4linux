@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM sticker_package",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "6313176164ebf1d1b2e0a26f2eb9524773d4027c0de9e372379b56baa9cd31a3"
+}

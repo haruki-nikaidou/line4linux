@@ -12,6 +12,7 @@
 
 mod login;
 mod map;
+mod shop;
 mod talk;
 
 use std::fmt;

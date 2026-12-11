@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO sticker_package\n                     (package_id, version, name, kind, hash, stickers, position, valid_until,\n                      fetched_at)\n                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "c1acd6379232179c008d498178fe5c83a0b6eca0da47eecf394b26b3c876571c"
+}

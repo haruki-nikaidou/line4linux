@@ -119,6 +119,7 @@ fn profile(me: &Mid) -> Profile {
         display_name: "デモ".into(),
         status_message: None,
         picture_path: None,
+        region_code: None,
     }
 }
 
@@ -789,7 +790,10 @@ pub(crate) async fn account_settings_and_cursor_round_trip(store: impl TestStore
     assert_eq!(store.settings().await.unwrap(), Settings::default());
     assert_eq!(store.cursor().await.unwrap(), SyncCursor::default());
 
-    let me = profile(&mid('u', 1));
+    let me = Profile {
+        region_code: Some("JP".into()),
+        ..profile(&mid('u', 1))
+    };
     store.set_profile(me.clone()).await.unwrap();
     assert_eq!(store.profile().await.unwrap(), Some(me));
     let settings = Settings {

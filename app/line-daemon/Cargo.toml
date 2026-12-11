@@ -30,6 +30,11 @@ ksni.workspace = true
 tempfile.workspace = true
 # The fake notification server in tests/notifications.rs.
 zbus = { workspace = true, features = ["proxy", "service"] }
+# The engine end-to-end tests (tests/engine.rs): the fake LEGY, sealing as a peer, sealed chunks.
+mocked-server.workspace = true
+line-protocol.workspace = true
+line-api.workspace = true
+bytes.workspace = true
 
 [lints]
 workspace = true

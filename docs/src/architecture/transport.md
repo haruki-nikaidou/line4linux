@@ -315,6 +315,7 @@ let obs = HttpObsClient::builder(profile)          // IdentityProfile
 | `profile_picture(picture_path, PictureSize::{Original, Small})` | `https://profile.line-scdn.net<picturePath>[/small]` |
 | `sticker(id, hash, line_core::StickerImage::{Still, Animation, Popup})` | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/android/sticker[_animation\|_popup].png`; with a `STKHASH`, `…/stickershop/v2/sticker/<id>/<hash>/android/…` (the hash percent-encoded as one segment). `StickerKind::image()` picks the image from `STKOPT` |
 | `sticon(product_id, sticon_id)` | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<product_id>/android/<sticon_id>.png` |
+| `sticon_meta(product_id)` | `https://stickershop.line-scdn.net/sticonshop/v1/product/<product_id>/android/meta.json`: the emoji product's `orders`, its emoji ids in display order ([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)) |
 
 ### `CdnClient`: fetching CDN objects
 

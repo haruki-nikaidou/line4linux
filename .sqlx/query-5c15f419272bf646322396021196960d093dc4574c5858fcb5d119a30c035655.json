@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO recent_sticker (package_id, sticker_id, sticker, used_at)\n             VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (package_id, sticker_id) DO UPDATE SET\n                 sticker = excluded.sticker, used_at = excluded.used_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "5c15f419272bf646322396021196960d093dc4574c5858fcb5d119a30c035655"
+}

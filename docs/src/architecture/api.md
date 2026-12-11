@@ -210,6 +210,7 @@ caller.
 `register_group_key(GroupKeyRegistration { key_version, chat, members, key_ids, encrypted_shared_keys })`
 ([§4.6](../prepare/line-api.md#46-e2ee-key-rpcs-names-and-purpose-only)). There is no
 `registerE2EEPublicKey`: this client never registers or rotates identity keys (hard rule 6).
+`Arc<T>` implements `E2eeKeyApi` for every `T: E2eeKeyApi`, like `TalkApi`.
 
 ## Request sequence numbers (`line_api::req_seq`)
 
@@ -234,8 +235,22 @@ error, [§4.4](../prepare/line-api.md#44-messages)).
 ShopService `getOwnedProductSummaries` (`/TSHOP4`) lists what the user owns, per shop:
 `STICKER_SHOP` (`"stickershop"`) or `STICON_SHOP` (`"sticonshop"`)
 ([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)).
-The call over the transport comes with the other RPC implementations in M3. The mapping from its
-summaries to the picker's `line-core` types is pure:
+`ShopApi` is the call; `LineClient` implements it (session call in `CallContext::Talk`, so
+`ShopException`s follow `classify_shop`), `Arc<T>` delegates, and `FakeLineApi` scripts it
+(`Script::owned_products`, `ApiCall::GetOwnedProducts { shop, offset, country }`):
+
+```rust
+pub const OWNED_PAGE_SIZE: i32 = 1000;
+#[async_trait]
+pub trait ShopApi: Send + Sync {
+    /// getOwnedProductSummaries(shop, offset, OWNED_PAGE_SIZE, Locale { "ja", country })
+    async fn get_owned_products(&self, shop: &str, offset: i32, country: Option<&str>)
+        -> Result<idl::ProductSummaryList, ApiError>;
+}
+```
+
+`country` is the profile's `regionCode` (`Profile::region_code`), left out when unknown. The
+mapping from the summaries to the picker's `line-core` types is pure:
 
 ```rust
 pub fn sticker_package(product: &idl::ProductSummary, now: Timestamp) -> Option<StickerPackage>;
@@ -318,8 +333,9 @@ a call without an installed session.
 ### `ApiError` → user-visible state
 
 What the engine does with each class, and what the GUI then shows. The `AppError` column is
-`impl From<ApiError> for AppError`; the other columns are engine behaviour
-([service.md](service.md)).
+`impl From<ApiError> for AppError`; the last column is `ApiError::login_failure() ->
+LoginFailure` (every row without an entry there is `Network`); the other columns are engine
+behaviour ([service.md](service.md#engine-line_serviceengine)).
 
 | `ApiError` | Engine action | `SessionState` | Request fails with `AppError` | During login: `LoginStep::Error(..)` |
 |---|---|---|---|---|
@@ -446,8 +462,8 @@ factory for the replay and keeps its `reqseq`: the refused request did not take 
 
 ## Fake (`line_api::fake`)
 
-`FakeLineApi` implements the three traits and `ObsTokenSource` in memory. Clones share one
-script and one call log.
+`FakeLineApi` implements the three traits, `ShopApi` and `ObsTokenSource` in memory. Clones
+share one script and one call log.
 
 ```rust
 let fake = FakeLineApi::new();
@@ -477,6 +493,6 @@ error that ends the attempt without a retry.
 ## Open
 
 - `NOT_AVAILABLE_USER` (7) outside session calls and `NOT_AVAILABLE_API` (117) are classified
-  from their names; settle against `mocked-server` scenarios and live checks in M3.
+  from their names; settle against live checks (M4).
 - `sendChatChecked` omits `sessionId`, and only `getChats` sends a `syncReason` (`INTERNAL`, as
   linejs does) **[INFERENCE]**; change the argument literals if a live check needs a value.

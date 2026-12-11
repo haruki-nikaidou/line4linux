@@ -275,6 +275,9 @@ pub struct EmojiPackage {
     pub emojis: Vec<String>,
 }
 
+/// Most stickers in each of the picker's recent lists.
+pub const RECENT_STICKERS: usize = 24;
+
 /// What the composer's sticker and emoji pickers offer (`Request::GetPicker`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PickerCatalog {
@@ -282,6 +285,10 @@ pub struct PickerCatalog {
     pub stickers: Vec<StickerPackage>,
     /// Emoji products, in display order.
     pub emojis: Vec<EmojiPackage>,
+    /// Stickers we sent, newest first, at most [`RECENT_STICKERS`].
+    pub recent_used: Vec<Sticker>,
+    /// Stickers others sent us, newest first, distinct, at most [`RECENT_STICKERS`].
+    pub recent_received: Vec<Sticker>,
 }
 
 /// Thumbnail or original.
@@ -646,6 +653,9 @@ pub enum AppEvent {
     Keyring(KeyringState),
     /// Settings changed.
     Settings(Settings),
+    /// The picker's catalogue changed (the owned products were refreshed, or a sticker was
+    /// sent and leads 最近使ったスタンプ); a shown picker asks `GetPicker` again.
+    PickerUpdated,
 }
 
 /// Why a request failed. Shared by the engine `Backend` and IPC responses. Messages are

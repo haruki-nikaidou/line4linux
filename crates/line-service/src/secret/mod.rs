@@ -8,6 +8,7 @@
 
 pub mod fake;
 pub mod keyring;
+pub mod session;
 
 use std::fmt;
 
@@ -18,6 +19,7 @@ use zeroize::Zeroizing;
 
 pub use fake::FakeSecretStore;
 pub use keyring::KeyringSecretStore;
+pub use session::{SessionPayload, SessionTokens, StoredRetryPolicy};
 
 /// `xdg:schema` attribute of every item (§3.6).
 pub const SECRET_SCHEMA: &str = "io.github.haruki_nikaidou.Line4Linux.Secret";

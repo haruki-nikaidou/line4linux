@@ -257,6 +257,8 @@ pub const STICKER_SHOP: &str = "stickershop";
 pub const STICON_SHOP: &str = "sticonshop";
 /// Stickers in every fixture sticker package.
 pub const STICKERS_PER_PRODUCT: i32 = 8;
+/// Emoji in every fixture emoji product.
+pub const EMOJIS_PER_PRODUCT: usize = 8;
 
 /// The n-th synthetic sticker package id (a decimal string, like LINE's).
 pub fn sticker_product_id(n: u64) -> String {
@@ -298,10 +300,15 @@ pub fn sticker_product(n: u64, kind: StickerResourceType) -> ProductSummary {
     }
 }
 
-/// Owned LINE emoji product `n` (a 24-hex-digit id, like LINE's).
+/// The n-th synthetic emoji product id (24 hex digits, like LINE's).
+pub fn sticon_product_id(n: u64) -> String {
+    hex32(n ^ 0x5717)[..24].to_owned()
+}
+
+/// Owned LINE emoji product `n`.
 pub fn sticon_product(n: u64) -> ProductSummary {
     ProductSummary {
-        id: Some(hex32(n ^ 0x5717)[..24].to_owned()),
+        id: Some(sticon_product_id(n)),
         name: Some(format!("テスト絵文字{n}")),
         latest_version: Some(1),
         granted_by_default: Some(false),
@@ -316,6 +323,18 @@ pub fn sticon_product(n: u64) -> ProductSummary {
         installed_time: Some(time_millis(n)),
         ..ProductSummary::default()
     }
+}
+
+/// The `orders` of the `meta.json` of emoji product `product_id`: `"001"` to `"008"` for
+/// the owned products ([`sticon_product`] 1 and 2), `None` for any other id.
+pub fn sticon_orders(product_id: &str) -> Option<Vec<String>> {
+    (1..=2)
+        .any(|n| sticon_product_id(n) == product_id)
+        .then(|| {
+            (1..=EMOJIS_PER_PRODUCT)
+                .map(|n| format!("{n:03}"))
+                .collect()
+        })
 }
 
 /// What the fixture account owns in `shop_id`, in the server's order; `None` for an unknown

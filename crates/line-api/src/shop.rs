@@ -1,12 +1,17 @@
-//! Owned sticker and emoji products: ShopService `getOwnedProductSummaries` (`/TSHOP4`)
-//! summaries mapped to the picker's `line-core` types.
+//! Owned sticker and emoji products: [`ShopApi`], the ShopService `getOwnedProductSummaries`
+//! (`/TSHOP4`) call, and its summaries mapped to the picker's `line-core` types.
 //!
 //! Research: docs/src/prepare/line-api.md §4.11 (the RPC, the response structs and the mapping,
 //! after beeper's `productStickers` / `productSticons`). Contract:
 //! docs/src/architecture/api.md.
 
+use std::sync::Arc;
+
+use async_trait::async_trait;
 use line_core::{EmojiPackage, StickerKind, StickerPackage, Timestamp};
 use line_protocol::idl::{self, StickerResourceType};
+
+use crate::error::ApiError;
 
 /// `shopId` of sticker packages.
 pub const STICKER_SHOP: &str = "stickershop";
@@ -14,6 +19,33 @@ pub const STICKER_SHOP: &str = "stickershop";
 pub const STICON_SHOP: &str = "sticonshop";
 /// Most stickers one package expands to; larger id ranges are malformed (beeper's bound).
 pub const MAX_STICKERS_PER_PACKAGE: usize = 1000;
+/// Products per `getOwnedProductSummaries` page (`line-api.md` §4.11).
+pub const OWNED_PAGE_SIZE: i32 = 1000;
+
+/// The ShopService call the picker needs.
+#[async_trait]
+pub trait ShopApi: Send + Sync {
+    /// One page of `getOwnedProductSummaries(shop, offset, OWNED_PAGE_SIZE, Locale { "ja",
+    /// country })` on `/TSHOP4`; `country` is the profile's `regionCode` (left out when `None`).
+    async fn get_owned_products(
+        &self,
+        shop: &str,
+        offset: i32,
+        country: Option<&str>,
+    ) -> Result<idl::ProductSummaryList, ApiError>;
+}
+
+#[async_trait]
+impl<T: ShopApi + ?Sized> ShopApi for Arc<T> {
+    async fn get_owned_products(
+        &self,
+        shop: &str,
+        offset: i32,
+        country: Option<&str>,
+    ) -> Result<idl::ProductSummaryList, ApiError> {
+        (**self).get_owned_products(shop, offset, country).await
+    }
+}
 
 /// The picker package of an owned sticker product, or `None` when the product cannot be sent
 /// from the picker: it is not a sticker package, it expired at `now`, its stickers carry

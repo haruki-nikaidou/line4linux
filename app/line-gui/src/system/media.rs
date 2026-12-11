@@ -217,6 +217,7 @@ mod tests {
                         display_name: "自分".into(),
                         status_message: None,
                         picture_path: None,
+                        region_code: None,
                     },
                 },
                 ..DaemonState::default()

@@ -15,4 +15,6 @@ pub struct Profile {
     pub status_message: Option<String>,
     /// `picturePath`.
     pub picture_path: Option<String>,
+    /// `regionCode` (e.g. `"JP"`); the country of the ShopService `Locale`.
+    pub region_code: Option<String>,
 }

@@ -132,6 +132,13 @@ takes the login slot 20 s after each login). The scenarios only set `DemoConfig`
 
 Details the steps above leave open:
 
+- **Backend.** Without `--demo` the daemon serves `line_service::Engine`
+  ([service.md](service.md#engine-line_serviceengine)) with the database in
+  `$XDG_DATA_HOME/line4linux/`, the media cache in `$XDG_CACHE_HOME/line4linux/` (created 0700),
+  LINE's servers and the session bus's Secret Service. `serve` takes the desktop it talks to as
+  `DesktopEnv { session_bus, config_dir }` (`DesktopEnv::detect()` in the binary), so tests can
+  serve without a session bus. On shutdown the engine stops its session tasks and closes the
+  database after the server stopped.
 - **Logging.** Outside journald the daemon writes daily files `line-daemon.YYYY-MM-DD.log`
   (seven kept) in the 0700 log directory and also logs to stderr. `RUST_LOG` sets the filter
   (default `info`).
@@ -190,7 +197,7 @@ Details the steps above leave open:
   Backend and release the lock. The tray's 「終了」 first publishes `Event::Quit` and waits up to
   2 s for the GUIs to disconnect, then stops the same way with exit status 0, so systemd does not
   restart the service; the socket unit starts it again when a GUI next connects.
-- **Exit codes.** 64: usage error, or no `--demo` while there is no engine (until M3). 75:
+- **Exit codes.** 64: usage error. 75:
   another instance holds the lock or the socket. The service unit lists both in
   `RestartPreventExitStatus=`.
   Messages for these cases are Japanese (`strings.rs`); the log line is English.
