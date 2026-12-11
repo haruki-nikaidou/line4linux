@@ -140,11 +140,13 @@ impl Autostart {
 async fn set_unit(manager: &ManagerProxy<'_>, state: &str, enabled: bool) -> anyhow::Result<()> {
     let changes = match (enabled, state == "enabled") {
         (true, false) => {
-            manager
+            let changes = manager
                 .enable_unit_files(&[DAEMON_UNIT], false, false)
                 .await
                 .context("enabling the daemon unit")?
-                .1
+                .1;
+            remove_linked_copy(&changes)?;
+            changes
         }
         (false, true) => manager
             .disable_unit_files(&[DAEMON_UNIT], false)
@@ -163,6 +165,29 @@ async fn set_unit(manager: &ManagerProxy<'_>, state: &str, enabled: bool) -> any
         from = state,
         "autostart changed through the systemd unit"
     );
+    Ok(())
+}
+
+/// Undoes the part of `EnableUnitFiles` that would pin the installed version. When the unit
+/// file found in the search path is a symlink that leads out of it (NixOS and Home-Manager link
+/// every unit into `/nix/store`), systemd treats it as a linked unit file and also links the
+/// unit itself into the user's config directory, at its resolved store path. That link
+/// outranks the installed unit, so after an upgrade the service would keep starting the old
+/// package. Only a link this call reported creating is removed; the unit stays enabled because
+/// systemd follows the `.wants` link by name (`linux-platform.md` §5.4).
+fn remove_linked_copy(changes: &[(String, String, String)]) -> anyhow::Result<()> {
+    for (kind, link, target) in changes {
+        let link = Path::new(link);
+        // `<config>/systemd/user/<unit>`, not `<config>/systemd/user/<target>.wants/<unit>`.
+        if kind == "symlink"
+            && link.file_name() == Some(DAEMON_UNIT.as_ref())
+            && link.parent().and_then(Path::extension).is_none()
+        {
+            fs::remove_file(link)
+                .with_context(|| format!("removing the unit link {}", link.display()))?;
+            tracing::info!(link = %link.display(), %target, "removed the linked copy of the daemon unit");
+        }
+    }
     Ok(())
 }
 

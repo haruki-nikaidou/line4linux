@@ -121,6 +121,7 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 # ref sqlite/sqlite  e44b26c87933e6c0f2f7645c9d2f80c15e851613
 # ref NixOS/nixpkgs  c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0   # linux-platform.md
 # ref NixOS/nixpkgs  9dd3c8fdbf2b732ff7fe3365985bd9c5fea69e9f   # webview.md
+# ref systemd/systemd 63511d7283d7d0e2a2fc28075481afaf1a7be8f5   # v262.2, linux-platform.md
 ```
 
 ## 2. Pinned repositories
@@ -194,6 +195,7 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 | [sqlite/sqlite](https://github.com/sqlite/sqlite/tree/e44b26c87933e6c0f2f7645c9d2f80c15e851613) | `e44b26c` (2026-12-02) | public domain | WAL/journal file permissions (`os_unix.c`) | linux-platform |
 | [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs/tree/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0) | `c0b91c9` | MIT | NixOS modules: sway, hyprland, gnome-keyring, oo7, PAM, greetd | linux-platform |
 | [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs/tree/9dd3c8fdbf2b732ff7fe3365985bd9c5fea69e9f) | `9dd3c8f` | MIT | `xdg.portal`, xdg-utils, WebKitGTK/CEF packages | webview |
+| [systemd/systemd](https://github.com/systemd/systemd/tree/63511d7283d7d0e2a2fc28075481afaf1a7be8f5) | `63511d7` (v262.2) | LGPL-2.1-or-later | `EnableUnitFiles` on linked unit files, `.wants` loading | linux-platform |
 
 Pinned non-GitHub sources:
 - GNOME Shell [`notificationDaemon.js` @ e793471](https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/e79347180b3b4643e7d633ef0cc7fa5452d4e502/js/ui/notificationDaemon.js) (linux-platform).

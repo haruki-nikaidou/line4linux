@@ -179,7 +179,9 @@ Details the steps above leave open:
   the demo included: when the systemd user manager on the session bus has the service unit, it is
   enabled or disabled (`EnableUnitFiles`/`DisableUnitFiles`, then `Reload`) and an XDG entry is
   removed; otherwise (no session bus, no systemd, unit not installed) the daemon writes or removes
-  `$XDG_CONFIG_HOME/autostart/<APP_ID>.Daemon.desktop` (`Exec=line-daemon`). Never both. A failure
+  `$XDG_CONFIG_HOME/autostart/<APP_ID>.Daemon.desktop` (`Exec=line-daemon`). Never both. When enabling
+  also links the unit itself into `~/.config/systemd/user` (units installed by Nix lead into
+  `/nix/store`), that link is removed, so an upgrade of the installed unit takes effect. A failure
   is logged and retried at the next change ([linux-platform.md §5.4](../prepare/linux-platform.md#54-autostart)).
 - **Tray and badge** (`tray/`). A StatusNotifierItem through `ksni`
   ([linux-platform.md §7.4](../prepare/linux-platform.md#74-tray-ksni-03-statusnotifieritem)), spawned with

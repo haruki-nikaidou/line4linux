@@ -950,6 +950,26 @@ As built in `app/line-daemon/src/autostart.rs` (2026-12-10). The daemon applies
   `desktop-file-validate` (desktop-file-utils) accepts the entry.
 - The method signatures match systemd 262.2's introspection data: `GetUnitFileState(s) → s`,
   `EnableUnitFiles(asbb) → ba(sss)`, `DisableUnitFiles(asb) → a(sss)`, `Reload()`.
+- **Units installed by Nix are "linked" unit files to `EnableUnitFiles`.** systemd classifies a
+  unit file in the search path that is a symlink leading out of the search path as linked
+  ([`unit_file_load_or_readlink`](https://github.com/systemd/systemd/blob/63511d7283d7d0e2a2fc28075481afaf1a7be8f5/src/shared/install.c#L1506-L1537)),
+  follows it to the final target, and, because that target is outside the search path, links
+  the unit itself into the config directory as well
+  ([`install_info_symlink_link`](https://github.com/systemd/systemd/blob/63511d7283d7d0e2a2fc28075481afaf1a7be8f5/src/shared/install.c#L2137-L2164)).
+  NixOS (`/etc/systemd/user/<unit>`) and Home-Manager (`~/.local/share/systemd/user/<unit>`)
+  both install units as symlinks into `/nix/store`. Observed 2026-12-11 in a NixOS VM test
+  (systemd 262.2, both modules of §9.4): enabling created
+  `~/.config/systemd/user/graphical-session.target.wants/<unit>` **and**
+  `~/.config/systemd/user/<unit>`, both pointing at the package's store path. The second link
+  outranks the installed unit (on NixOS `FragmentPath` became that link), so after an upgrade
+  the service would keep starting the old package, and after a garbage collection it would
+  dangle. The daemon therefore removes a same-name link that its `EnableUnitFiles` call reports
+  creating. The unit stays enabled: systemd adds `.wants` dependencies by the link's name and
+  never opens its target
+  ([`process_deps`](https://github.com/systemd/systemd/blob/63511d7283d7d0e2a2fc28075481afaf1a7be8f5/src/core/load-dropin.c#L27-L107)),
+  and `GetUnitFileState` and `DisableUnitFiles` match the link by the target's file name
+  ([`find_symlinks_in_directory`](https://github.com/systemd/systemd/blob/63511d7283d7d0e2a2fc28075481afaf1a7be8f5/src/shared/install.c#L871-L959)),
+  so a `.wants` link to an old store path still counts as enabled and is still removed.
 - The demo daemon applies the setting too (owner decision, 2026-12-10), so a first
   `line-daemon --demo` run turns autostart on (the default).
 
@@ -1448,6 +1468,11 @@ As built (2026-12-11, [issue #53](https://github.com/haruki-nikaidou/line4linux/
 - The modules enable only the socket (`sockets.target`). The service's
   `WantedBy=graphical-session.target` stays with the 「ログイン時に起動」 setting (§5.4): a
   module-made link under `/etc` could not be removed by `DisableUnitFiles`.
+- Checked 2026-12-11 in a throw-away NixOS VM test (`pkgs.testers.runNixOSTest`, one node per
+  module, a lingering user): the socket is listening after login, the service is not running
+  until the first `connect()`, which starts it with the store `ExecStart` and gets `READY=1`, and
+  the daemon then enables its own unit (「ログイン時に起動」 defaults to on). That test found the
+  linked-unit link of §5.4.
 
 ---
 

@@ -5,7 +5,8 @@
 mod common;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use common::Bus;
@@ -21,9 +22,19 @@ enum Call {
     Reload,
 }
 
+/// The `[Install]` section's directory under the user's unit config directory.
+const WANTS_DIR: &str = "graphical-session.target.wants";
+
+/// Where an installed unit file leads on NixOS and Home-Manager; never created, as after a
+/// garbage collection.
+const STORE_UNIT_DIR: &str =
+    "/nix/store/00000000000000000000000000000000-line4linux/share/systemd/user";
+
 /// `org.freedesktop.systemd1.Manager` with unit file states and a call log.
 struct FakeManager {
     states: HashMap<String, String>,
+    /// The user's unit config directory (`$XDG_CONFIG_HOME/systemd/user`).
+    unit_dir: PathBuf,
     calls: Arc<Mutex<Vec<Call>>>,
 }
 
@@ -35,15 +46,28 @@ impl FakeManager {
             .push(call);
     }
 
-    fn set(&mut self, files: &[String], state: &str) -> Vec<(String, String, String)> {
-        let mut changes = Vec::new();
-        for file in files {
-            let previous = self.states.insert(file.clone(), state.to_owned());
-            if previous.as_deref() != Some(state) {
-                changes.push(("symlink".to_owned(), file.clone(), String::new()));
-            }
-        }
-        changes
+    /// Sets the state of `files`; returns those whose state changed.
+    fn set(&mut self, files: &[String], state: &str) -> Vec<String> {
+        files
+            .iter()
+            .filter(|file| {
+                self.states
+                    .insert((*file).clone(), state.to_owned())
+                    .as_deref()
+                    != Some(state)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// What systemd 262 links for a unit whose installed file is a symlink into `/nix/store`
+    /// (NixOS, Home-Manager): the `[Install]` link and, as for a linked unit file, the unit
+    /// itself, both at the resolved store path (`linux-platform.md` §5.4).
+    fn links(&self, file: &str) -> [PathBuf; 2] {
+        [
+            self.unit_dir.join(WANTS_DIR).join(file),
+            self.unit_dir.join(file),
+        ]
     }
 }
 
@@ -63,7 +87,20 @@ impl FakeManager {
         _force: bool,
     ) -> (bool, Vec<(String, String, String)>) {
         self.record(Call::Enable(files.clone()));
-        (true, self.set(&files, "enabled"))
+        let mut changes = Vec::new();
+        for file in self.set(&files, "enabled") {
+            let target = Path::new(STORE_UNIT_DIR).join(&file);
+            for link in self.links(&file) {
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                changes.push((
+                    "symlink".to_owned(),
+                    link.display().to_string(),
+                    target.display().to_string(),
+                ));
+            }
+        }
+        (true, changes)
     }
 
     fn disable_unit_files(
@@ -72,7 +109,19 @@ impl FakeManager {
         _runtime: bool,
     ) -> Vec<(String, String, String)> {
         self.record(Call::Disable(files.clone()));
-        self.set(&files, "disabled")
+        let mut changes = Vec::new();
+        for file in self.set(&files, "disabled") {
+            for link in self.links(&file) {
+                if fs::remove_file(&link).is_ok() {
+                    changes.push((
+                        "unlink".to_owned(),
+                        link.display().to_string(),
+                        String::new(),
+                    ));
+                }
+            }
+        }
+        changes
     }
 
     fn reload(&self) {
@@ -94,6 +143,7 @@ impl Env {
     async fn new(units: Option<&[(&str, &str)]>) -> Env {
         let bus = Bus::start();
         let calls = Arc::new(Mutex::new(Vec::new()));
+        let config = tempfile::tempdir().unwrap();
         let manager = match units {
             Some(units) => Some(
                 zbus::connection::Builder::address(bus.address.as_str())
@@ -105,6 +155,7 @@ impl Env {
                                 .iter()
                                 .map(|(unit, state)| ((*unit).to_owned(), (*state).to_owned()))
                                 .collect(),
+                            unit_dir: config.path().join("systemd").join("user"),
                             calls: Arc::clone(&calls),
                         },
                     )
@@ -120,7 +171,7 @@ impl Env {
             _manager: manager,
             session,
             calls,
-            config: tempfile::tempdir().unwrap(),
+            config,
         }
     }
 
@@ -133,6 +184,10 @@ impl Env {
 
     fn entry(&self) -> PathBuf {
         self.config.path().join("autostart").join(DESKTOP_ENTRY)
+    }
+
+    fn unit_dir(&self) -> PathBuf {
+        self.config.path().join("systemd").join("user")
     }
 
     /// The calls since the last time this was asked.
@@ -160,6 +215,27 @@ async fn systemd_toggles_the_unit_and_removes_a_desktop_entry() {
     assert_eq!(autostart.apply(false).await.unwrap(), Mechanism::Systemd);
     assert_eq!(env.take_calls(), [Call::Disable(unit), Call::Reload]);
     assert!(!env.entry().exists());
+}
+
+#[tokio::test]
+async fn enabling_a_unit_linked_into_the_nix_store_leaves_no_copy_that_pins_the_version() {
+    let env = Env::new(Some(&[(DAEMON_UNIT, "disabled")])).await;
+
+    assert_eq!(
+        env.autostart().apply(true).await.unwrap(),
+        Mechanism::Systemd
+    );
+    assert!(
+        env.unit_dir()
+            .join(WANTS_DIR)
+            .join(DAEMON_UNIT)
+            .is_symlink(),
+        "the unit stays enabled"
+    );
+    assert!(
+        !env.unit_dir().join(DAEMON_UNIT).is_symlink(),
+        "a link to the store path would outrank the upgraded unit"
+    );
 }
 
 #[tokio::test]
