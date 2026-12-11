@@ -15,7 +15,8 @@
 //! upgrade, retry classes), and the engine handles it with the same table as every other
 //! call (`docs/src/architecture/api.md`). [`SyncError`] adds the store's errors.
 
-mod decode;
+// `pub(crate)` for `decode::wire_message`, which stores messages fetched outside sync.
+pub(crate) mod decode;
 pub mod fake;
 mod task;
 

@@ -527,6 +527,7 @@ impl Shared {
                 };
                 (kind, None)
             }
+            OutgoingContent::Location(_) => (ContentType::Location, None),
         };
         let (id, at) = self.allocate();
         Ok(Message {

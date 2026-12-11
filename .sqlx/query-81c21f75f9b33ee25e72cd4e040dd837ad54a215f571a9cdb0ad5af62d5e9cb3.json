@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM media_cache WHERE path = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "81c21f75f9b33ee25e72cd4e040dd837ad54a215f571a9cdb0ad5af62d5e9cb3"
+}

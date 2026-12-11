@@ -134,8 +134,10 @@ pub trait SecretStore: Send + Sync {
 
 The label (`label`) is `line4linux (<表示名>) – <kind> [io.github.haruki_nikaidou.Line4Linux]`;
 until `set_display_name` names the account, `<表示名>` is the account id. Payloads are UTF-8
-JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store));
-the `session` and `e2ee-self` payloads belong to the login and E2EE issues.
+JSON. The `db-key` payload is `{"key":"<64 hex>"}` ([`DbKey`](#sqlstore-the-sqlcipher-store)),
+the `e2ee-self` payload is the keychain JSON of the
+[E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee); the `session` payload
+belongs to the login issue.
 
 **Finding the account at start-up.** The database is encrypted with the account's `db-key`,
 so the account id cannot be read from it. The keyring is the only record of it:
@@ -203,7 +205,7 @@ The repositories follow the schema sketch in
 [linux-platform.md §4.6](../prepare/linux-platform.md#46-schema-sketch-migration-0001_initsql-proposal).
 A store value is bound to one local account; each method is atomic and may run
 concurrently with the others. `Store` is implemented for every type that implements all
-six traits.
+nine traits.
 
 | Trait | Methods |
 |---|---|
@@ -213,6 +215,9 @@ six traits.
 | `MessageRepo` | `upsert_message → Upsert`, `message`, `history`, `mark_unsent`, `set_reaction`, `set_read_marker`, `read_marker`, `search` |
 | `OutboxRepo` | `enqueue → Upsert`, `set_outbox_state`, `outbox_entry`, `remove_outbox`, `outbox` (queue order) |
 | `SyncRepo` | `cursor`, `apply_sync(Vec<SyncChange>, SyncCursor)`, `next_req_seq(counter) → i32` |
+| `MediaKeyRepo` | `put_media_key(MessageId, &Secret32)` (replaces an earlier key), `media_key(MessageId) → Option<Secret32>` |
+| `E2eeRepo` | `peer_key`, `put_peer_key`, `tofu_key`, `record_key_change`, `group_key`, `put_group_key`, `next_nonce`, `check_replay → ReplayCheck`, `prune_replay` (see [E2EE key store](#e2ee-key-store-and-receive-pipeline-line_servicee2ee)) |
+| `MediaRepo` | `attachment`, `upsert_attachment`, `touch_cache`, `cache_total`, `oldest_cache_entry`, `remove_cache_entry` (see [Media pipeline](#media-pipeline-and-cache-line_servicemedia)) |
 
 `Upsert` is `Inserted | Updated | Unchanged`. `StoreError` is `NotFound`,
 `ReqSeqExhausted(counter)` or `Backend(String)`; it maps to `AppError::NotFound` or
@@ -253,6 +258,10 @@ Invariants:
   request that used it fails; at `i32::MAX` the counter is exhausted rather than wrapping
   ([line-protocol.md §9.3](../prepare/line-protocol.md#93-concurrency-design-line-service-engine-inside-line-daemon),
   [line-api.md §1.4](../prepare/line-api.md#14-reqseq--seq)).
+- **Media keys** (`e2ee_media_key`, migration 0002) hold the `keyMaterial` of sealed media
+  messages by message id, written when such a message is opened or sent and read when its
+  media is fetched ([e2ee.md §10](../prepare/e2ee.md)). They have no foreign key, because the
+  receive pipeline writes one before the message row exists, and `remove_chat` leaves them.
 
 ### `StoreReqSeq`: `reqSeq` for `line-api`
 
@@ -483,7 +492,7 @@ send ([transport.md](transport.md)).
 ```rust,ignore
 pub struct Opened { pub e2ee: E2eeState, pub text: Option<Redacted<String>>, pub metadata: ContentMetadata }
 pub trait ReceivePipeline: Send {                   // E2EE receive pipeline (e2ee.md §18)
-    fn open(&mut self, message: &idl::Message) -> impl Future<Output = Result<Opened, SyncError>> + Send;
+    fn open(&mut self, message: &idl::Message) -> impl Future<Output = Result<Option<Opened>, SyncError>> + Send;
 }
 pub fn is_sealed(message: &idl::Message) -> bool;   // five or more `chunks`
 
@@ -538,7 +547,10 @@ Where an operation names no member, the chat is re-fetched instead.
   before it is stored. Its `Opened` gives the E2EE state and text and adds the payload's
   metadata over the envelope's. A message that cannot be opened is still stored, as
   `CannotDecrypt { reason }`; an `Err` (a key fetch that may work later) fails the batch.
-  Plain messages are `E2eeState::Plain` with their `text` (text content only).
+  `Ok(None)` drops the message (a possible replay, [e2ee.md §16](../prepare/e2ee.md) D6): it
+  is neither stored nor shown. Plain messages are `E2eeState::Plain` with their `text` (text
+  content only). The same conversion (`wire_message`) stores messages fetched outside sync
+  (initial sync, history).
 - **Chats of unsends and reactions** come from the message itself when it is known (decoded
   earlier in the batch, or stored), else from the operation's params; our own mid is never a
   chat.
@@ -555,6 +567,57 @@ Where an operation names no member, the chat is re-fetched instead.
 The unit tests (`sync::decode`) cover each operation type above with synthetic operations over
 `FakeLineApi`, `FakeStore` and a scripted pipeline, plus the echo dedupe, a reused `reqSeq`
 from another device, a pipeline error, one re-fetch per batch and a refused or failed re-fetch.
+
+## Rate limiter (`line_service::limit`)
+
+```rust,ignore
+pub const TOKENS_PER_SECOND: f64 = 3.0;
+pub const BURST: u32 = 5;
+pub enum LimiterState { Open, Paused { until: tokio::time::Instant, signal: RateLimit }, Blocked }
+
+pub struct RateLimiter { /* Clone shares the bucket and the state */ }
+impl RateLimiter {
+    pub fn new() -> Self;                                        // full bucket
+    pub async fn acquire(&self) -> Result<(), ApiError>;          // one token
+    pub async fn wait_ready(&self) -> Result<(), ApiError>;       // until a pause ends
+    pub fn observe<T>(&self, result: &Result<T, ApiError>);       // rate-limit signals
+    pub fn state(&self) -> LimiterState;
+    pub fn subscribe(&self) -> watch::Receiver<LimiterState>;
+}
+
+pub struct Limited<A> { /* api + limiter */ }
+impl<A> Limited<A> {
+    pub fn new(api: A, limiter: RateLimiter) -> Self;
+    pub fn limiter(&self) -> &RateLimiter;
+    pub fn inner(&self) -> &A;
+}
+// TalkApi, E2eeKeyApi and ObsTokenSource for Limited<A> where A implements them.
+```
+
+The client-side request budget of one session
+([line-api.md §6.5](../prepare/line-api.md)). The engine wraps its `LineClient` in `Limited`
+once and hands clones to every part that calls LINE, so they share one budget.
+
+- **Bucket.** `BURST` (5) tokens, refilled at `TOKENS_PER_SECOND` (3 per second) on the tokio
+  clock. `acquire` takes a token, waiting for the next one when the bucket is empty; waiting
+  callers reserve their tokens, so they are served in call order.
+- **Pause.** `observe` of `Err(ApiError::RateLimited(signal))` pauses the limiter for
+  `RATE_LIMIT_PAUSE` (5 minutes ±20 %); a newer pause replaces an older one only when it ends
+  later. While paused, `acquire` fails at once with `RateLimited(signal)`, also for a caller
+  that was waiting for a token. `wait_ready` sleeps until the pause ends.
+- **Block.** `RateLimited(Code(ABUSE_BLOCK))` blocks the limiter for the life of the process:
+  `acquire` and `wait_ready` fail with that error, nothing reaches LINE.
+- **`Limited`.** Every call takes a token first and reports its result to `observe`. `sync`
+  and `get_last_op_revision` take no token, since the long-poll loop has its own back-off,
+  but their signals still pause the limiter. `ObsTokenSource::access_token` is a local read
+  and passes straight through; `acquire_obs_token` takes a token.
+- **State.** `state()` and `subscribe()` report `Open`, `Paused` or `Blocked`, so the engine
+  can surface them. An expired pause is published as `Open` when a call or `state()` notices
+  it.
+
+The unit tests (`limit`) run on a paused clock: a burst of 5 and a sixth call a third of a
+second later, a pause that fails calls until it ends, a permanent block, and the long-poll
+passing while paused.
 
 ## Rich content (`line_service::rich`)
 
@@ -747,3 +810,473 @@ Names and texts are invented; mids, ids and object ids are random hex (hard rule
 - Settings are validated and kept in the `FakeStore` for the daemon's lifetime, so they
   survive GUI restarts. The demo touches no systemd units itself; the daemon applies
   `autostart` for it as for a real engine.
+
+## Initial sync and history (`line_service::resync`, `line_service::history`)
+
+```rust,ignore
+pub const FETCH_CHUNK: usize = 100;      // mids or chats per getContactsV2 / getChats
+pub const MESSAGE_BOX_PAGE: i32 = 100;   // boxes per getMessageBoxes page
+
+pub struct Resyncer<A, S, P> { /* me, api, store, Mutex<pipeline> */ }
+impl<A: TalkApi, S: Store, P: ReceivePipeline> Resyncer<A, S, P> {
+    pub fn new(me: Mid, api: A, store: S, pipeline: P) -> Self;
+    pub async fn run(&self, resync: &Resync) -> Result<Vec<DomainEvent>, SyncError>;
+}
+
+pub struct HistoryLoader<A, S, P> { /* me, api, store, Mutex<pipeline>, per-chat state */ }
+impl<A: TalkApi, S: Store, P: ReceivePipeline> HistoryLoader<A, S, P> {
+    pub fn new(me: Mid, api: A, store: S, pipeline: P) -> Self;
+    pub async fn load(&self, request: HistoryRequest) -> Result<HistoryPage, AppError>;
+}
+```
+
+`Resyncer` is what the engine's `SyncHandler::resync` runs
+([line-protocol.md §5.3](../prepare/line-protocol.md)). It returns the events of what changed,
+in order, and the caller publishes them. Pass it the rate-limited api (`Limited`), so every
+chunk call takes one token.
+
+- **Steps.** `Initial`, `Full` and `Partial` with `SyncCategories::ALL` run every step, in
+  this order. Any other `Partial` runs only the steps of its categories (`PROFILE` → 1,
+  `CONTACT` → 2, `GROUP` → 3, `MESSAGE` → 4) and ignores the rest.
+  1. Profile: `get_profile` → `set_profile`, with `ProfileUpdated` when it differs from the
+     stored one. It runs first because the store counts unread messages against our mid.
+  2. Contacts: `get_all_contact_ids`, then one `get_contacts` call per 100 mids →
+     `upsert_contact`, with `ContactUpdated` when the upsert changed something.
+  3. Chats: `get_all_chat_mids` (member, then invited), then one `get_chats` call per 100 →
+     `upsert_chat`, with `ChatUpdated` when changed.
+  4. Message boxes: `get_message_boxes` pages of 100 (`activeOnly`, `withUnreadCount`, one
+     last message each), each page starting after the last box id of the previous one, until
+     `hasNext` is not true or a page does not move the start. Per box with a valid chat id:
+     the last message is decoded (`wire_message`; sealed ones go through the pipeline) and
+     upserted (`MessageUpserted` when changed); `lastSeenMessageId > 0` becomes our read
+     marker (`Read` when it moved); with more than one unread message, the newest
+     `min(unread, HISTORY_PAGE_SIZE)` messages are fetched with `get_recent_messages`.
+     Our own messages between the unread ones can push some off that page, so older pages
+     of the same size follow (`get_previous_messages`) until that many messages from others
+     after `lastSeenMessageId` are stored, LINE returns a short page, the last read message
+     is reached, or 4 pages were read. The chat list's unread count then equals LINE's, up
+     to 50.
+- **Errors.** A call refused with `NotFound`, `InvalidRequest` or `NotCapable` is skipped
+  with a warning (a chunk, a box's messages, or the rest of a step). Any other API or store
+  error ends the run with `Err`; the sync loop runs the whole resync again, and every step
+  is idempotent.
+- **Local data survives.** Contacts and chats the server no longer lists are kept, upserts
+  never clear `unsent`, and consent and TOFU state live in other tables.
+
+`HistoryLoader` serves `Backend::load_history`. Let `limit` be `request.limit`, or
+`HISTORY_PAGE_SIZE` when it is 0.
+
+1. **Newest page.** The first `before: None` request of a chat (per process) calls
+   `get_recent_messages(chat, limit)` and stores the result.
+2. **Local page.** `store.history(&request)`.
+3. **Backfill.** A page shorter than `limit` while LINE may have more calls
+   `get_previous_messages` before the oldest message of the page (else before
+   `request.before`; with neither, nothing is fetched), stores the result and reads the page
+   again. The anchor's `deliveredTime` is the message's `createdTime` **[INFERENCE]**:
+   stored messages carry no delivery time, and mocked-server pages by message id.
+4. **Older cursor.** While LINE may have more, a page without a local `older` cursor gets
+   one before its first message.
+
+LINE has no more for a chat (kept in memory) once a fetch returns fewer than `limit`
+messages or `NotFound`. Fetched messages emit no events, so old messages never notify.
+Concurrent loads of one chat may fetch twice, which the idempotent upserts make harmless.
+API errors map to `AppError` as everywhere else.
+
+The unit tests (`resync`, `history`, on `FakeLineApi` and `FakeStore`) cover the contact
+chunks (250 ids → 100/100/50) and that a contact-only partial sync makes no other call,
+skipped refusals and failing transient errors, message-box paging by `minChatId` with the
+exact request, an unread count of 7 fetching 7 messages and showing 7 with the read marker
+stored, older pages when our own messages hide unread ones, a locally unsent message staying
+unsent, the step order of an initial sync, and history paging: recent once, previous before
+the oldest message, `older` gone after a short page, and no LINE call after that.
+`tests/resync.rs` runs an initial sync of `Account::synthetic_sized(1, 300, 40)` over
+`LineClient` into a SQLCipher store: 300 contacts stored with exactly three
+`getContactsV2` requests, and a chat list with every group and 1:1 box at the mock's unread
+counts.
+
+## E2EE key store and receive pipeline (`line_service::e2ee`)
+
+```rust,ignore
+// Keychain payload of the keyring item `e2ee-self`.
+pub fn encode_keychain(chain: &KeyChain) -> Secret;
+pub fn decode_keychain(secret: &Secret) -> Result<KeyChain, KeychainPayloadError>;
+pub enum KeychainPayloadError { Json, InvalidKey(KeyId), DuplicateKeyId(KeyId), PublicKeyMismatch(KeyId), CurrentKeyMissing(KeyId) }
+
+pub const FINGERPRINT_LABEL: &str = "line4linux fingerprint";
+pub fn fingerprint(public: &[u8; 32]) -> KeyFingerprint;   // "6668 7aad … 2925"
+
+pub const NEGOTIATION_TTL: Duration = 3600 s;
+pub const REPLAY_RETENTION: Duration = 90 days;
+pub const MAX_GROUP_KEY_MEMBERS: usize = 50;
+
+pub struct KeyStore<A, S> { /* Clone shares everything */ }
+impl<A: E2eeKeyApi, S: Store> KeyStore<A, S> {
+    pub fn new(me: Mid, chain: Option<KeyChain>, api: A, store: S, events: broadcast::Sender<AppEvent>) -> Self;
+    pub async fn load<R: SecretStore>(me: Mid, account: &AccountId, secrets: &R, api: A, store: S,
+        events: broadcast::Sender<AppEvent>) -> Result<Self, KeyError>;
+    pub fn pipeline(&self) -> KeyPipeline<A, S>;
+}
+impl<A: E2eeKeyApi, S: Store> SealKeys for KeyStore<A, S>;
+pub struct KeyPipeline<A, S> { /* Clone */ }
+impl<A: E2eeKeyApi, S: Store> ReceivePipeline for KeyPipeline<A, S>;
+
+// store::E2eeRepo, part of `Store`
+pub enum ReplayCheck { New, Same, Replay }
+pub trait E2eeRepo: Send + Sync {
+    fn peer_key(&self, mid: &Mid, key_id: KeyId) -> impl Future<Output = Result<Option<[u8; 32]>, StoreError>> + Send;
+    fn put_peer_key(&self, mid: &Mid, key_id: KeyId, public: &[u8; 32], at: Timestamp) -> …;
+    fn tofu_key(&self, mid: &Mid) -> … Option<(KeyId, [u8; 32])> …;
+    fn record_key_change(&self, mid: &Mid, key_id: KeyId, public: &[u8; 32], fingerprint: &KeyFingerprint, at: Timestamp) -> …;
+    fn group_key(&self, chat: &ChatId, group_key_id: KeyId) -> … Option<Secret32> …;
+    fn put_group_key(&self, chat: &ChatId, group_key_id: KeyId, key: &Secret32, at: Timestamp) -> …;
+    fn next_nonce(&self, chat: &ChatId) -> … u64 …;
+    fn check_replay(&self, chat: &ChatId, from: &Mid, salt: &[u8], message: MessageId, at: Timestamp) -> … ReplayCheck …;
+    fn prune_replay(&self, before: Timestamp) -> …;
+}
+```
+
+The engine's Letter Sealing state ([e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs)):
+our keychain, peer and group keys, TOFU and replay records, the receive pipeline and the
+send-side key plan. The crypto is `line_protocol::e2ee`.
+
+**Keychain payload.** `e2ee-self` holds UTF-8 JSON
+`{"current_key_id": i32, "keys": [{"key_id": i32, "public": "<base64>", "private": "<base64>"}]}`
+(standard base64 with padding), written through zeroizing buffers. `decode_keychain` rejects
+keys that are not 32 bytes, duplicate ids, a public key that is not its private key's (every
+generation is checked, not only the current one) and a missing current id; there is no
+fallback to another key. `load` reads it (no item: the session runs without Letter Sealing,
+[e2ee.md §4.4](../prepare/e2ee.md#44-rotation-and-what-a-secondary-device-must-not-do)); a
+malformed item fails with `SecretError::Backend`. `load` also prunes replay records older than
+`REPLAY_RETENTION`.
+
+**Storage (`E2eeRepo`, tables of migrations 0001 and 0002).**
+
+- Peer keys are keyed by the exact `(mid, keyId)` (another peer's key 5 is a different key);
+  storing one again keeps `first_seen_at` and updates `fetched_at`.
+- `record_key_change` replaces the peer's TOFU row and its `key_fingerprint` (the state
+  `apply_sync` compares `KeyChanged` with) in one transaction.
+- Group keys are keyed by generation `(chat, groupKeyId)`, never by chat alone.
+- `next_nonce` hands out 1, 2, 3, … per chat, persisted before it returns; never reset, not
+  even by `remove_chat`.
+- `check_replay` records `(chat, from, salt)` with the message id: `New` the first time,
+  `Same` for the same message fetched again (history, a resync), `Replay` for another
+  message. `prune_replay` forgets records seen before a time.
+
+**Receive (`KeyPipeline::open`, [e2ee.md §7.4](../prepare/e2ee.md#74-decryption-key-selection)).**
+
+1. The first five `chunks`, the salt (`chunks[0]`) and `detect_version(e2eeVersion, …)`.
+   An unknown version, or one that disagrees with the salt length, is `UnsupportedVersion`.
+   A missing `from` is our mid (the server leaves it out of our own messages).
+2. 1:1 keys from `(senderKeyId, receiverKeyId)`: a received message uses our key
+   `receiverKeyId` and the sender's `senderKeyId`; our own (another device, history) uses our
+   `senderKeyId` and the peer's `receiverKeyId`. Peer keys come from the store, else
+   `getE2EEPublicKey(mid, 1, keyId)`, whose answer must carry that id and 32 bytes.
+3. Groups and rooms: group key `(to, receiverKeyId)` from the store, else
+   `getE2EEGroupSharedKey(chat, 2, id)`, unwrapped with our key `receiverKeyId` and the
+   creator's key `creatorKeyId`, then stored. The secret is tried unclamped first (legacy
+   keys, [e2ee.md §4.5](../prepare/e2ee.md#45-clamping)), then clamped, with the sender's key
+   `(from, senderKeyId)` (ours when we sent it).
+4. Failures are distinct `CannotDecrypt` reasons, and the message is still stored:
+   `UnknownKeyId` (a key id of ours not in the keychain), `MissingKey` (no keychain, or a peer
+   or group key the server answers `NOT_FOUND` for), `AuthenticationFailed` (MAC or GCM tag),
+   `Malformed` (chunks, ids, payload JSON, a wrong-length key), `UnsupportedVersion`. A key id
+   of ours newer than the current one means the phone replaced our key: `OwnKeyChanged` is
+   sent once per process (re-login notice). Any other API or store error is `Err`: the sync
+   batch is retried.
+5. `open_v2` (envelope with the numeric `contentType`) or `open_v1`, then the payload: text
+   gives `text` and `REPLACE`; media stores its `keyMaterial` with `put_media_key` and gives
+   `FILE_NAME`; a location gives nothing beyond its content type, like a plain one (the domain
+   message keeps no `Message.location`).
+6. Replay, only after a successful open: `Replay` logs `dropping a possible replay` (chat and
+   message id only) and returns `Ok(None)`, so the message is neither stored nor shown.
+7. TOFU for the peer's key (the sender's, or for our own 1:1 message the recipient's): the
+   first key seen is trusted silently; a higher key id, or other bytes under the same id,
+   replaces it and emits `AppEvent::Domain(KeyChanged { mid, fingerprint })`. A lower id (a
+   message sealed before a rotation) changes nothing.
+
+**Send plan (`SealKeys`).**
+
+- No keychain → `NotSealable(NoKeychain)`; a chat passed to `mark_not_allowed` →
+  `NotSealable(NotAllowed)` until restart.
+- 1:1: `negotiateE2EEPublicKey`, reused for `NEGOTIATION_TTL` on the tokio clock. No key,
+  `NOT_FOUND` or `specVersion` ≤ 0 → `PeerDisabled`; `specVersion` 1 is v1, 2 or more v2
+  (**[INFERENCE]**: no version above 2 is documented). A fresh answer goes through TOFU and
+  is stored as a peer key. The secret is `X25519(our current key, peer key)`.
+- Groups and rooms: the latest group key is cached in memory. On a miss,
+  `getLastE2EEGroupSharedKey(chat, 2)` is unwrapped and stored; on `NOT_FOUND`, or after
+  `invalidate(chat, GroupKey)`, a new key is registered
+  ([e2ee.md §9.1](../prepare/e2ee.md#91-creating-and-registering-a-group-key)):
+  `getLastE2EEPublicKeys` plus our current key (the server may leave us out; any entry for us
+  is replaced by it); a joined member of the stored chat without a key → `MemberWithoutKey`;
+  more than `MAX_GROUP_KEY_MEMBERS` keys → `TooManyMembers`; otherwise a fresh clamped key is
+  wrapped with our current key for each member and sent with `registerE2EEGroupKey` (key
+  version 1, parallel lists). The answer must unwrap to the key we generated. Fetches and
+  registrations of group keys are serialized, so concurrent sends register at most one key.
+  The secret is `X25519(group key, our current public key)`, unclamped like the official
+  apps for a legacy unclamped key.
+- `version` and `allowed_types` come from the negotiation or the group key (`specVersion`
+  missing on a group key: v2). `invalidate(chat, Negotiation)` drops the peer's negotiation;
+  `next_nonce` is `E2eeRepo::next_nonce`.
+
+The unit tests (`e2ee::`) use `FakeLineApi`, `FakeStore` and real crypto with synthetic keys:
+1:1 (v2 with `REPLACE`, our own v1 message under an older key of ours) and group round trips
+sealed with `seal` as the peer; every failure state, including a tampered tag; the
+`(mid, keyId)` cache with two peers sharing a key id; group keys per generation; the re-login
+notice once; a replayed salt that `wire_message` does not store while the same message
+re-fetched opens; one `KeyChanged` with a 16 × 4 hex fingerprint on rotation; sealed media
+keys; the negotiation TTL on a paused clock; registration on `NOT_FOUND` with ourselves added
+(each member unwraps the same key); `MemberWithoutKey`, `TooManyMembers`, `NotAllowed`,
+`PeerDisabled`, `NoKeychain`; and keychain payload round trips and rejects (the linejs
+keychain cases). The store contract (`store::contract_e2ee`, both stores) covers peer keys,
+TOFU, group key generations, nonces and replay records, and `SqlStore` keeps nonces and replay
+records across a reopen. `tests/e2ee.rs` runs against mocked-server over `LineClient`: a
+peer-sealed 1:1 message and a member's group message under the seeded group key open after
+`getRecentMessagesV2`, the seeded key plans a send, and a group without a key gets one
+registered.
+
+## Send pipeline (`line_service::send`)
+
+```rust,ignore
+pub const MAX_RETRIES: u32 = 3;                     // per attempt, all with the same reqSeq
+
+pub struct SendQueue<A, S, K, M> { /* Clone shares the queue */ }
+impl<A: TalkApi + 'static, S: Store + Clone + 'static, K: SealKeys + 'static, M: MediaSend + 'static>
+    SendQueue<A, S, K, M>
+{
+    pub fn new(me: Mid, api: A, store: S, keys: K, media: M, limiter: RateLimiter,
+               echoes: SentEchoes, events: broadcast::Sender<AppEvent>) -> Self;
+    pub async fn start(&self) -> Result<(), AppError>;      // recovery, then the workers
+    pub async fn send(&self, outgoing: Outgoing) -> Result<(), AppError>;
+    pub async fn retry(&self, id: ClientMsgId) -> Result<(), AppError>;
+    pub async fn discard(&self, id: ClientMsgId) -> Result<(), AppError>;
+    pub async fn set_consent(&self, chat: ChatId, consent: PlaintextConsent) -> Result<(), AppError>;
+    pub async fn shutdown(&self);
+}
+```
+
+The outbox state machine behind `Backend::send`, `retry_send`, `discard_send` and
+`set_plaintext_consent`. The engine passes its `Limited` client as `api` with the same
+`RateLimiter`, the key store as `keys` and the media service as `media`
+([e2ee.md §18](../prepare/e2ee.md#18-implementation-notes-for-line4linux-rs),
+[line-api.md §4.4](../prepare/line-api.md#44-messages)).
+
+- **Commands.** `send` rejects an empty text (`Invalid`) and a group or room the store does
+  not know (`NotFound`); a peer chat is always accepted. A `client_msg_id` still in the outbox
+  is accepted again without effect. Otherwise the entry is stored `Queued`, published
+  (`AppEvent::Outbox`) and its chat's worker is woken. `retry` queues a `Failed` entry again
+  (`Invalid` otherwise); `discard` removes any entry that is not `Sending` (`OutboxRemoved`).
+  `set_consent` stores the answer and publishes the chat's row: `Granted` queues the chat's
+  `AwaitingConsent` entries again, `Refused` fails them with `PlaintextRefused`. These state
+  changes and the workers' are serialized, so a discarded entry is never sent and a consent
+  answer is never missed.
+- **`start`** runs once, before the first command: an entry still `Sending` becomes
+  `Failed { Network }` (it may or may not have reached LINE, so resending is the user's call),
+  `Queued` entries are sent, `AwaitingConsent` and `Failed` entries stay, and an entry left
+  `Sent` (stored, not yet removed) is removed.
+- **Workers.** One task per chat with pending entries; it ends when none is left. It takes the
+  chat's entries in outbox order, stops at an `AwaitingConsent` entry (later ones wait behind
+  it) and passes over failed ones. Before each entry it waits for `RateLimiter::wait_ready`, so
+  after a rate-limit signal the next entry goes out once the pause is over; when the limiter
+  is blocked (`ABUSE_BLOCK`) every queued entry of the chat fails with `RateLimited`.
+  `shutdown` lets each worker finish its current entry (a worker waiting for a pause stops at
+  once) and waits for them; `Queued` entries go out after the next `start`.
+- **Route.** Text is `NONE` (0), a sticker `STICKER` (7), image, video, audio and file 1, 2, 3
+  and 14, a location `LOCATION` (15). A type outside `SEALABLE_CONTENT_TYPES` (the sticker) is
+  always sent plain, without consent ([e2ee.md §11](../prepare/e2ee.md#11-other-content-types-what-is-and-is-not-sealed)).
+  Otherwise `SealKeys::seal_plan` decides, and for media `MediaSend::flow` too (asked only
+  when the plan would seal the type): the message is sealed iff the plan is `Sealed`, its
+  `allowed_types` holds the type and media takes the `Sealed` flow. `set_sealable(chat, plan is
+  Sealed)` stores the badge. A message that is not sealed takes the consent path: `Granted`
+  sends plain, `Refused` fails (`PlaintextRefused`), `NotAsked` parks the entry in
+  `AwaitingConsent`, which is the GUI's cue to ask once for the chat. Plaintext is never
+  automatic.
+- **Attempt.** The entry becomes `Sending`; a fresh `reqSeq` comes from
+  `StoreReqSeq::talk` and goes to `SentEchoes::expect` before the request. `sendMessage`
+  carries `to`, `contentType` and `contentMetadata`; a reply sets `relatedMessageId`,
+  `messageRelationType = REPLY` and `relatedMessageServiceCode = TALK`; mentions (`MENTION`)
+  and sticker keys are plaintext metadata in both modes.
+  - *Plain:* `from` = us, `text` for text, `REPLACE` and `STICON_OWNERSHIP` for inline emoji,
+    `location` with degrees = micro-degrees / 10⁶.
+  - *Sealed:* no `from`, `text` or `location`; the payload is the text with its `REPLACE`
+    object, the location, or (media) the key material and file name of
+    `MediaSend::upload_sealed`, whose `SID`/`OID`/… metadata is merged. `STICON_OWNERSHIP`
+    stays plaintext, as OkLine's port of the extension's `EL` leaves it
+    ([e2ee.md §11](../prepare/e2ee.md#11-other-content-types-what-is-and-is-not-sealed)).
+    `seal` uses `SealKeys::next_nonce` for v2 (v1 has no counter); `contentMetadata` gains
+    `e2eeVersion` (`"1"`/`"2"`) and `contentType` (decimal)
+    ([e2ee.md §8.3](../prepare/e2ee.md#83-contentmetadata-flags)).
+  - *Plain media:* `MediaSend::plain_metadata` before `sendMessage`, `upload_plain(server id)`
+    after it, tried once more on failure; a second failure fails the entry (`Network`, logged;
+    the server message exists without its file).
+- **Success.** The local copy is built from the outgoing message (text, metadata including
+  `REPLACE` and, for sealed media, `FILE_NAME`, the reply, `e2ee` = `Sealed(V1|V2)` or `Plain`,
+  `client_msg_id`) with the server's `id` and `createdTime` (now when absent). For sealed media
+  `put_media_key(id, key material)` runs first, then `upsert_message`. Events, in order:
+  `Outbox(Sent { id })`, `Domain(MessageUpserted)`, `OutboxRemoved`, `ChatListUpdated`.
+- **Errors.** At most `MAX_RETRIES` (3) retries per attempt, all with the same `reqSeq`.
+  [line-api.md §6.2](../prepare/line-api.md#62-common-errorcode-values-and-what-to-do) and
+  [e2ee.md §4.3](../prepare/e2ee.md#43-relevant-enums) disagree on some E2EE codes; this table
+  decides:
+
+  | Error | Action |
+  |---|---|
+  | `E2ee` 82 `E2EE_RETRY_ENCRYPT` | seal again with a fresh nonce and resend; a plain send drops the negotiation and plans again, and fails (`Rejected { 82 }`) if the chat still cannot be sealed |
+  | `E2ee` 83, 84, 86, 87, 88, 90 | `invalidate(chat, Negotiation)`, plan again: sealed → seal and resend; not sealable → the consent path |
+  | `E2ee` 89, 98, 100 | `mark_not_allowed(chat)`, `set_sealable(chat, false)`, then the consent path (never silent plaintext) |
+  | `E2ee` 99 `E2EE_RECREATE_GROUP_KEY` | `invalidate(chat, GroupKey)`, plan again (the key store registers a new group key), seal and resend |
+  | `Retryable(RefreshMediaFlow)` (122) | `refresh_flow(chat)`, plan and upload again, resend |
+  | `RateLimited(_)` | `Failed { RateLimited }`; `Limited` has already paused the limiter |
+  | `Transport`, `Protocol`, `Retryable(Once / RefreshToken / BackOff / PollAgain)` | `Failed { Network }`, resend is manual |
+  | `InvalidRequest { code }`, `NotFound { code }`, other `E2ee` codes, `NotCapable` | `Failed { Rejected { code or 0 } }` |
+  | `LoggedOut`, `MustUpgrade` | `Failed { Network }`, then the queue stops |
+  | a retry beyond the third | `Failed { Rejected { code } }` |
+
+  E2EE codes on a type that is never sealed are `Rejected { code }`. The same mapping applies
+  when the key plan, the media flow or the nonce fails (without retries); a key store failure
+  that is not an RPC error fails the entry with `Network`. An attempt that ends without
+  success calls `SentEchoes::forget(seq)`; an entry released from `AwaitingConsent` later, or
+  retried, starts a new attempt with a new `reqSeq`.
+
+The unit tests (`send::policy`, `send::queue`) run the queue over `Limited<FakeLineApi>`,
+`FakeStore` and scripted `SealKeys` and `MediaSend` fakes on tokio's paused clock: the retry
+table, the same `reqSeq` across retries with a fresh nonce for 82, renegotiation (84), a new
+group key (99), the media step redone (122), 98 parking for consent and a new `reqSeq` once
+granted, the end after three retries, the queue stopping on `LoggedOut`; a rate-limit answer
+failing its entry while the next one waits for the 5-minute (±20 %) pause; `ABUSE_BLOCK`
+failing the rest; consent asked once per chat (`Granted` releases in order, `Refused` fails);
+a sealed text whose `REPLACE` is inside the ciphertext, opened with the peer's key; a sticker
+sent plain without consent; plain media uploaded after the message with one more try;
+idempotent `send`; restart recovery; and per-chat order past a failed entry.
+`tests/send.rs` sends a sealed 1:1 text through `LineClient` to `mocked-server` with real
+synthetic keys and opens the recorded chunks with the peer's key.
+
+## Media pipeline and cache (`line_service::media`)
+
+```rust,ignore
+pub const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;  // larger files: MediaUnreadable
+pub const MAX_DOWNLOAD_BYTES: u64 = 1 << 30;          // largest body read before verifying
+pub const CACHE_BUDGET_BYTES: u64 = 1 << 30;          // LRU budget of the cache
+pub const DEFAULT_FLOW_TTL: Duration;                 // 1 h
+
+pub struct MediaService<A, O, S, C> { /* Clone shares the caches and the OBS token */ }
+impl<A: TalkApi + ObsTokenSource + Clone, O: ObsClient, S: Store, C: CdnClient> MediaService<A, O, S, C> {
+    pub fn new(api: A, obs: O, cdn_client: C, cdn: Cdn, store: S, limiter: RateLimiter,
+        cache_root: PathBuf) -> Self;
+    pub async fn fetch(&self, request: MediaRequest) -> Result<MediaFile, AppError>;
+    pub async fn wipe(&self) -> std::io::Result<()>;      // logout
+}
+impl MediaSend for MediaService<A, O, S, C>;             // flow, refresh_flow, upload_sealed,
+                                                         // plain_metadata, upload_plain
+
+// line_service::store
+pub enum AttachmentKind { Image, Video, Audio, File }
+pub struct AttachmentRecord { pub message: MessageId, pub kind: AttachmentKind,
+    pub obs_oid: Option<String>, pub obs_service: Option<String>, pub size: Option<u64>,
+    pub file_name: Option<Redacted<String>>, pub local_path: Option<String>, pub thumb_path: Option<String> }
+pub enum CacheKind { Media, Thumb, Sticker, Avatar }    // media/, thumbs/, stickers/, avatars/
+pub trait MediaRepo: Send + Sync {
+    fn attachment(&self, message: MessageId) -> impl Future<Output = Result<Option<AttachmentRecord>, StoreError>> + Send;
+    fn upsert_attachment(&self, record: AttachmentRecord) -> impl Future<Output = Result<(), StoreError>> + Send;
+    fn touch_cache(&self, path: &str, kind: CacheKind, bytes: u64, at: Timestamp) -> impl Future<Output = Result<(), StoreError>> + Send;
+    fn cache_total(&self) -> impl Future<Output = Result<u64, StoreError>> + Send;
+    fn oldest_cache_entry(&self) -> impl Future<Output = Result<Option<(String, u64)>, StoreError>> + Send;
+    fn remove_cache_entry(&self, path: &str) -> impl Future<Output = Result<(), StoreError>> + Send;
+}
+```
+
+`MediaService` is the engine's media side: it serves `Backend::fetch_media` and is the
+`MediaSend` the send queue calls. OBS requests go through `ObsSession::new(obs, api)` (the
+plain access token, an encrypted OBS token after a `401`/`403`,
+[api.md](api.md#obssession-line_apiobs)); CDN objects through `CdnClient`
+([transport.md](transport.md#cdnclient-fetching-cdn-objects)). Every OBS upload or download
+and every CDN `GET` takes a `RateLimiter` token first, and `determineMediaMessageFlow` goes
+through `api`, which the engine passes as `Limited`, so media shares the session's budget.
+
+- **Flow.** `flow(chat, content_type)` caches the `flowMap` of `determineMediaMessageFlow`
+  per chat for its `cacheTtlMillis` on the tokio clock; a missing or non-positive TTL means
+  `DEFAULT_FLOW_TTL` (**[INFERENCE]**: no reference names a default). `V2` is `Sealed`; `V1`,
+  another value or a content type missing from the map is `Plain`. `refresh_flow(chat)`
+  forgets the chat's answer (error 122 `REFRESH_MEDIA_FLOW`,
+  [e2ee.md §10.1](../prepare/e2ee.md#101-flow-selection)).
+- **Sealed upload** ([e2ee.md §10.3](../prepare/e2ee.md#103-upload-obs-and-message),
+  [line-protocol.md §7.4](../prepare/line-protocol.md#74-e2ee-media-at-the-transport-level-linejs-uploadmediabye2ee)).
+  `upload_sealed` reads the file (unreadable, or larger than `MAX_UPLOAD_BYTES`:
+  `SendFailure::MediaUnreadable`), draws fresh key material and encrypts it, chunk-tagged
+  for video. The blob goes to `talk/<emi|emv|ema|emf>/reqid-<uuid>` with `type: file`, the
+  file name, `cat: original` for a `.gif`, and `application/octet-stream`, except that a
+  video is sent with its MIME type (`video/mp4` unless the extension says otherwise). Then
+  an image uploads the same blob as `<OID>__ud-preview` (no thumbnail is generated) and a
+  non-empty video its hash list as `<OID>__ud-hash` (named `hash`); each must answer the
+  main OID, else `Network`. The metadata is `SID`, `OID`, `FILE_SIZE` (a video's
+  ciphertext without the tag, the whole blob otherwise), `MEDIA_CONTENT_INFO` for images
+  (`category`, `fileSize`, `extension`, `animated`) and `e2eeMark: "2"` for videos; the send
+  queue adds `e2eeVersion` and `contentType`. `DURATION` is never sent, because nothing
+  probes the media: mocked-server accepts that, but linejs notes that LINE then shows a
+  video as 0:00 (**[INFERENCE]**, unverified live). The `SealedUpload` carries the key
+  material and the file name for the sealed payload. OBS and token failures are `Network`,
+  a limiter or token rate limit is `RateLimited`.
+- **Plain flow** (message first, [line-protocol.md §7.3](../prepare/line-protocol.md#73-upload)).
+  `plain_metadata` gives `FILE_SIZE`, plus `FILE_NAME` for files, for `sendMessage`;
+  `upload_plain(id)` then posts the file to `talk/m/<id>` with the kind's `type`,
+  `cat: original` for images and the MIME type of the extension (`jpg`/`jpeg`, `png`, `gif`,
+  `mp4`, `m4a`; else `application/octet-stream`).
+- **Fetching message media.** In order: the message (`NotFound`), an image, video, audio or
+  file content type (`Invalid`), the cache (a hit makes no request), `FILE_EXPIRE_TIMESTAMP`
+  in seconds ([line-api.md §5.4](../prepare/line-api.md)): past it is `NotFound` with no
+  request. A plain message downloads `talk/m/<id>` (`/preview` for `Thumbnail`). Any other
+  message needs its key from `MediaKeyRepo` (`NotFound` without, so an undecryptable message
+  has no media) and downloads `talk/<SID>/<OID>` with `X-Talk-Meta`
+  ([line-protocol.md §7.4](../prepare/line-protocol.md#74-e2ee-media-at-the-transport-level-linejs-uploadmediabye2ee)):
+  `Thumbnail` is `<OID>__ud-preview`, a full video also fetches `<OID>__ud-hash` and opens
+  through `ChunkedMediaDecryptor` (the tag over the hash list first, then each 128 KiB chunk
+  against its hash, and the list must cover the ciphertext exactly), anything else verifies
+  the tag over the whole blob before decrypting. A body is read up to
+  `MAX_DOWNLOAD_BYTES` (**[INFERENCE]**). OBS `404` is `NotFound` (expired or missing), other
+  OBS failures `Network`, token failures map like `ApiError`, a paused limiter is
+  `RateLimited`, and media that does not verify is `Internal("media did not verify")` with
+  nothing written.
+- **Fetching CDN objects.** `Sticker` is `sticker.png` or `sticker_animation.png`, `Sticon` its
+  emoji image, `Picture(mid)` the `picturePath` of our profile, a contact, or a group or room
+  (`NotFound` when none has one), `/small` for `Thumbnail`. A group's picture on the profile
+  CDN host is **[INFERENCE]**.
+- **Cache layout.** Under `cache_root`: `media/`, `thumbs/`, `stickers/`, `avatars/`, created
+  with mode 0700. Message media is named by the lowercase hex SHA-256 of its plaintext plus
+  the extension of `FILE_NAME` (ASCII letters and digits, at most 8, lowercased) or
+  `jpg`/`mp4`/`m4a`/`bin` by kind (`jpg` for the previews of non-images); CDN objects by the
+  SHA-256 of their URL plus `.png` (stickers, emoji) or `.jpg` (pictures), since a CDN URL is
+  immutable ([line-protocol.md §7.6](../prepare/line-protocol.md#76-download-previews-metadata-cdn-patterns)).
+  A file is written as `.tmp-<uuid>` (mode 0600) in its directory, synced, then renamed; when
+  the name exists already the temporary file is deleted instead, so a file is never
+  rewritten and is complete whenever its path is returned. Returned paths are absolute.
+- **Index.** A downloaded message file upserts its `attachment` row (`local_path` or
+  `thumb_path` relative to the root, the OBS sid and oid, the plaintext size of the
+  original, `FILE_NAME`; the key stays in `e2ee_media_key`), and every file touches its
+  `media_cache` entry. A hit is a stored (messages) or computed (CDN) path whose file
+  exists; it moves the entry's last access. Access times are the wall clock made strictly
+  increasing, so the LRU order is total.
+- **Eviction.** After each new file, while the index holds more than `CACHE_BUDGET_BYTES`,
+  the least recently used unpinned file is deleted with its entry, which also clears the
+  attachment paths on it. The new file is never evicted, even when it alone is over budget.
+- **Concurrency.** Two fetches of one object may both download; the rename rule keeps one
+  file. `wipe` deletes everything under the root; index rows left behind point at missing
+  files and count as misses.
+
+`MediaRepo` invariants (`FakeStore` and `SqlStore`, tables `attachment` and `media_cache` of
+`0001_init.sql`): one attachment per message; `upsert_attachment` replaces it and is
+`NotFound` without the message row; it goes with its message when the chat is removed.
+`oldest_cache_entry` is the unpinned entry with the smallest last access, then path;
+`remove_cache_entry` also clears every `local_path` / `thumb_path` equal to the path (the row
+turns `remote` once both are clear).
+
+Tests: the store contract (`contract_media`, both stores) covers attachments needing their
+message, replacement and removal with the chat, cache totals and LRU order, and clearing
+attachment paths. The unit tests (`media`) cover the flow cache's TTL, default TTL and
+refresh on a paused clock; LRU eviction order, a file over budget staying, and a cached
+name never rewritten with the 0700/0600 modes; an expired file making no request (the
+timestamp read as seconds); a sealed file opened once and then served from the cache; a
+file that does not verify writing nothing; and `wipe`. `tests/media.rs` runs against
+mocked-server over TLS: sealed image, video, audio and file round trips are byte-equal (the
+`__ud-preview` and `__ud-hash` uploads present, `FILE_SIZE` per kind), an expired object is
+`NotFound`, a sticker and a picture come from the CDN once each, and the plain flow
+(`flow` is `Plain` after `set_media_flow(IMAGE, V1)`) uploads to `talk/m/<id>` and fetches
+back the same bytes.

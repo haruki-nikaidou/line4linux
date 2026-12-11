@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO key_fingerprint (mid, fingerprint) VALUES (?1, ?2)\n             ON CONFLICT (mid) DO UPDATE SET fingerprint = excluded.fingerprint",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "17e1e4ca162f0c9e36f86a97ea6e3577aebacbf8feb51377510a118e6a880292"
+}

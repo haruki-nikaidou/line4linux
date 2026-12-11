@@ -769,14 +769,26 @@ crypto-relevant parts follow, from linejs `uploadMediaByE2EE` ([lj-obs-upload]) 
 Steps:
 
 1. Upload the blob to `POST https://obs.line-apps.com/r/talk/{SID}/reqid-{uuid}` with params
-   `{"type":"file","ver":"2.0","name":…}`. The response header `x-obs-oid` gives the OID.
+   `{"type":"file","ver":"2.0","name":…}`. The response header `x-obs-oid` gives the OID. A
+   video goes up under its file name with its video MIME type (`video/mp4`) as `content-type`,
+   because LINE clients stream it from OBS and give up on an anonymous
+   `application/octet-stream` object
+   ([linejs obs/mod.ts L352-L360](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L352-L360),
+   checked 2026-12-11).
 2. Upload the preview and/or hash sidecar to `talk/{SID}/{OID}__ud-preview|__ud-hash`. The
-   preview's returned OID must equal the main one.
+   preview's returned OID must equal the main one. linejs uploads a video's preview only when
+   there is a thumbnail, and its `__ud-hash` (named `hash`) only when the ciphertext is not
+   empty
+   ([L362-L407](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L362-L407),
+   checked 2026-12-11).
 3. `sendMessage(contentType=N, chunks=seal({"keyMaterial":b64(KM),"fileName":name}),
    contentMetadata={SID, OID, FILE_SIZE, e2eeVersion:"2", …})`. For video add
    `e2eeMark:"2", contentType:"2", DURATION:<ms>`, and set `FILE_SIZE = len(C)` (without the
-   tag). For images add `MEDIA_CONTENT_INFO = {"category":"original","fileSize":…,"extension":…,"animated":bool}`
-   ([lj-obs-meta]).
+   tag). Other media send `FILE_SIZE = len(C ‖ tag)`, "the historical full length"; `DURATION`
+   is sent only when the caller knows the clip length
+   ([L415-L426](https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/obs/mod.ts#L415-L426),
+   checked 2026-12-11). For images add `MEDIA_CONTENT_INFO = {"category":"original","fileSize":…,"extension":…,"animated":bool}`
+   with the same `fileSize` ([lj-obs-meta]).
 4. Download:
    1. Decrypt the chunks to get `keyMaterial` and `fileName`.
    2. `GET /r/talk/{SID}/{OID}` with header
@@ -802,7 +814,7 @@ Steps:
 | Location | sealed (v1/v2), payload in [§8.4](#84-plaintext-payloads-utf-8-json-compact) | AAD contentType 15 |
 | Contact card (13) | **not sealed**: not in the sealable whitelist ([ok-sealable]) | metadata in plaintext |
 | Sticker (7) | **not sealed** ([er2025]) | `STKID`/`STKPKGID` metadata visible to the server; sticker *suggestions* also leak typed keywords ([lb] §4.6) |
-| Emoji (sticon) and mentions in text | `REPLACE` goes **inside** the ciphertext (OkLine/extension, [ok-serialize]) | `MENTION` stays in plaintext `contentMetadata` **[INFERENCE]** (not in the extension's sealed set) |
+| Emoji (sticon) and mentions in text | `REPLACE` goes **inside** the ciphertext (OkLine/extension, [ok-serialize]); `STICON_OWNERSHIP` stays in plaintext `contentMetadata`, because OkLine's port of the extension's `EL` removes only `REPLACE` ([ok-build], checked 2026-12-11) | `MENTION` stays in plaintext `contentMetadata` **[INFERENCE]** (not in the extension's sealed set) |
 | Reactions | transport only ([er2025]) | |
 | Read receipts | transport only. Server timestamps, forgeable ([lb] §4.4). | |
 | Unsend | `unsendMessage(seq, messageId)`, no crypto | |
@@ -1467,6 +1479,7 @@ console.log(Buffer.concat([C, c.createHmac("sha256", okm.subarray(32, 64)).updat
 [ok-crypto-doc]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L1-L23
 [ok-crypto]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L84-L103
 [ok-serialize]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L54-L81
+[ok-build]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L169-L200
 [ok-chunks]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L106-L132
 [ok-chunks-v1]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L135-L157
 [ok-derive]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/e2ee_crypto.py#L233-L251

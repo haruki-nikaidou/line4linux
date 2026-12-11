@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO e2ee_group_key (chat_mid, group_key_id, private_key, fetched_at)\n             VALUES (?1, ?2, ?3, ?4)\n             ON CONFLICT (chat_mid, group_key_id) DO UPDATE\n             SET private_key = excluded.private_key, fetched_at = excluded.fetched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "a6c20016a59b1fa70cd9bcac4360d6ce7b8d4ecf0f424a0da82302451f242b0c"
+}

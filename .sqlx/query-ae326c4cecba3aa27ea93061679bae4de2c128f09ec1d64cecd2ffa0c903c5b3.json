@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT message_id FROM e2ee_replay WHERE chat_mid = ?1 AND from_mid = ?2 AND salt = ?3",
+  "describe": {
+    "columns": [
+      {
+        "name": "message_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "e2ee_replay",
+            "name": "message_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "ae326c4cecba3aa27ea93061679bae4de2c128f09ec1d64cecd2ffa0c903c5b3"
+}

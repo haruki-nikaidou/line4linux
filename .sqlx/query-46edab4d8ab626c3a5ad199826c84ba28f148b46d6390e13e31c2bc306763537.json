@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO e2ee_nonce_counter (chat_mid, next) VALUES (?1, 2)\n               ON CONFLICT (chat_mid) DO UPDATE SET next = next + 1\n               RETURNING next - 1 AS \"value!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "value!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "46edab4d8ab626c3a5ad199826c84ba28f148b46d6390e13e31c2bc306763537"
+}

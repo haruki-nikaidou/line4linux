@@ -9,10 +9,12 @@ use line_core::{
     MembershipChange, Message, MessageId, Mid, OutboxEntry, PlaintextConsent, Profile, Reaction,
     ReactionKind, ReadMarker, SearchHit, SearchQuery, SendState, Settings, Timestamp,
 };
+use line_protocol::e2ee::{KeyId, Secret32};
 
 use super::{
-    AccountRepo, ChatRepo, ContactRepo, MessageRepo, OutboxRepo, StoreError, SyncChange, SyncRepo,
-    Upsert, preview, search_hit,
+    AccountRepo, AttachmentRecord, CacheKind, ChatRepo, ContactRepo, E2eeRepo, MediaKeyRepo,
+    MediaRepo, MessageRepo, OutboxRepo, ReplayCheck, StoreError, SyncChange, SyncRepo, Upsert,
+    preview, search_hit,
 };
 use crate::sync::SyncCursor;
 
@@ -31,6 +33,17 @@ struct Inner {
     outbox: Vec<OutboxEntry>,
     cursor: SyncCursor,
     req_seq: BTreeMap<String, i64>,
+    media_keys: BTreeMap<MessageId, [u8; 32]>,
+    /// `(mid, keyId)` → public key, first seen, fetched.
+    peer_keys: BTreeMap<(Mid, KeyId), ([u8; 32], Timestamp, Timestamp)>,
+    tofu: BTreeMap<Mid, (KeyId, [u8; 32])>,
+    group_keys: BTreeMap<(ChatId, KeyId), [u8; 32]>,
+    nonces: BTreeMap<ChatId, u64>,
+    /// `(chat, from, salt)` → message, seen at.
+    replay: BTreeMap<(ChatId, Mid, Vec<u8>), (MessageId, Timestamp)>,
+    attachments: BTreeMap<MessageId, AttachmentRecord>,
+    /// `media_cache`: path → (bytes, last access).
+    media_cache: BTreeMap<String, (u64, Timestamp)>,
 }
 
 /// An in-memory store that follows every repository contract of [`Store`](super::Store).
@@ -180,6 +193,7 @@ impl Inner {
             removed = true;
             for (_, mid) in line {
                 self.messages.remove(&mid);
+                self.attachments.remove(&mid);
             }
         }
         let before = self.markers.len();
@@ -587,10 +601,200 @@ impl SyncRepo for FakeStore {
     }
 }
 
+impl MediaKeyRepo for FakeStore {
+    async fn put_media_key(
+        &self,
+        message: MessageId,
+        key_material: &Secret32,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .media_keys
+            .insert(message, *key_material.expose());
+        Ok(())
+    }
+
+    async fn media_key(&self, message: MessageId) -> Result<Option<Secret32>, StoreError> {
+        Ok(self
+            .lock()
+            .media_keys
+            .get(&message)
+            .map(|bytes| Secret32::from_bytes(*bytes)))
+    }
+}
+
+impl E2eeRepo for FakeStore {
+    async fn peer_key(&self, mid: &Mid, key_id: KeyId) -> Result<Option<[u8; 32]>, StoreError> {
+        Ok(self
+            .lock()
+            .peer_keys
+            .get(&(mid.clone(), key_id))
+            .map(|(public, ..)| *public))
+    }
+
+    async fn put_peer_key(
+        &self,
+        mid: &Mid,
+        key_id: KeyId,
+        public: &[u8; 32],
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        let entry = inner
+            .peer_keys
+            .entry((mid.clone(), key_id))
+            .or_insert((*public, at, at));
+        entry.0 = *public;
+        entry.2 = at;
+        Ok(())
+    }
+
+    async fn tofu_key(&self, mid: &Mid) -> Result<Option<(KeyId, [u8; 32])>, StoreError> {
+        Ok(self.lock().tofu.get(mid).copied())
+    }
+
+    async fn record_key_change(
+        &self,
+        mid: &Mid,
+        key_id: KeyId,
+        public: &[u8; 32],
+        fingerprint: &KeyFingerprint,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        inner.tofu.insert(mid.clone(), (key_id, *public));
+        inner
+            .fingerprints
+            .insert(mid.clone(), Some(fingerprint.clone()));
+        Ok(())
+    }
+
+    async fn group_key(
+        &self,
+        chat: &ChatId,
+        group_key_id: KeyId,
+    ) -> Result<Option<Secret32>, StoreError> {
+        Ok(self
+            .lock()
+            .group_keys
+            .get(&(chat.clone(), group_key_id))
+            .map(|bytes| Secret32::from_bytes(*bytes)))
+    }
+
+    async fn put_group_key(
+        &self,
+        chat: &ChatId,
+        group_key_id: KeyId,
+        key: &Secret32,
+        _at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock()
+            .group_keys
+            .insert((chat.clone(), group_key_id), *key.expose());
+        Ok(())
+    }
+
+    async fn next_nonce(&self, chat: &ChatId) -> Result<u64, StoreError> {
+        let mut inner = self.lock();
+        let next = inner.nonces.entry(chat.clone()).or_insert(1);
+        let value = *next;
+        *next += 1;
+        Ok(value)
+    }
+
+    async fn check_replay(
+        &self,
+        chat: &ChatId,
+        from: &Mid,
+        salt: &[u8],
+        message: MessageId,
+        at: Timestamp,
+    ) -> Result<ReplayCheck, StoreError> {
+        let mut inner = self.lock();
+        Ok(
+            match inner
+                .replay
+                .entry((chat.clone(), from.clone(), salt.to_vec()))
+            {
+                Entry::Vacant(slot) => {
+                    slot.insert((message, at));
+                    ReplayCheck::New
+                }
+                Entry::Occupied(seen) if seen.get().0 == message => ReplayCheck::Same,
+                Entry::Occupied(_) => ReplayCheck::Replay,
+            },
+        )
+    }
+
+    async fn prune_replay(&self, before: Timestamp) -> Result<(), StoreError> {
+        self.lock().replay.retain(|_, (_, seen)| *seen >= before);
+        Ok(())
+    }
+}
+
+impl MediaRepo for FakeStore {
+    async fn attachment(&self, message: MessageId) -> Result<Option<AttachmentRecord>, StoreError> {
+        Ok(self.lock().attachments.get(&message).cloned())
+    }
+
+    async fn upsert_attachment(&self, record: AttachmentRecord) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        if !inner.messages.contains_key(&record.message) {
+            return Err(StoreError::NotFound);
+        }
+        inner.attachments.insert(record.message, record);
+        Ok(())
+    }
+
+    async fn touch_cache(
+        &self,
+        path: &str,
+        _kind: CacheKind,
+        bytes: u64,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        self.lock().media_cache.insert(path.to_owned(), (bytes, at));
+        Ok(())
+    }
+
+    async fn cache_total(&self) -> Result<u64, StoreError> {
+        Ok(self
+            .lock()
+            .media_cache
+            .values()
+            .map(|(bytes, _)| bytes)
+            .sum())
+    }
+
+    async fn oldest_cache_entry(&self) -> Result<Option<(String, u64)>, StoreError> {
+        Ok(self
+            .lock()
+            .media_cache
+            .iter()
+            .min_by_key(|(path, (_, at))| (*at, *path))
+            .map(|(path, (bytes, _))| (path.clone(), *bytes)))
+    }
+
+    async fn remove_cache_entry(&self, path: &str) -> Result<(), StoreError> {
+        let mut inner = self.lock();
+        inner.media_cache.remove(path);
+        for record in inner.attachments.values_mut() {
+            if record.local_path.as_deref() == Some(path) {
+                record.local_path = None;
+            }
+            if record.thumb_path.as_deref() == Some(path) {
+                record.thumb_path = None;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::store::contract::{TestStore, store_contract_tests};
+    use crate::store::contract_e2ee::{TestE2eeStore, e2ee_contract_tests};
+    use crate::store::contract_media::media_contract_tests;
 
     impl TestStore for FakeStore {
         async fn set_next_req_seq(&self, counter: &str, next: i64) {
@@ -600,9 +804,20 @@ mod tests {
         async fn close(&self) {}
     }
 
+    impl TestE2eeStore for FakeStore {
+        async fn peer_key_first_seen(&self, mid: &Mid, key_id: KeyId) -> Option<Timestamp> {
+            self.lock()
+                .peer_keys
+                .get(&(mid.clone(), key_id))
+                .map(|(_, first_seen, _)| *first_seen)
+        }
+    }
+
     async fn open() -> ((), FakeStore) {
         ((), FakeStore::new())
     }
 
     store_contract_tests!(open);
+    e2ee_contract_tests!(open);
+    media_contract_tests!(open);
 }

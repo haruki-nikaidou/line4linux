@@ -13,7 +13,14 @@
 
 #[cfg(test)]
 mod contract;
+#[cfg(test)]
+mod contract_e2ee;
+#[cfg(test)]
+mod contract_media;
+mod e2ee;
 pub mod fake;
+mod media;
+mod media_key;
 pub mod sql;
 
 use line_core::{
@@ -26,7 +33,10 @@ use thiserror::Error;
 
 use crate::sync::SyncCursor;
 
+pub use e2ee::{E2eeRepo, ReplayCheck};
 pub use fake::FakeStore;
+pub use media::{AttachmentKind, AttachmentRecord, CacheKind, MediaRepo};
+pub use media_key::MediaKeyRepo;
 pub use sql::{DB_FILE_NAME, DbKey, OpenError, SqlStore};
 
 /// Characters of text kept in a chat-list preview.
@@ -386,11 +396,27 @@ pub trait SyncRepo: Send + Sync {
 /// Everything the engine stores. Implemented for every type that implements all
 /// repositories.
 pub trait Store:
-    AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo
+    AccountRepo
+    + ContactRepo
+    + ChatRepo
+    + MessageRepo
+    + OutboxRepo
+    + SyncRepo
+    + MediaKeyRepo
+    + E2eeRepo
+    + MediaRepo
 {
 }
 
 impl<T> Store for T where
-    T: AccountRepo + ContactRepo + ChatRepo + MessageRepo + OutboxRepo + SyncRepo
+    T: AccountRepo
+        + ContactRepo
+        + ChatRepo
+        + MessageRepo
+        + OutboxRepo
+        + SyncRepo
+        + MediaKeyRepo
+        + E2eeRepo
+        + MediaRepo
 {
 }

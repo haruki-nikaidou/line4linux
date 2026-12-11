@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO e2ee_peer_key (mid, key_id, public_key, first_seen_at, fetched_at)\n             VALUES (?1, ?2, ?3, ?4, ?4)\n             ON CONFLICT (mid, key_id) DO UPDATE\n             SET public_key = excluded.public_key, fetched_at = excluded.fetched_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "6262a86fd50a93b4f033189020cbf0185b5c894d6fe9b2b297e31448ac5213ca"
+}

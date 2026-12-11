@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT public_key FROM e2ee_peer_key WHERE mid = ?1 AND key_id = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "public_key",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "e2ee_peer_key",
+            "name": "public_key"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bb29d87f9984260fee30ecf78a92b8742a66c76085d3a7d9446f20bdb4c409b9"
+}
