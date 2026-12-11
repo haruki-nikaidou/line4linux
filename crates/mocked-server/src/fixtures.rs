@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use line_protocol::idl::{
     Chat, ChatType, Contact, ContactRelation, ContactStatus, ContactType, ContentType, Extra,
-    GroupExtra, MIDType, Message, Profile,
+    GroupExtra, MIDType, Message, ProductSummary, ProductSummaryList, ProductTypeSummary, Profile,
+    StickerIdRange, StickerResourceType, StickerSummary, SticonResourceType, SticonSummary,
 };
 
 /// Epoch of every fixture timestamp: 2026-01-01T00:00:00Z in milliseconds.
@@ -250,6 +251,111 @@ pub fn text_message(n: u64, from: &str, to: &str, to_kind: MidKind) -> Message {
     }
 }
 
+/// `shopId` of sticker packages (docs/src/prepare/line-api.md §4.11).
+pub const STICKER_SHOP: &str = "stickershop";
+/// `shopId` of LINE emoji products.
+pub const STICON_SHOP: &str = "sticonshop";
+/// Stickers in every fixture sticker package.
+pub const STICKERS_PER_PRODUCT: i32 = 8;
+
+/// The n-th synthetic sticker package id (a decimal string, like LINE's).
+pub fn sticker_product_id(n: u64) -> String {
+    (90_000_000 + n).to_string()
+}
+
+/// Owned sticker package `n` of resource type `kind`: [`STICKERS_PER_PRODUCT`] stickers in two
+/// id ranges, a `stickerHash`, no expiry.
+pub fn sticker_product(n: u64, kind: StickerResourceType) -> ProductSummary {
+    let first = i64::try_from(900_000_000 + n * 1_000).unwrap_or(i64::MAX);
+    let half = STICKERS_PER_PRODUCT / 2;
+    ProductSummary {
+        id: Some(sticker_product_id(n)),
+        name: Some(format!("テストスタンプ{n}")),
+        latest_version: Some(1),
+        granted_by_default: Some(false),
+        product_type_summary: Some(ProductTypeSummary {
+            sticker_summary: Some(StickerSummary {
+                sticker_id_ranges: Some(vec![
+                    StickerIdRange {
+                        start: Some(first),
+                        size: Some(half),
+                    },
+                    StickerIdRange {
+                        start: Some(first + 500),
+                        size: Some(STICKERS_PER_PRODUCT - half),
+                    },
+                ]),
+                sticker_hash: Some(hex32(n ^ 0x57c4)[..16].to_owned()),
+                default_display_on_keyboard: Some(true),
+                sticker_resource_type: Some(kind),
+                ..StickerSummary::default()
+            }),
+            ..ProductTypeSummary::default()
+        }),
+        valid_until: Some(-1),
+        installed_time: Some(time_millis(n)),
+        ..ProductSummary::default()
+    }
+}
+
+/// Owned LINE emoji product `n` (a 24-hex-digit id, like LINE's).
+pub fn sticon_product(n: u64) -> ProductSummary {
+    ProductSummary {
+        id: Some(hex32(n ^ 0x5717)[..24].to_owned()),
+        name: Some(format!("テスト絵文字{n}")),
+        latest_version: Some(1),
+        granted_by_default: Some(false),
+        product_type_summary: Some(ProductTypeSummary {
+            sticon_summary: Some(SticonSummary {
+                sticon_resource_type: Some(SticonResourceType::STATIC),
+                ..SticonSummary::default()
+            }),
+            ..ProductTypeSummary::default()
+        }),
+        valid_until: Some(-1),
+        installed_time: Some(time_millis(n)),
+        ..ProductSummary::default()
+    }
+}
+
+/// What the fixture account owns in `shop_id`, in the server's order; `None` for an unknown
+/// shop. Stickers: one package of each sendable resource type (1–6) and one `NAME_TEXT`
+/// package, which the picker leaves out. Emoji: two products.
+pub fn owned_products(shop_id: &str) -> Option<Vec<ProductSummary>> {
+    match shop_id {
+        STICKER_SHOP => Some(
+            [
+                StickerResourceType::STATIC,
+                StickerResourceType::ANIMATION,
+                StickerResourceType::SOUND,
+                StickerResourceType::ANIMATION_SOUND,
+                StickerResourceType::POPUP,
+                StickerResourceType::POPUP_SOUND,
+                StickerResourceType::NAME_TEXT,
+            ]
+            .into_iter()
+            .zip(1..)
+            .map(|(kind, n)| sticker_product(n, kind))
+            .collect(),
+        ),
+        STICON_SHOP => Some((1..=2).map(sticon_product).collect()),
+        _ => None,
+    }
+}
+
+/// The page of `products` starting at `offset`, at most `limit` long, with `totalSize`.
+pub fn product_page(
+    products: &[ProductSummary],
+    offset: usize,
+    limit: usize,
+) -> ProductSummaryList {
+    ProductSummaryList {
+        product_list: Some(products.iter().skip(offset).take(limit).cloned().collect()),
+        offset: i32::try_from(offset).ok(),
+        total_size: i32::try_from(products.len()).ok(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +407,7 @@ mod tests {
         round_trip(group_chat(1, 1, &[2, 3]));
         let to = mid(MidKind::Group, 1);
         round_trip(text_message(7, &mid(MidKind::User, 1), &to, MidKind::Group));
+        round_trip(product_page(&owned_products(STICKER_SHOP).unwrap(), 0, 100));
+        round_trip(product_page(&owned_products(STICON_SHOP).unwrap(), 0, 100));
     }
 }

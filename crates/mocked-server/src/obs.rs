@@ -273,12 +273,24 @@ fn text(value: &str) -> HeaderValue {
 /// The CDN answer for `path`: [`fixtures::cdn_image`] for the sticker, emoji and profile
 /// picture layouts of §7.6, `404` for anything else.
 fn cdn(path: &str) -> MockResponse {
-    let sticker = path
+    let sticker_file = |file: &str| {
+        matches!(
+            file,
+            "sticker.png" | "sticker_animation.png" | "sticker_popup.png"
+        )
+    };
+    let v1 = path
         .strip_prefix("/stickershop/v1/sticker/")
         .and_then(|rest| rest.split_once("/android/"))
-        .is_some_and(|(id, file)| {
-            !id.is_empty() && matches!(file, "sticker.png" | "sticker_animation.png")
+        .is_some_and(|(id, file)| !id.is_empty() && sticker_file(file));
+    let v2 = path
+        .strip_prefix("/stickershop/v2/sticker/")
+        .and_then(|rest| rest.split_once("/android/"))
+        .and_then(|(id_hash, file)| Some((id_hash.split_once('/')?, file)))
+        .is_some_and(|((id, hash), file)| {
+            !id.is_empty() && !hash.is_empty() && !hash.contains('/') && sticker_file(file)
         });
+    let sticker = v1 || v2;
     let sticon = path
         .strip_prefix("/sticonshop/v1/sticon/")
         .and_then(|rest| rest.split_once("/android/"))
@@ -337,12 +349,14 @@ impl MockServerBuilder {
     }
 
     /// Serves the public CDN layouts of §7.6 without authentication: sticker images under
-    /// `/stickershop/v1/sticker/`, emoji under `/sticonshop/v1/sticon/` and profile pictures
-    /// under `/0h…` (with an optional `/small`), each [`fixtures::cdn_image`] of its path.
+    /// `/stickershop/v1/sticker/` and, with a package hash, `/stickershop/v2/sticker/`, emoji
+    /// under `/sticonshop/v1/sticon/` and profile pictures under `/0h…` (with an optional
+    /// `/small`), each [`fixtures::cdn_image`] of its path.
     pub fn cdn(self) -> MockServerBuilder {
         let route =
             || PlainRoute::new(|request: MockRequest| std::future::ready(cdn(&request.path)));
         self.prefix_route(Method::GET, "/stickershop/v1/sticker/", route())
+            .prefix_route(Method::GET, "/stickershop/v2/sticker/", route())
             .prefix_route(Method::GET, "/sticonshop/v1/sticon/", route())
             .prefix_route(Method::GET, "/0h", route())
     }

@@ -10,7 +10,7 @@
 use line_core::{AppError, KickReason};
 use line_protocol::idl::{
     AccessTokenRefreshErrorCode, AccessTokenRefreshException, ErrorCode, SecondaryQrCodeErrorCode,
-    SecondaryQrCodeException, ServiceException, TalkException,
+    SecondaryQrCodeException, ServiceException, ShopErrorCode, ShopException, TalkException,
 };
 use line_protocol::thrift::DecodeError;
 use line_protocol::transport::TransportError;
@@ -194,6 +194,11 @@ pub enum Retry {
     /// HTTP 408 or 410: the long-poll window ended without news; poll again
     /// (`line-api.md` §3.2 step 4, `line-protocol.md` §3.3).
     PollAgain,
+    /// `ShopException` `INTERNAL_SERVER_ERROR`, `SERVICE_IN_MAINTENANCE_MODE` or
+    /// `SERVICE_UNAVAILABLE`: the shop is down. Keep what is cached and try again at the next
+    /// trigger (login, `NOTIFIED_UPDATE_PURCHASES`, the user), never at once
+    /// (`line-api.md` §4.11).
+    Later,
 }
 
 /// Which kind of call failed; some codes mean different things per context.
@@ -206,7 +211,7 @@ pub enum CallContext {
     /// Calls that check or end the session: `getProfile` (also right after login),
     /// `logoutV2`, `logoutZ`. Generic logout reasons and must-upgrade codes count here.
     Session,
-    /// Every other TalkService or SyncService call.
+    /// Every other TalkService, SyncService or ShopService call.
     Talk,
 }
 
@@ -268,6 +273,7 @@ pub fn classify(context: CallContext, failure: CallFailure) -> ApiError {
         CallFailure::Exception(ServiceException::AccessTokenRefresh(exception)) => {
             classify_refresh(&exception)
         }
+        CallFailure::Exception(ServiceException::Shop(exception)) => classify_shop(&exception),
     }
 }
 
@@ -405,6 +411,29 @@ fn classify_refresh(exception: &AccessTokenRefreshException) -> ApiError {
     }
 }
 
+/// `ShopException` (`line-api.md` §4.11). Whether `DESKTOPWIN` may call ShopService is
+/// unverified, so the not-capable reason is honoured here too. `AUTHENTICATION_FAILED` is read
+/// as an expired token **[INFERENCE from the name]**: refresh and replay once, and only a
+/// refused refresh ends the session.
+fn classify_shop(exception: &ShopException) -> ApiError {
+    if exception
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.to_ascii_lowercase().contains(NOT_CAPABLE_REASON))
+    {
+        return ApiError::NotCapable;
+    }
+    match exception.code {
+        Some(ShopErrorCode::AUTHENTICATION_FAILED) => ApiError::Retryable(Retry::RefreshToken),
+        Some(
+            ShopErrorCode::INTERNAL_SERVER_ERROR
+            | ShopErrorCode::SERVICE_IN_MAINTENANCE_MODE
+            | ShopErrorCode::SERVICE_UNAVAILABLE,
+        ) => ApiError::Retryable(Retry::Later),
+        _ => ApiError::InvalidRequest { code: None },
+    }
+}
+
 /// The request-error column of the `ApiError` → user-visible state table
 /// (`docs/src/architecture/api.md`). Session effects (kicked, upgrade required) are applied
 /// by the engine; this only tells the GUI why the request failed.
@@ -430,5 +459,39 @@ impl From<ApiError> for AppError {
             }
             ApiError::KeyHandOver(_) => AppError::Internal("E2EE key hand-over failed".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shop(code: ShopErrorCode, reason: &str) -> ApiError {
+        let exception = ShopException {
+            code: Some(code),
+            reason: Some(reason.into()),
+            parameter_map: None,
+        };
+        classify(CallContext::Talk, ServiceException::Shop(exception).into())
+    }
+
+    #[test]
+    fn shop_exceptions_never_end_the_session_directly() {
+        assert_eq!(
+            shop(ShopErrorCode::AUTHENTICATION_FAILED, ""),
+            ApiError::Retryable(Retry::RefreshToken)
+        );
+        assert_eq!(
+            shop(ShopErrorCode::SERVICE_IN_MAINTENANCE_MODE, ""),
+            ApiError::Retryable(Retry::Later)
+        );
+        assert_eq!(
+            shop(ShopErrorCode::NOT_FOUND, "API method not capable"),
+            ApiError::NotCapable
+        );
+        assert_eq!(
+            shop(ShopErrorCode::NOT_FOUND, ""),
+            ApiError::InvalidRequest { code: None }
+        );
     }
 }

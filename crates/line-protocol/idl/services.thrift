@@ -16,6 +16,12 @@
 // - `CHRLINE api.py`: CHRLINE/api.py @ 3ee320668e2da6fc04b50e2054b880e86d23434d
 //   (https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/CHRLINE/api.py),
 //   Copyright (c) 2021, DeachSword, BSD 3-Clause License.
+// - `line.thrift`: linejs resources/line/line.thrift @ d97c818462528db0cee6bd93997fcf519cedbf6c
+//   (https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift).
+// - `CHRLINE ShopService.py`: CHRLINE/services/ShopService.py @ 3ee320668e2da6fc04b50e2054b880e86d23434d
+//   (https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/CHRLINE/services/ShopService.py).
+// - CHRLINE-Thrift @ 49aed159e08d8db368add63fddc6c63562187068 (https://github.com/DeachSword/CHRLINE-Thrift):
+//   DeachSword, Apache License 2.0.
 // Full licence notices: `NOTICE`. Which methods are generated, and on which endpoint, is decided
 // by `allowlist.txt`; the declared exception per endpoint is `Endpoint::exception` in Rust.
 
@@ -121,4 +127,13 @@ service AuthService {
     void logoutV2() throws (1: TalkException e);
     // Source: chrline.thrift L5389.
     void logoutZ() throws (1: TalkException e);
+}
+
+// ShopService (docs/src/prepare/line-api.md §4.11); exception: CHRLINE-Thrift ShopService.thrift L18.
+service ShopService {
+    // Source: linejs line.thrift `getOwnedProductSummaries_args` L14670-L14674 (args 2-5; linejs adds a stray
+    // `1: LiffViewWithoutUserContextRequest` and an unresolved result, docs/src/prepare/line-api.md §4.11);
+    // CHRLINE ShopService.py L62-L72; result: CHRLINE-Thrift subs/ShopService/ShopService.thrift L18
+    // (https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ShopService.thrift#L18).
+    ProductSummaryList getOwnedProductSummaries(2: string shopId, 3: i32 offset, 4: i32 limit, 5: Locale locale) throws (1: ShopException e);
 }

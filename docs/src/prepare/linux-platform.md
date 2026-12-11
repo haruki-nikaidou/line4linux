@@ -643,6 +643,8 @@ CREATE TABLE message (
   UNIQUE (account_id, server_id)
 ) STRICT;
 CREATE INDEX message_by_chat_time ON message(account_id, chat_mid, created_time DESC);
+CREATE INDEX message_stickers ON message(account_id, created_time DESC)
+  WHERE content_type = 7;                        -- recently received stickers (line-api.md §4.11)
 
 CREATE VIRTUAL TABLE message_fts USING fts5(
   text, content='message', content_rowid='id', tokenize='trigram'
@@ -697,9 +699,25 @@ CREATE TABLE media_cache (                       -- LRU index for $XDG_CACHE_HOM
   path TEXT PRIMARY KEY, kind TEXT NOT NULL, bytes INTEGER NOT NULL,
   last_access INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-CREATE TABLE sticker_package (
-  package_id TEXT PRIMARY KEY, version INTEGER, title TEXT, fetched_at INTEGER
+CREATE TABLE sticker_package (                   -- owned sticker packages (line-api.md §4.11)
+  package_id TEXT PRIMARY KEY, version TEXT, name TEXT NOT NULL,
+  kind TEXT NOT NULL,                            -- StickerKind: the STKOPT it sends
+  hash TEXT,                                     -- STKHASH
+  stickers TEXT NOT NULL,                        -- JSON array of STKIDs, in display order
+  position INTEGER NOT NULL, valid_until INTEGER, fetched_at INTEGER NOT NULL
 ) STRICT;
+CREATE TABLE emoji_package (                     -- owned LINE emoji products
+  product_id TEXT PRIMARY KEY, version INTEGER, name TEXT NOT NULL,
+  emojis TEXT NOT NULL,                          -- JSON meta.json `orders`
+  position INTEGER NOT NULL, valid_until INTEGER, fetched_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE recent_sticker (                    -- 最近使ったスタンプ, local only
+  package_id TEXT NOT NULL, sticker_id TEXT NOT NULL,
+  sticker TEXT NOT NULL,                         -- JSON line_core::Sticker as last sent
+  used_at INTEGER NOT NULL,
+  PRIMARY KEY (package_id, sticker_id)
+) STRICT;
+CREATE INDEX recent_sticker_by_time ON recent_sticker(used_at DESC);
 CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;  -- settings
 ```
 
@@ -709,6 +727,13 @@ Notes:
   which is fine for display-only columns but slower to index **[INFERENCE]**.
 - The exact enum values (`content_type`, `to_type`, operation types for read receipts) are
   in [line-protocol.md](line-protocol.md) and [e2ee.md](e2ee.md).
+- Stickers (updated 2026-12-11, issue #48; as applied by migration `0003_owned_stickers.sql`):
+  `sticker_package` and `emoji_package` cache the picker-ready products of
+  `getOwnedProductSummaries` (`line_api::shop`) and are replaced as a whole on each refresh
+  (after login, on `NOTIFIED_UPDATE_PURCHASES`, on request); `valid_until` lets the picker drop
+  products that expired since. Recently received stickers need no table: they are the newest
+  `content_type = 7` messages from others (`message_stickers`). Recently used ones are local
+  only, as no RPC syncs them **[INFERENCE]**.
 
 ### 4.7 Location and permissions
 

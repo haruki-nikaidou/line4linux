@@ -33,7 +33,7 @@ pub use event::{DomainEvent, MembershipChange};
 pub use objects::contact::{ContactRelation, ContactStatus};
 pub use objects::content::{
     ContentMetadata, ContentType, EditInfo, MediaInfo, Mention, MentionTarget, MetadataError,
-    Sticker, Sticon,
+    Sticker, StickerImage, StickerKind, Sticon,
 };
 pub use objects::e2ee::{DecryptFailure, E2eeState, KeyFingerprint, PlaintextConsent, SealVersion};
 pub use objects::id::{

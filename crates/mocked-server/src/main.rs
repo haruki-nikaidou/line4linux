@@ -49,6 +49,7 @@ async fn main() -> ExitCode {
                 }),
         )
         .endpoint(Endpoint::TokenRefresh, services::token_refresh())
+        .endpoint(Endpoint::Shop, services::shop())
         .start()
         .await
     {

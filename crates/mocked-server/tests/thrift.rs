@@ -325,3 +325,65 @@ async fn typed_success_reply_and_token_rotation() {
     assert_ne!(next, token);
     assert_eq!(server.tokens().state(&token), None);
 }
+
+/// `getOwnedProductSummaries` pages through the fixture products in the server's order and
+/// refuses an unknown shop with its declared `ShopException` (docs/src/prepare/line-api.md §4.11).
+#[tokio::test]
+async fn owned_products_page_through_the_shop_endpoint() {
+    use line_protocol::idl::shop_service::GetOwnedProductSummariesArgs;
+    use line_protocol::idl::{Locale, Method, ShopErrorCode};
+    use mocked_server::fixtures::{STICKER_SHOP, owned_products};
+    use mocked_server::services;
+
+    let server = MockServer::builder()
+        .endpoint(Endpoint::Shop, services::shop())
+        .start()
+        .await
+        .unwrap();
+    let token = server.tokens().issue().access;
+    let client = client(&server, Http::Two);
+    let call = |shop: &str, offset: i32| {
+        let args = GetOwnedProductSummariesArgs {
+            shop_id: Some(shop.to_owned()),
+            offset: Some(offset),
+            limit: Some(3),
+            locale: Some(Locale {
+                language: Some("ja".into()),
+                country: Some("JP".into()),
+            }),
+        };
+        let request = client
+            .post(server.url("/TSHOP4"))
+            .header(X_LINE_APPLICATION, APPLICATION)
+            .header(X_LINE_ACCESS, &token)
+            .body(args.encode_call());
+        async move {
+            let body = request.send().await.unwrap().bytes().await.unwrap();
+            GetOwnedProductSummariesArgs::decode_reply(&body).unwrap()
+        }
+    };
+
+    let expected = owned_products(STICKER_SHOP).unwrap();
+    let mut ids = Vec::new();
+    let mut offset = 0;
+    loop {
+        let Reply::Success(page) = call(STICKER_SHOP, offset).await else {
+            panic!("expected a page at offset {offset}");
+        };
+        assert_eq!(page.total_size, Some(7));
+        let products = page.product_list.unwrap();
+        assert!(products.len() <= 3);
+        if products.is_empty() {
+            break;
+        }
+        offset += i32::try_from(products.len()).unwrap();
+        ids.extend(products.into_iter().map(|p| p.id.unwrap()));
+    }
+    let expected_ids: Vec<_> = expected.into_iter().map(|p| p.id.unwrap()).collect();
+    assert_eq!(ids, expected_ids);
+
+    let Reply::Exception(exception) = call("themeshop", 0).await else {
+        panic!("an unknown shop is refused");
+    };
+    assert_eq!(exception.code, Some(ShopErrorCode::ILLEGAL_ARGUMENT));
+}

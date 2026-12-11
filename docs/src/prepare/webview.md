@@ -405,9 +405,10 @@ None of these is an MVP feature. Details belong in [line-api.md](./line-api.md).
 ### 1.8 Shop, payments, gifts and AI
 
 - **Sticker/emoji shop, gifts.** Buying happens on the LINE STORE website or in the mobile
-  app **[UNVERIFIED for LINE PC]**. Sending owned stickers is native. line-linux lists owned
-  products through `/TSHOP4 getOwnedProductSummaries` (DeepWiki 3.4). A "ショップ" button can
-  just `open_url("https://store.line.me/")`.
+  app **[UNVERIFIED for LINE PC]**. Sending owned stickers is native. The owned packages come
+  from `/TSHOP4 getOwnedProductSummaries`, which linejs, CHRLINE, OkLine and beeper all use
+  ([line-api.md §4.11](./line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice),
+  researched 2026-12-11). A "ショップ" button can just `open_url("https://store.line.me/")`.
 - **LINE Pay** ended in Japan on **2025-04-30**
   ([LY Corp release](https://www.lycorp.co.jp/en/news/release/008632)). Payment messages
   (`PAYMENT = 20`) only need a text fallback.

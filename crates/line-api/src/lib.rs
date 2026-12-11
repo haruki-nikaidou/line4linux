@@ -12,6 +12,8 @@
 //!   token lifecycle of [`token`] ([`SessionSink`], [`RefreshSchedule`], the proactive
 //!   refresh).
 //! - [`ObsSession`]: OBS media with the plain → encrypted OBS token fallback.
+//! - [`shop`]: owned sticker and emoji products (`getOwnedProductSummaries`) as picker
+//!   packages.
 //! - [`ReqSeqSource`] / [`ReqSeq`]: persisted, never reused request sequence numbers.
 //! - [`fake::FakeLineApi`]: scripted in-memory implementation of the traits.
 //!
@@ -25,6 +27,7 @@ pub mod error;
 pub mod fake;
 pub mod obs;
 pub mod req_seq;
+pub mod shop;
 pub mod talk;
 pub mod token;
 

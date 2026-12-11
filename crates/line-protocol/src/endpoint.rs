@@ -25,11 +25,13 @@ pub enum Endpoint {
     Auth,
     /// AuthService `logoutZ`: `/RS4`.
     AuthRs,
+    /// ShopService (owned sticker and emoji products): `/TSHOP4`.
+    Shop,
 }
 
 impl Endpoint {
     /// Every MVP endpoint.
-    pub const ALL: [Endpoint; 7] = [
+    pub const ALL: [Endpoint; 8] = [
         Endpoint::Talk,
         Endpoint::Sync,
         Endpoint::SecondaryQrLogin,
@@ -37,6 +39,7 @@ impl Endpoint {
         Endpoint::TokenRefresh,
         Endpoint::Auth,
         Endpoint::AuthRs,
+        Endpoint::Shop,
     ];
 
     /// Request path on the LEGY host.
@@ -49,6 +52,7 @@ impl Endpoint {
             Endpoint::TokenRefresh => "/EXT/auth/tokenrefresh/v1",
             Endpoint::Auth => "/AS4",
             Endpoint::AuthRs => "/RS4",
+            Endpoint::Shop => "/TSHOP4",
         }
     }
 
@@ -61,7 +65,7 @@ impl Endpoint {
     /// (docs/src/prepare/line-api.md §2.2: `EXCEPTION_TYPES` maps `/S4` and `/SYNC4` to
     /// `TalkException`; the QR login services throw `SecondaryQrCodeException`;
     /// AccessTokenRefreshService throws `AccessTokenRefreshException`, §3.6; `logoutV2` and
-    /// `logoutZ` declare `TalkException`, §3.7).
+    /// `logoutZ` declare `TalkException`, §3.7; ShopService throws `ShopException`, §4.11).
     pub const fn exception(self) -> DeclaredException {
         match self {
             Endpoint::Talk | Endpoint::Sync | Endpoint::Auth | Endpoint::AuthRs => {
@@ -71,6 +75,7 @@ impl Endpoint {
                 DeclaredException::SecondaryQrCodeException
             }
             Endpoint::TokenRefresh => DeclaredException::AccessTokenRefreshException,
+            Endpoint::Shop => DeclaredException::ShopException,
         }
     }
 
@@ -82,7 +87,7 @@ impl Endpoint {
 
 /// A declared service exception struct (result field 1), named as in the IDL. The typed structs
 /// are `line_protocol::idl::{TalkException, SecondaryQrCodeException,
-/// AccessTokenRefreshException}`.
+/// AccessTokenRefreshException, ShopException}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeclaredException {
     /// `TalkException {1: ErrorCode code, 2: string reason, 3: map<string,string> parameterMap}`.
@@ -91,6 +96,8 @@ pub enum DeclaredException {
     SecondaryQrCodeException,
     /// `AccessTokenRefreshException {1: AccessTokenRefreshErrorCode errorCode, 2: i64 reasonCode}`.
     AccessTokenRefreshException,
+    /// `ShopException {1: ShopErrorCode code, 2: string reason, 3: map<string,string> parameterMap}`.
+    ShopException,
 }
 
 impl DeclaredException {
@@ -100,6 +107,7 @@ impl DeclaredException {
             DeclaredException::TalkException => "TalkException",
             DeclaredException::SecondaryQrCodeException => "SecondaryQrCodeException",
             DeclaredException::AccessTokenRefreshException => "AccessTokenRefreshException",
+            DeclaredException::ShopException => "ShopException",
         }
     }
 }

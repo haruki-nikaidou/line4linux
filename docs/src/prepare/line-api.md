@@ -346,7 +346,7 @@ Everything is `POST https://legy.line-apps.com<path>` unless marked otherwise.
 | SquareService (OpenChat) | `/SQ1` | compact | `SquareException` | [endpoints.json L280-L283][lj-endpoints-square] | |
 | SquareLiveTalkService | `/SQLV1` | compact | `SquareException` | [endpoints.json L276-L279][lj-endpoints] | |
 | SquareBotService | `/BP1` | compact | — | [endpoints.json L271-L275][lj-endpoints] | |
-| ShopService | `/TSHOP4` (CHRLINE also `/SHOP3`) | compact | — | [endpoints.json L236-L270][lj-endpoints] | Sticker products |
+| ShopService | `/TSHOP4` (CHRLINE also `/SHOP3`) | compact (CHRLINE sends binary, [ShopService.py L62-L72][ch-shop-owned]) | `ShopException` | [endpoints.json L236-L270][lj-endpoints] | Owned sticker and emoji products (§4.11) |
 | ShopAuthService | `/SHOPA` | compact | — | [endpoints.json L220-L224][lj-endpoints] | |
 
 **Authentication**
@@ -790,7 +790,7 @@ legacy room (§5.1).
 | Reply | `21: relatedMessageId = <target id>`, `22: messageRelationType = REPLY (3)`, `24: relatedMessageServiceCode = TALK (1)` (SQUARE=2 for OpenChat) ([L150-L156][lj-talk-send]; enums [L1048-L1053][lj-th-reltype], [L1000-L1004][lj-th-svccode]) |
 | Mention | text contains the visible `@name`. `contentMetadata["MENTION"] = '{"MENTIONEES":[{"S":"<start>","E":"<end>","M":"<mid>"}]}'`. Use `"A":"1"` instead of `M` for @all. S and E are offsets into `text` given as **strings** ([utils.ts L54-L81][lj-msg-mention]; CHRLINE [helpers.py L336-L375][ch-helpers-mention]). linejs computes them with JS `String.length`, so they are **UTF-16 code-unit** offsets **[INFERENCE]**. |
 | Emoji (sticon) in text | `contentMetadata["REPLACE"] = {"sticon":{"resources":[{S,E,productId,sticonId,version,resourceType}]}}` and `STICON_OWNERSHIP = ["<productId>",…]` ([utils.ts L1-L103][lj-msg-mention]). linejs puts any text at `S..E` (default `(linejs)`). LINE's Messaging API marks each LINE emoji with a `$` in `text` ([Messaging API reference, text message](https://developers.line.biz/en/reference/messaging-api/#text-message), checked 2026-12-09); line4linux sends `$` the same way **[INFERENCE: the Talk wire accepts it like the official clients]**. |
-| Sticker | `contentType = STICKER (7)`, `contentMetadata = {STKPKGID, STKID, STKVER, STKTXT?, STKOPT?}` ([internal-types.ts][lj-msg-types]). Image URL: `https://stickershop.line-scdn.net/stickershop/v1/sticker/<STKID>/android/sticker.png` (or `sticker_animation.png` when `STKOPT == "A"`) ([talk.ts L174-L184][lj-msg-sticker]). Whether an account can send stickers it does not own is **[UNVERIFIED]** (`USER_NOT_STICKER_OWNER` = 32 exists). |
+| Sticker | `contentType = STICKER (7)`, `contentMetadata = {STKPKGID, STKID, STKVER, STKTXT?, STKOPT?}` ([internal-types.ts][lj-msg-types]); beeper also sends `STKHASH` = the package's `stickerHash` ([send_message.go L305-L318][bl-stk-send]). `STKOPT` follows the package's resource type: none (static), `A` (animated), `S` (sound), `AS`, `P` (popup), `PS`; received messages also carry `T` and `CT` (name and custom-text stickers) ([sticker.go L23-L60][bl-stk-recv]). Image URLs: [line-protocol.md §7.6](./line-protocol.md#76-download-previews-metadata-cdn-patterns). Which packages the user can send from: §4.11. Whether an account can send stickers it does not own is **[UNVERIFIED]** (`USER_NOT_STICKER_OWNER` = 32 exists). |
 | Location | `contentType = LOCATION (15)`, `11: Location{1: title, 2: address, 3: double latitude, 4: double longitude, 5: phone, 6: categoryId, 7: provider, 8: accuracy, 9: altitudeMeters}` ([thrift.ts L14776-L14822][lj-th-location]; CHRLINE [L145-L147][ch-talk-sendlocation]) |
 | Contact card | `contentType = CONTACT (13)`, `contentMetadata = {mid, displayName}` ([CHRLINE L136-L143][ch-talk-sendcontact]) |
 | E2EE text/location | `20: chunks` (5 entries), `contentMetadata += {e2eeVersion: "2", contentType: "<n>", e2eeMark: "2"}`, no `text` ([L104-L127][lj-talk-send]; CHRLINE [L165-L175][ch-talk-sende2ee]). Chunk format: [e2ee.md](./e2ee.md) |
@@ -898,6 +898,83 @@ these as "missed call" items only.
   ([config.py L134][ch-config-v3]) (2023).
 - Plan: wrap every RPC so it returns a typed `NotCapable` error and the UI hides
   the feature.
+
+### 4.11 Sticker and emoji packages the user can send (`ShopService`)
+
+Researched 2026-12-11 (issue #48). Every reference that lists the user's sticker
+packages uses one RPC on `ShopService` (`/TSHOP4`):
+
+```text
+getOwnedProductSummaries(2: string shopId, 3: i32 offset, 4: i32 limit,
+                         5: Locale{1: string language, 2: string country})
+    -> ProductSummaryList   throws(1: ShopException)
+```
+
+`shopId` is `"stickershop"` for sticker packages and `"sticonshop"` for LINE emoji
+(sticon) products.
+
+| Source | Surface | What it shows |
+|---|---|---|
+| linejs | native, `/TSHOP4`, compact | Wrapper ([shop/mod.ts L12-L19, L57-L67][lj-shop-mod]); args 2–5 ([line.thrift L14670-L14680][lj-th-owned-args]). The generated entry is damaged: it adds `1: LiffViewWithoutUserContextRequest`, and the result is the unresolved `YN0_Ob1_N0` with LIFF/Channel exceptions ([thrift.ts L33324-L33367][lj-ts-owned]), apparently merged with another method of the same name **[INFERENCE]**. linejs's client layer never calls it. Take the args from linejs and the result from CHRLINE-Thrift. |
+| CHRLINE | native, `/TSHOP4`, binary | Hand-encoded args 2–5 with `Locale{1, 2}` ([ShopService.py L62-L72][ch-shop-owned]; path [config.py L98][ch-config-paths]) |
+| CHRLINE-Thrift, linejs `chrline.thrift` | IDL | `ProductSummaryList getOwnedProductSummaries() throws(1: ShopException e)` ([ShopService.thrift L18][ct-shop-service], [chrline.thrift L10351][lj-chrline-shop]); structs ([ttypes.thrift L406-L463][ct-shop-ttypes]) |
+| OkLine | Chrome gateway (reference only) | Positional args `["stickershop", 0, 1000, {"language": "ja", "country": "JP"}]`; pages of 1000 until `totalSize` ([ENDPOINTS.md L789-L798][ok-shop-owned]; [channel_shop.py L32-L66][ok-shop-py]) |
+| beeper | Chrome gateway (reference only) | The whole pipeline: pages of 1000, `country` = the profile's `regionCode`, sticker ids from `stickerIdRanges`, `STKOPT` from the resource type, emoji ids from the CDN `meta.json` ([stickers.go L9-L76][bl-stk-owned]; [imagepack.go L79-L254][bl-stk-pack]) |
+
+The DeepWiki claim this issue started from is therefore backed by four independent
+clients, two of them on the native surface. No source shows a **`DESKTOPWIN`** session
+calling it, and none reports "API method not capable" for it (§4.10): **[UNVERIFIED for
+`DESKTOPWIN`]**, to settle in the owner's live test.
+
+**Response.** CHRLINE-Thrift ([ttypes.thrift L406-L463][ct-shop-ttypes]) and linejs
+([line.thrift L8650-L8683][lj-th-productsummary]) agree on the field ids:
+
+| Struct | Fields |
+|---|---|
+| `ProductSummaryList` | `1: list<ProductSummary> productList, 2: i32 offset, 3: i32 totalSize` |
+| `ProductSummary` | `1: string id, 11: string name, 21: i64 latestVersion, 25: ApplicationVersionRange, 32: bool grantedByDefault, 92: map<string,string> attributes, 93: ProductTypeSummary productTypeSummary, 94: i64 validUntil, 95: i32 validFor, 96: i64 installedTime, 97: ProductAvailability availability (PURCHASE_ONLY=0, PURCHASE_OR_SUBSCRIPTION=1, SUBSCRIPTION_ONLY=2), 98: string authorId, 99: bool canAutoDownload, 100: PromotionInfo` |
+| `ProductTypeSummary` (`Ob1_P0` in linejs, [L8020-L8024][lj-th-producttypesummary]) | `1: StickerSummary stickerSummary, 2: ThemeSummary themeSummary, 3: SticonSummary sticonSummary`; one is set per product |
+| `StickerSummary` | `1: list<StickerIdRange{1: i64 start, 2: i32 size}> stickerIdRanges, 2: i64 suggestVersion, 3: string stickerHash, 4: bool defaultDisplayOnKeyboard, 5: StickerResourceType stickerResourceType, 6: ImageTextProperty nameTextProperty, 7: bool availableForPhotoEdit, 8: PopupLayer (FOREGROUND=0, BACKGROUND=1), 9: StickerSize (NORMAL=0, BIG=1), 10: bool availableForCombinationSticker` ([L10562-L10630][lj-th-stickersummary]) |
+| `StickerResourceType` | `STATIC=1, ANIMATION=2, SOUND=3, ANIMATION_SOUND=4, POPUP=5, POPUP_SOUND=6` ([line.thrift L2045-L2052][lj-th-stickerrestype]); the APK-synced thrift.ts adds `NAME_TEXT=7, PER_STICKER_TEXT=8` ([thrift.ts L1831-L1840][lj-ts-stickerrestype]; also CHRLINE-Thrift) |
+| `SticonSummary` | `1: i64 suggestVersion, 2: bool availableForPhotoEdit, 3: SticonResourceType (STATIC=1, ANIMATION=2)` |
+| `ShopException` | `1: code, 2: string reason, 3: map<string,string> parameterMap`; codes `NOT_FOUND=16642`, `NOT_AVAILABLE=16643`, `ALREADY_EXPIRED=16654`, `AUTHENTICATION_FAILED=16897`, `INTERNAL_SERVER_ERROR=20737`, `SERVICE_IN_MAINTENANCE_MODE=20738`, `SERVICE_UNAVAILABLE=20739`, … ([L796-L820][lj-th-shopcodes], [L3334-L3338][lj-th-shopexception]) |
+
+**From a summary to a picker package** (beeper `productVersion`, `productStickers`,
+`productSticons`, [imagepack.go L142-L219][bl-stk-pack]):
+
+- `STKPKGID` = `id`, `STKVER` = `latestVersion`; the display name is `name`, localised by
+  `Locale`.
+- Sticker ids: each range gives `start, start+1, …, start+size-1`, in order. No CDN
+  metadata is needed for stickers.
+- `STKOPT` from `stickerResourceType`: 1 → none, 2 → `A`, 3 → `S`, 4 → `AS`, 5 → `P`,
+  6 → `PS`. beeper also sends `STKHASH` = `stickerHash` and `STKTXT` = the package name
+  ([send_message.go L305-L318][bl-stk-send]). beeper rejects types 7 and 8; their stickers
+  carry per-user text (`STKOPT` `T` and `CT` on receive), so line4linux leaves them out of the
+  picker **[INFERENCE]**. line4linux sends `STKHASH` but leaves `STKTXT` unset; what the
+  official client puts there, and whether peers need it, is **[UNVERIFIED]**.
+- `validUntil == -1` means no expiry; beeper skips products whose `validUntil` has passed.
+- Emoji products carry no ids in the summary. beeper fetches
+  `https://stickershop.line-scdn.net/sticonshop/v1/product/<id>/android/meta.json` and reads
+  `orders` (ids in display order) and `altTexts`. `sticonResourceType == 2` means animated.
+- Image URLs: [line-protocol.md §7.6](./line-protocol.md#76-download-previews-metadata-cdn-patterns).
+
+**Recently used and recently received.** No reference has an RPC for either, and no
+settings attribute or `OpType` names one. The official apps keep these lists on the device
+**[INFERENCE]**. line4linux keeps recently used stickers locally (updated on each send) and
+derives recently received ones from the `STICKER` messages in its database. Neither needs
+a network call.
+
+**When to call it.** OkLine and beeper call it once per shop, with no polling. A page of
+1000 covers a typical account in one call per shop. Refresh after login, on
+`NOTIFIED_UPDATE_PURCHASES` (OpType 47, [line.thrift L1025][lj-th-op47]; its meaning comes
+from the name only, **[INFERENCE]**), and on the user's request. `Locale`: OkLine sends
+`ja`/`JP`, beeper `en` and the profile's `regionCode`. line4linux sends `ja` and the
+profile's `regionCode` **[INFERENCE]**.
+
+Open (§9 #15): whether `DESKTOPWIN` may call it, whether default packages
+(`grantedByDefault`) and LINEスタンプ プレミアム subscription packages are listed, and
+whether a PC can send subscription stickers (the codes `PRODUCT_IS_NOT_PREMIUM` and
+`PRODUCT_IS_NOT_AVAILABLE_FOR_USER` exist, [line.thrift L837-L839][lj-th-shopcodes]).
 
 ---
 
@@ -1043,6 +1120,7 @@ Operation struct is the same on native, so we assume the same meaning
 | **26** | `RECEIVE_MESSAGE` | | | | incoming message, `message` set |
 | 40 | `SEND_CHAT_CHECKED` | chatMid | lastMessageId | | we read the chat (on another device) |
 | 41 | `SEND_CHAT_REMOVED` | chatMid | lastMessageId | | chat deleted locally elsewhere |
+| 47 | `NOTIFIED_UPDATE_PURCHASES` | | | | re-fetch owned sticker and emoji products (§4.11) **[INFERENCE: from the name; params unknown]** |
 | 49 | `UPDATE_CONTACT` | mid | | | refresh contact |
 | 50 / 51 | `NOTIFIED_RECEIVED_CALL` / `CANCEL_CALL` | caller mid, or call id | token, or caller mid | JSON or kind | §4.9. linejs reads 50 both ways: its audio-call parser takes `param1` as the caller (a user mid that is not ours) and `param2` as a token ([incoming.ts L59-L74][lj-call-audio]); its generic parser takes `param1` as the call id and `param2` as the caller ([call/mod.ts L380-L395][lj-call-ops]) **[UNVERIFIED]** (2026-12-11) |
 | 54 | `FAILED_SEND_MESSAGE` | | | | mark as failed **[INFERENCE]** |
@@ -1324,6 +1402,7 @@ file and SHA, plus the license notice).
 | 12 | Reaction label mismatch: the IDL names `NICE/LOVE/FUN/AMAZING/SAD/OMG`; beeper labels 2–7 as 👍❤️😆😮😢😡 ([reaction.go L105-L123][bl-reaction]) | UI mapping | Check the official client's icons |
 | 13 | Mention `S`/`E` units (UTF-16 inferred) | Mentions next to emoji or non-BMP characters | Live test with a non-BMP character |
 | 14 | LEGY `/enc` outage since 2026-11-18 ([issue #280][lj-issue-280]) | Encrypted transport fails at random; a login that fails at `getProfile` can kill both the new and the old session | Use plain HTTPS (§2.1); persist credentials before `getProfile` |
+| 15 | Owned sticker list on `DESKTOPWIN` (§4.11): is `getOwnedProductSummaries` allowed, are default and subscription packages listed, can a PC send subscription stickers? | The sticker picker's only data source | Live test with a test account that owns a free package |
 
 ---
 
@@ -1337,9 +1416,9 @@ All repository links are pinned to the commits listed in the status note.
 | [linejs packages/types/thrift.ts][lj-thrift-ts] (MIT) | Field ids and enums (APK-synced): Message, Operation, OpType, ErrorCode, Contact, Chat, request structs, TokenV3IssueResult, LoginResult |
 | [linejs resources/line/chrline.thrift][lj-chrline-talk] / [line.thrift][lj-linethrift-message] (MIT repo; CHRLINE origin) | Service signatures (TalkService, AuthService, SyncService), LoginRequest, Operation, E2EEPublicKey, TMessageReadRange |
 | [DeachSword/CHRLINE @ 3ee3206][ch-tree] (BSD-3) — `config.py`, `api.py`, `models.py`, `services/*.py`, `helpers.py`, `poll.py` | Legacy hosts and path constants, x-las/x-lam/x-lac, fetchOps on /P5 (TMoreCompact), email-login code-89 fallback, `/LF1` and `/Q`, logout reason list, mention format |
-| [DeachSword/CHRLINE-Thrift @ 49aed15][ct-tree] (Apache-2.0) | `CreateQrCodeForSecureResponse`, `QrCodeLoginV2Response`, `TokenV3IssueResult` field ids |
-| [beeper/line @ 6ea0619][bl-tree] (MIT) — `readme/LETTER_SEALING.md`, `README.md`, `pkg/line/client.go`, `pkg/connector/{sync,consts}.go`, `pkg/line/reaction.go` | LSON/LSOFF login branches, JQ/LF1 long-polls, one-Chrome-session rule, Operation param semantics, reaction payload |
-| [NiceDayZc/OkLine @ 2e34379][ok-tree] (MIT) — `.claude/skills/okline/references/errors.md`, `okline/endpoints.py`, `docs/ENDPOINTS.md` | Error-code recovery table, rate-limit recommendation, gateway envelope codes, LEGY/CDN hosts |
+| [DeachSword/CHRLINE-Thrift @ 49aed15][ct-tree] (Apache-2.0) | `CreateQrCodeForSecureResponse`, `QrCodeLoginV2Response`, `TokenV3IssueResult` field ids; `ShopService` and `ProductSummary` structs (§4.11) |
+| [beeper/line @ 6ea0619][bl-tree] (MIT) — `readme/LETTER_SEALING.md`, `README.md`, `pkg/line/{client,reaction,stickers}.go`, `pkg/connector/{sync,consts,imagepack,send_message}.go`, `pkg/connector/handlers/sticker.go` | LSON/LSOFF login branches, JQ/LF1 long-polls, one-Chrome-session rule, Operation param semantics, reaction payload, owned-sticker pipeline and `STKOPT`/`STKHASH` |
+| [NiceDayZc/OkLine @ 2e34379][ok-tree] (MIT) — `.claude/skills/okline/references/errors.md`, `okline/endpoints.py`, `okline/services/channel_shop.py`, `docs/ENDPOINTS.md` | Error-code recovery table, rate-limit recommendation, gateway envelope codes, LEGY/CDN hosts, `getOwnedProductSummaries` args and paging |
 | [softnetics/line-rs @ 884203c][lr-tree] (MIT; reference only) — `README.md`, `src/{device.rs,base/session.rs,base/mod.rs,service/auth.rs,service/mod.rs}` | Proactive refresh and reportRefreshedAccessToken, logout reasons from macOS RE, legy-backup host, logoutV2 on /AS4, honest device naming |
 | [nezumi0627/vyline @ 8b6b27e][vy-tree] (MIT) — `docs/login-flow.md`, `docs/analysis/dual-login-desktop.md`, `docs/development.md`, `docs/tools/vyline-search.md`, `docs/openchat-square.en.md`, `docs/selfhosting.md` | Real LINE for Windows 26.3.0.3916 headers (UA format, `x-lap`, `legy-jp` host); DESKTOPWIN/DESKTOPMAC share the official desktop slot while IOSIPAD coexists; version tracking and the `update_info.json` manifest |
 | [evex-dev/linejs issue #280][lj-issue-280] | LEGY `/enc` empty-404 outage since 2026-11-18; plain transport works; 9.7.0.3556 vs 26.5.0.3975 made no difference; QR re-login risk |
@@ -1635,3 +1714,24 @@ All repository links are pinned to the commits listed in the status note.
 [ch-client-initall]: https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/CHRLINE/client.py#L131-L140
 
 [vy-loginqr]: https://github.com/nezumi0627/vyline/blob/8b6b27e81b08609c8c6aa25b53f14e1188e8e921/docs/analysis/login-qr.md#L5-L11
+[lj-shop-mod]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/linejs/base/service/shop/mod.ts#L12-L67
+[lj-th-owned-args]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L14670-L14680
+[lj-ts-owned]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L33324-L33367
+[lj-chrline-shop]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/chrline.thrift#L10351
+[lj-th-productsummary]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L8650-L8683
+[lj-th-producttypesummary]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L8020-L8024
+[lj-th-stickersummary]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L10562-L10630
+[lj-th-stickerrestype]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L2045-L2052
+[lj-th-shopcodes]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L796-L839
+[lj-th-shopexception]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L3334-L3338
+[lj-th-op47]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/resources/line/line.thrift#L1025
+[ch-shop-owned]: https://github.com/DeachSword/CHRLINE/blob/3ee320668e2da6fc04b50e2054b880e86d23434d/CHRLINE/services/ShopService.py#L62-L72
+[ct-shop-service]: https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ShopService.thrift#L18
+[ct-shop-ttypes]: https://github.com/DeachSword/CHRLINE-Thrift/blob/49aed159e08d8db368add63fddc6c63562187068/subs/ShopService/ttypes.thrift#L406-L463
+[ok-shop-owned]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/docs/ENDPOINTS.md#L789-L798
+[ok-shop-py]: https://github.com/NiceDayZc/OkLine/blob/2e3437977368802edcc2219798b9d5333665ebca/okline/services/channel_shop.py#L32-L66
+[bl-stk-owned]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/line/stickers.go#L9-L76
+[bl-stk-pack]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/imagepack.go#L79-L254
+[bl-stk-send]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/send_message.go#L305-L318
+[bl-stk-recv]: https://github.com/beeper/line/blob/6ea0619b1b51c8f613a2b450b583facc9ac8b5b7/pkg/connector/handlers/sticker.go#L23-L60
+[lj-ts-stickerrestype]: https://github.com/evex-dev/linejs/blob/d97c818462528db0cee6bd93997fcf519cedbf6c/packages/types/thrift.ts#L1831-L1840

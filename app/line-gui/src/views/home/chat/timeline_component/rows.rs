@@ -533,7 +533,8 @@ fn sticker_content(sticker: &Sticker) -> Content {
     Content::Sticker {
         source: MediaSource::Sticker {
             sticker_id: sticker.sticker_id.clone(),
-            animated: sticker.is_animated(),
+            hash: sticker.hash.clone(),
+            image: sticker.kind().image(),
         },
         alt: sticker
             .text
@@ -1100,14 +1101,16 @@ mod tests {
             sticker_id: "2".into(),
             version: None,
             text: None,
-            option: Some("A".into()),
+            option: Some("PS".into()),
+            hash: Some("h1".into()),
         });
         assert_eq!(
             content(&message(2, ContentType::Sticker, metadata, None), None),
             Content::Sticker {
                 source: MediaSource::Sticker {
                     sticker_id: "2".into(),
-                    animated: true,
+                    hash: Some("h1".into()),
+                    image: line_core::StickerImage::Popup,
                 },
                 alt: strings::PREVIEW_STICKER.into(),
             }

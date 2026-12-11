@@ -108,6 +108,8 @@ pub enum ServiceException {
     SecondaryQrCode(SecondaryQrCodeException),
     /// AccessTokenRefreshService.
     AccessTokenRefresh(AccessTokenRefreshException),
+    /// ShopService.
+    Shop(ShopException),
 }
 
 impl ServiceException {
@@ -121,6 +123,7 @@ impl ServiceException {
             DeclaredException::AccessTokenRefreshException => {
                 Self::AccessTokenRefresh(AccessTokenRefreshException::from_value(value)?)
             }
+            DeclaredException::ShopException => Self::Shop(ShopException::from_value(value)?),
         })
     }
 }

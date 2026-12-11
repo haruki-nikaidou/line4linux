@@ -15,8 +15,8 @@ Research this page is based on:
 
 ## Endpoints
 
-`line_protocol::endpoint::Endpoint` names the seven MVP Thrift endpoints (`/S4`, `/SYNC4`,
-`/acct/lgn/sq/v1`, `/acct/lp/lgn/sq/v1`, `/EXT/auth/tokenrefresh/v1`, `/AS4`, `/RS4`), with
+`line_protocol::endpoint::Endpoint` names the eight MVP Thrift endpoints (`/S4`, `/SYNC4`,
+`/acct/lgn/sq/v1`, `/acct/lp/lgn/sq/v1`, `/EXT/auth/tokenrefresh/v1`, `/AS4`, `/RS4`, `/TSHOP4`), with
 `path()`, `proto()` (all compact) and `from_path()`. The declared exception per endpoint is
 part of the [Thrift contract](./thrift.md). Hosts: `LEGY_HOST` (`legy.line-apps.com`) with
 failover to `LEGY_BACKUP_HOST` ([`LegyTransport`](#legytransport-https)); no `/enc`.
@@ -313,7 +313,7 @@ let obs = HttpObsClient::builder(profile)          // IdentityProfile
 | Method | URL |
 |---|---|
 | `profile_picture(picture_path, PictureSize::{Original, Small})` | `https://profile.line-scdn.net<picturePath>[/small]` |
-| `sticker(id, StickerImage::{Static, Animated})` | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/android/sticker[_animation].png` (`Animated` when `STKOPT` is `A`) |
+| `sticker(id, hash, line_core::StickerImage::{Still, Animation, Popup})` | `https://stickershop.line-scdn.net/stickershop/v1/sticker/<id>/android/sticker[_animation\|_popup].png`; with a `STKHASH`, `…/stickershop/v2/sticker/<id>/<hash>/android/…` (the hash percent-encoded as one segment). `StickerKind::image()` picks the image from `STKOPT` |
 | `sticon(product_id, sticon_id)` | `https://stickershop.line-scdn.net/sticonshop/v1/sticon/<product_id>/android/<sticon_id>.png` |
 
 ### `CdnClient`: fetching CDN objects

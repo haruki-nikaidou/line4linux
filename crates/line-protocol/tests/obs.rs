@@ -7,9 +7,9 @@ use std::io;
 
 use bytes::Bytes;
 use futures::{Stream, StreamExt, stream};
-use line_core::Redacted;
+use line_core::{Redacted, StickerImage};
 use line_protocol::identity::{DeviceNames, IdentityProfile};
-use line_protocol::obs::cdn::{Cdn, PictureSize, StickerImage};
+use line_protocol::obs::cdn::{Cdn, PictureSize};
 use line_protocol::obs::{
     DownloadRequest, HttpObsClient, MediaType, OCTET_STREAM, ObjectPath, ObsClient, ObsError,
     TalkMeta, UploadParams, UploadTarget,
@@ -300,8 +300,9 @@ async fn cdn_urls_reach_the_cdn_layouts() {
         .expect("client builds");
     let cdn = Cdn::with_base(h.server.base_url());
     for url in [
-        cdn.sticker("52002734", StickerImage::Animated),
-        cdn.sticker("52002734", StickerImage::Static),
+        cdn.sticker("52002734", None, StickerImage::Animation),
+        cdn.sticker("52002734", None, StickerImage::Still),
+        cdn.sticker("52002734", Some("h1"), StickerImage::Popup),
         cdn.sticon("5ac1bfd5040ab15980c9b435", "001"),
         cdn.profile_picture(&fixtures::picture_path(1), PictureSize::Small),
     ] {

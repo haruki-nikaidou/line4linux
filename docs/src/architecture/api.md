@@ -229,6 +229,29 @@ wrapping ([§1.4](../prepare/line-api.md#14-reqseq--seq)). Take a fresh `ReqSeq`
 only reuse is resending the same message (the 119 replay, or re-encrypting after an E2EE key
 error, [§4.4](../prepare/line-api.md#44-messages)).
 
+## Owned sticker and emoji products (`line_api::shop`)
+
+ShopService `getOwnedProductSummaries` (`/TSHOP4`) lists what the user owns, per shop:
+`STICKER_SHOP` (`"stickershop"`) or `STICON_SHOP` (`"sticonshop"`)
+([line-api.md §4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)).
+The call over the transport comes with the other RPC implementations in M3. The mapping from its
+summaries to the picker's `line-core` types is pure:
+
+```rust
+pub fn sticker_package(product: &idl::ProductSummary, now: Timestamp) -> Option<StickerPackage>;
+pub fn emoji_package(product: &idl::ProductSummary, emojis: Vec<String>, now: Timestamp)
+    -> Option<EmojiPackage>;
+```
+
+- `sticker_package` expands `stickerIdRanges` in order (at most `MAX_STICKERS_PER_PACKAGE`,
+  1000), takes `STKVER` from `latestVersion`, `STKHASH` from `stickerHash` and the
+  `StickerKind` (`STKOPT`) from `stickerResourceType`. It returns `None` for a product that is
+  not a sticker package, expired (`validUntil` at or before `now`; `-1` never expires), of type
+  `NAME_TEXT` or `PER_STICKER_TEXT` (their stickers need per-user text this client does not
+  send), of an unknown type, or with missing or malformed ranges.
+- `emoji_package` takes the emoji ids from the product's CDN `meta.json` `orders`, because the
+  summary lists none.
+
 ## `ApiError` and classification (`line_api::error`)
 
 ```rust
@@ -241,18 +264,19 @@ pub enum ApiError {
 }
 pub enum KeyHandOverFailure { KeyGeneration, Keychain, Mismatch }
 pub enum RateLimit { Code(ErrorCode), Http { status: u16 } }
-pub enum Retry { RefreshToken, RefreshMediaFlow, Once, BackOff, PollAgain }
+pub enum Retry { RefreshToken, RefreshMediaFlow, Once, BackOff, PollAgain, Later }
 pub enum CallContext { Login, TokenRefresh, Session, Talk }
 pub enum CallFailure { Transport(TransportError), Decode(DecodeError), Exception(ServiceException) }
 pub fn classify(context: CallContext, failure: CallFailure) -> ApiError;
 ```
 
 `classify` is pure. `CallContext::Session` covers `getProfile` (also the one right after login)
-and logout; `Talk` every other TalkService/SyncService call. Messages never contain the server's
-free-text `reason`. Rules, first match wins
+and logout; `Talk` every other TalkService, SyncService or ShopService call. Messages never
+contain the server's free-text `reason`. Rules, first match wins
 ([§6.2](../prepare/line-api.md#62-common-errorcode-values-and-what-to-do)–[§6.5](../prepare/line-api.md#65-rate-limits-and-ban-risk),
 [§3.6](../prepare/line-api.md#36-refresh-accesstokenrefreshservice),
-[§4.10](../prepare/line-api.md#410-device-gating-api-method-not-capable)):
+[§4.10](../prepare/line-api.md#410-device-gating-api-method-not-capable),
+[§4.11](../prepare/line-api.md#411-sticker-and-emoji-packages-the-user-can-send-shopservice)):
 
 | Input | Context | `ApiError` |
 |---|---|---|
@@ -279,6 +303,10 @@ free-text `reason`. Rules, first match wins
 | `SecondaryQrCodeException` 101 `APP_UPGRADE_REQUIRED` | any | `MustUpgrade` |
 | other `SecondaryQrCodeException` (e.g. 3 `NOT_ALLOWED_QR_CODE_LOGIN`) | any | `LoginRejected { code }` |
 | `AccessTokenRefreshException` 1000 `INVALID_REQUEST` / 1001 `RETRY_REQUIRED` / other | any | `LoggedOut(RefreshRejected)` / `Retryable(BackOff)` / `InvalidRequest { code: None }` |
+| `ShopException` whose `reason` contains "API method not capable" (any case) | any | `NotCapable` |
+| `ShopException` 16897 `AUTHENTICATION_FAILED` **[INFERENCE: an expired token]** | any | `Retryable(RefreshToken)` |
+| `ShopException` 20737 `INTERNAL_SERVER_ERROR`, 20738 `SERVICE_IN_MAINTENANCE_MODE`, 20739 `SERVICE_UNAVAILABLE` | any | `Retryable(Later)` |
+| other `ShopException` | any | `InvalidRequest { code: None }` |
 
 `LogoutReason::kick_reason()` gives the `line_core::KickReason`: `DivestedByOtherDevice` →
 `OtherDevice`; `NotAuthorizedDevice`, `TokenLoggedOut`, `DeviceLose`, `Expired`, `LogOut`,
@@ -304,6 +332,7 @@ What the engine does with each class, and what the GUI then shows. The `AppError
 | `Retryable(RefreshMediaFlow \| Once)` | retry once | unchanged | `Network` if it still fails | — |
 | `Retryable(BackOff)` | retry the refresh with `RetryPolicy`, keep the old token | unchanged | — | — |
 | `Retryable(PollAgain)` | poll again at once (long-polls only) | unchanged | — | (`Waiting`) |
+| `Retryable(Later)` | keep the cached products; call again at the next trigger (login, `NOTIFIED_UPDATE_PURCHASES`, the user) | unchanged | `Network` | — |
 | `InvalidRequest { code }` | drop the request | unchanged | `Server { code }`, or `Invalid` without a code; outbox `Rejected { code }` | `Rejected { code }` |
 | `NotFound { .. }` | drop the request | unchanged | `NotFound` | — |
 | `LoginRejected { code }` | end the attempt | `LoggedOut` | `QrLoginRejected { code }`, or `Invalid` without a code | `QrRejected { code }`, or `Network` without a code |

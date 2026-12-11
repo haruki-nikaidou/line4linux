@@ -2,7 +2,11 @@
 //! (docs/src/prepare/line-protocol.md §7.6) and [`CdnClient`], which fetches them. These hosts
 //! need no token: fetch them with a plain HTTPS client.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use bytes::Bytes;
+use line_core::StickerImage;
 
 use super::ObsError;
 
@@ -18,15 +22,6 @@ pub enum PictureSize {
     Original,
     /// The `/small` thumbnail.
     Small,
-}
-
-/// Which image of a sticker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StickerImage {
-    /// `sticker.png`.
-    Static,
-    /// `sticker_animation.png` (APNG): for stickers whose `STKOPT` is `"A"`.
-    Animated,
 }
 
 /// Builds CDN URLs. [`Cdn::default`] points at the public hosts; [`Cdn::with_base`] at one
@@ -66,16 +61,24 @@ impl Cdn {
         }
     }
 
-    /// The image of sticker `sticker_id` (`STKID`).
-    pub fn sticker(&self, sticker_id: &str, image: StickerImage) -> String {
+    /// The image of sticker `sticker_id` (`STKID`): under `stickershop/v2/sticker/<id>/<hash>/`
+    /// when the message or package carries a non-empty `STKHASH`, else under
+    /// `stickershop/v1/sticker/<id>/` (beeper `lineStickerBaseURL`, line-protocol.md §7.6). The
+    /// hash comes from the server or a peer and is percent-encoded as one path segment.
+    pub fn sticker(&self, sticker_id: &str, hash: Option<&str>, image: StickerImage) -> String {
         let file = match image {
-            StickerImage::Static => "sticker.png",
-            StickerImage::Animated => "sticker_animation.png",
+            StickerImage::Still => "sticker.png",
+            StickerImage::Animation => "sticker_animation.png",
+            StickerImage::Popup => "sticker_popup.png",
         };
-        format!(
-            "{}/stickershop/v1/sticker/{sticker_id}/android/{file}",
-            self.sticker_base
-        )
+        let base = &self.sticker_base;
+        match hash.filter(|hash| !hash.is_empty()) {
+            Some(hash) => format!(
+                "{base}/stickershop/v2/sticker/{sticker_id}/{}/android/{file}",
+                path_segment(hash)
+            ),
+            None => format!("{base}/stickershop/v1/sticker/{sticker_id}/android/{file}"),
+        }
     }
 
     /// The image of emoji `sticon_id` of product `product_id`.
@@ -85,6 +88,23 @@ impl Cdn {
             self.sticker_base
         )
     }
+}
+
+/// `segment` with every byte outside RFC 3986's unreserved set percent-encoded.
+fn path_segment(segment: &str) -> Cow<'_, str> {
+    let unreserved = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+    if segment.bytes().all(unreserved) {
+        return Cow::Borrowed(segment);
+    }
+    let mut encoded = String::with_capacity(segment.len() * 3);
+    for b in segment.bytes() {
+        if unreserved(b) {
+            encoded.push(char::from(b));
+        } else {
+            let _ = write!(encoded, "%{b:02X}");
+        }
+    }
+    Cow::Owned(encoded)
 }
 
 /// Fetches public CDN objects ([`Cdn`] URLs) without a token.
@@ -109,8 +129,16 @@ mod tests {
             "https://profile.line-scdn.net/0habc/small"
         );
         assert_eq!(
-            cdn.sticker("52002734", StickerImage::Animated),
+            cdn.sticker("52002734", None, StickerImage::Animation),
             "https://stickershop.line-scdn.net/stickershop/v1/sticker/52002734/android/sticker_animation.png"
+        );
+        assert_eq!(
+            cdn.sticker("52002734", Some("a/b c"), StickerImage::Popup),
+            "https://stickershop.line-scdn.net/stickershop/v2/sticker/52002734/a%2Fb%20c/android/sticker_popup.png"
+        );
+        assert_eq!(
+            cdn.sticker("52002734", Some(""), StickerImage::Still),
+            cdn.sticker("52002734", None, StickerImage::Still)
         );
         assert_eq!(
             cdn.sticon("5ac1bfd5040ab15980c9b435", "001"),

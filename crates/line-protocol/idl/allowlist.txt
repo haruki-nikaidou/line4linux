@@ -57,5 +57,8 @@ method AccessTokenRefreshService.reportRefreshedAccessToken TokenRefresh
 method AuthService.logoutV2 Auth
 method AuthService.logoutZ AuthRs
 
+# Owned sticker and emoji products (docs/src/prepare/line-api.md §4.11)
+method ShopService.getOwnedProductSummaries Shop
+
 # Decoded from the decrypted QR-login `encryptedKeyChain` (docs/src/prepare/line-api.md §3.2 step 10)
 type E2EEKeyChain

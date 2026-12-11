@@ -85,9 +85,13 @@ Every type comes from [`line_core::app`](core.md#app-facing-view-types-line_core
   `Unsupported` for what an implementation cannot do.
 - `fetch_media` returns an absolute path to a complete file that is never rewritten in
   place (media crosses IPC as paths).
-- `picker` lists the sticker packages and emoji products the user can send from (a real data
-  source is issue #48); their images come through `fetch_media` (`MediaSource::Sticker`,
-  `MediaSource::Sticon`).
+- `picker` lists the sticker packages and emoji products the user can send from; their images
+  come through `fetch_media` (`MediaSource::Sticker`, `MediaSource::Sticon`). The data source
+  is ShopService `getOwnedProductSummaries`, mapped by
+  [`line_api::shop`](api.md#owned-sticker-and-emoji-products-line_apishop). Migration
+  `0003_owned_stickers.sql` gives the cache: `sticker_package` (now with `kind`, `hash` and
+  `valid_until`), `emoji_package` and `recent_sticker`, plus the `message_stickers` index for
+  recently received stickers.
 - `set_settings` first runs `validate_settings`: `font_size` must lie in `FONT_SIZES`
   (14–20), and the device type's pinned identity profile with `identity` applied
   (`IdentityProfile::with_override`) must pass `IdentityProfile::validate`, so the client

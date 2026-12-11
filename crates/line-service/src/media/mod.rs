@@ -189,6 +189,7 @@ mod tests {
     use std::time::Duration;
 
     use line_api::fake::{ApiCall, FakeLineApi};
+    use line_core::StickerImage;
     use line_core::objects::content::keys;
     use line_core::{
         AppError, E2eeState, MediaFile, MediaRequest, MediaSource, MediaVariant, Message, Mid,
@@ -196,7 +197,6 @@ mod tests {
     };
     use line_protocol::e2ee::{Secret32, TagMode, media_encrypt};
     use line_protocol::idl::{self, MediaMessageFlow};
-    use line_protocol::obs::cdn::StickerImage;
     use line_protocol::obs::{FakeObs, OCTET_STREAM, ObjectPath};
     use tempfile::TempDir;
     use tokio::time::advance;
@@ -437,12 +437,13 @@ mod tests {
     #[tokio::test]
     async fn wipe_deletes_the_cache_and_the_next_fetch_downloads_again() {
         let w = world();
-        let url = Cdn::with_base(CDN_BASE).sticker("52002734", StickerImage::Static);
+        let url = Cdn::with_base(CDN_BASE).sticker("52002734", Some("h1"), StickerImage::Popup);
         w.cdn.insert_url(&url, &b"synthetic sticker"[..]);
         let request = MediaRequest {
             source: MediaSource::Sticker {
                 sticker_id: "52002734".into(),
-                animated: false,
+                hash: Some("h1".into()),
+                image: StickerImage::Popup,
             },
             variant: MediaVariant::Full,
         };
