@@ -107,12 +107,22 @@ GNOME and KDE details elsewhere on this page remain as compatibility notes. On t
 desktop the relevant behaviour is the following (sources read 2026-12-03).
 
 **Tray (StatusNotifierItem host).** None of the three compositors draws a tray itself; the
-host is the bar. Waybar's `tray` module runs its own `org.kde.StatusNotifierWatcher` and
+host is the bar. Sway's own `swaybar` is one when sway is built with its `tray` feature
+([meson_options.txt L7](https://github.com/swaywm/sway/blob/90ee352e5dc486269a4c60058ee3a562f7ecb01b/meson_options.txt#L7)),
+which nixpkgs enables whenever systemd is available
+([sway-unwrapped package.nix L32-L34, L122](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/pkgs/by-name/sw/sway-unwrapped/package.nix#L32-L122);
+checked 2026-12-11, not yet tried with line4linux). Waybar's `tray` module runs its own `org.kde.StatusNotifierWatcher` and
 registers `/StatusNotifierHost`
 ([watcher.cpp L17-L71](https://github.com/Alexays/Waybar/blob/d1144f04c8663eb00443276a2de284f2bb3877d3/src/modules/sni/watcher.cpp#L17-L71)).
 It styles `.needs-attention` items, so ksni's `Status::NeedsAttention` is visible
 ([waybar-tray(5) L93-L98](https://github.com/Alexays/Waybar/blob/d1144f04c8663eb00443276a2de284f2bb3877d3/man/waybar-tray.5.scd#L93-L98)).
-The module is still marked beta (same man page, L9). Other SNI hosts (ironbar, eww, AGS,
+The module is still marked beta (same man page, L9). Waybar's shipped config lists `tray` in
+`modules-right`
+([config.jsonc L18-L35](https://github.com/Alexays/Waybar/blob/d1144f04c8663eb00443276a2de284f2bb3877d3/resources/config.jsonc#L18-L35)),
+and NixOS `programs.waybar.enable = true` runs Waybar as a user service wanted by
+`graphical-session.target`
+([waybar.nix L19-L34](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/waybar.nix#L19-L34),
+checked 2026-12-11). Other SNI hosts (ironbar, eww, AGS,
 quickshell, …) exist **[UNVERIFIED: not checked]**. With no bar or no `tray` module there
 is no watcher. Spawn ksni with `assume_sni_available(true)` and treat "no tray" as normal
 (§7.4).
@@ -163,7 +173,48 @@ compositor is started through systemd:
   `config.d` ([sway.nix L159-L179](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/sway.nix#L159-L179)).
 - NixOS `programs.hyprland.withUWSM = true` starts `graphical-session.target` via UWSM
   ([hyprland.nix L55-L60](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/hyprland.nix#L55-L60)).
-  Without UWSM, Hyprland does not reach it **[INFERENCE]**.
+  Without UWSM, Hyprland itself runs `systemctl --user start hyprland-session.target` when
+  systemd did not start it (no `MANAGERPID`, no `HYPRLAND_NO_SD_TARGET`)
+  ([Compositor.cpp L817-L836](https://github.com/hyprwm/Hyprland/blob/289e195da8428929037bb4de75e394ff3b2d7a4e/src/Compositor.cpp#L817-L836)),
+  and that target `BindsTo=graphical-session.target`
+  ([hyprland-session.target L1-L6](https://github.com/hyprwm/Hyprland/blob/289e195da8428929037bb4de75e394ff3b2d7a4e/systemd/hyprland-session.target#L1-L6)).
+  The package installs the target under `lib/systemd/user`, and the NixOS module does not add
+  the package to `systemd.packages`, so whether the user manager finds it on NixOS is
+  **[UNVERIFIED]** (checked 2026-12-11; this replaces the earlier inference that Hyprland never
+  reaches the target without UWSM).
+
+**Session environment.** A process that systemd starts (a socket-activated daemon, the GUI the
+daemon launches through `systemd-run`, a D-Bus-activated keyring prompter) only sees
+`WAYLAND_DISPLAY` once the compositor has imported it into the systemd and D-Bus activation
+environments. Checked 2026-12-11:
+- Sway: only through the NixOS `config.d/nixos.conf` above
+  (`dbus-update-activation-environment --systemd DISPLAY WAYLAND_DISPLAY SWAYSOCK XDG_CURRENT_DESKTOP`,
+  [sway.nix L159-L171](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/sway.nix#L159-L171)).
+- Hyprland imports `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP` and others itself at start-up, unless
+  `HYPRLAND_NO_SD_VARS` is set
+  ([Compositor.cpp L190-L196, L817-L829](https://github.com/hyprwm/Hyprland/blob/289e195da8428929037bb4de75e394ff3b2d7a4e/src/Compositor.cpp#L190-L829)).
+- niri started as a session (`niri --session`, which `niri-session` and `niri.service` use)
+  imports `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_CURRENT_DESKTOP` and `XDG_SESSION_TYPE`
+  ([main.rs L224-L226, L285-L334](https://github.com/YaLTeR/niri/blob/0e0d706c3bb7efec978ae4d16190a1c85755dbea/src/main.rs#L224-L334));
+  `niri-session` first imports the whole login environment
+  ([niri-session L49-L62](https://github.com/YaLTeR/niri/blob/0e0d706c3bb7efec978ae4d16190a1c85755dbea/resources/niri-session#L49-L62)).
+
+**NixOS compositor modules** (nixpkgs @ `c0b91c9`, read 2026-12-11). `programs.sway`,
+`programs.hyprland` and `programs.niri` all import `wayland-session.nix`, which adds
+`xdg-desktop-portal-gtk`, enables `services.graphical-desktop` (and with it
+`hardware.graphics.enable` by default) and runs XDG autostart entries in window-manager sessions
+([wayland-session.nix L20-L29](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/wayland-session.nix#L20-L29),
+[graphical-desktop.nix L50](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/services/misc/graphical-desktop.nix#L50)).
+Portal routing per compositor: Sway uses `gtk` for every interface except ScreenCast and
+Screenshot (`wlr`)
+([sway.nix L187-L197](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/sway.nix#L187-L197));
+Hyprland adds its own portal and its `hyprland-portals.conf` (`default=hyprland;gtk`)
+([hyprland.nix L94-L98](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/hyprland.nix#L94-L98),
+[hyprland-portals.conf](https://github.com/hyprwm/Hyprland/blob/289e195da8428929037bb4de75e394ff3b2d7a4e/assets/hyprland-portals.conf#L1-L2));
+niri routes to `gnome` then `gtk`, with Nautilus serving the FileChooser by default, and also
+turns on gnome-keyring by default
+([niri.nix L44-L80](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/programs/wayland/niri.nix#L44-L80)).
+A compositor installed only through Home-Manager gets none of this.
 
 **Secret Service without a DE (NixOS, nixpkgs @ `c0b91c9`):**
 

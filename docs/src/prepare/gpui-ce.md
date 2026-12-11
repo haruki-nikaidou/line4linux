@@ -207,16 +207,27 @@ pkgs.mkShell rec {
 }
 ```
 
-NixOS host requirements **[UNVERIFIED option names; check search.nixos.org]**:
-- `hardware.graphics.enable = true` puts the GPU drivers in `/run/opengl-driver`.
-- `xdg.portal.enable = true` plus a backend is needed for file pickers and the color scheme. The owner runs a
-  wlroots-style compositor (Hyprland, Sway or niri), so pick that compositor's portal (e.g. `xdg-desktop-portal-hyprland`
-  or `-wlr`) **plus** `xdg-desktop-portal-gtk` for FileChooser/Settings **[UNVERIFIED which backend serves which
-  interface; see [linux-platform.md](linux-platform.md)]**.
+NixOS host requirements (option names checked against nixpkgs @ `c0b91c9` on 2026-12-11; the user-facing
+setup is in the [user guide](../user/desktop-setup.md)):
+- `hardware.graphics.enable = true` puts the GPU drivers in `/run/opengl-driver`
+  ([graphics.nix L53-L66](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/hardware/graphics.nix#L53-L66)).
+  The NixOS `programs.sway`/`hyprland`/`niri` modules already turn it on by default
+  ([linux-platform.md §2.1](linux-platform.md#21-wlroots-style-compositors-owners-target-hyprland--sway--niri-on-nixos)).
+- `xdg.portal.enable = true` plus a backend is needed for file pickers and the color scheme. The same compositor
+  modules add `xdg-desktop-portal-gtk` and route FileChooser and Settings to it (niri: to `gnome` first, with
+  Nautilus as the file chooser); see linux-platform.md §2.1. The gtk backend reads the color scheme from the
+  GSettings key `org.gnome.desktop.interface color-scheme`
+  ([settings.c L96-L102](https://github.com/flatpak/xdg-desktop-portal-gtk/blob/5409af76b4514e187bd2f29033fa0fadad54a5de/src/settings.c#L96-L102)).
 - `fonts.packages = [ noto-fonts-cjk-sans noto-fonts-color-emoji ]` is **required**: the GUI uses the system's
-  Noto Sans CJK JP as its explicit family and bundles no font (see §4.2).
+  Noto Sans CJK JP as its explicit family and bundles no font (see §4.2). nixpkgs builds
+  `noto-fonts-color-emoji` as the CBDT `NotoColorEmoji.ttf`
+  ([package.nix L59-L64](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/pkgs/by-name/no/noto-fonts-color-emoji/package.nix#L59-L64);
+  noto-emoji v2.051 [Makefile L213-L216](https://github.com/googlefonts/noto-emoji/blob/8998f5dd683424a73e2314a8c1f1e359c19e8742/Makefile#L213-L216),
+  [emoji_builder.py L554-L555](https://github.com/googlefonts/noto-emoji/blob/8998f5dd683424a73e2314a8c1f1e359c19e8742/third_party/color_emoji/emoji_builder.py#L554-L555)).
 - `i18n.inputMethod = { enable = true; type = "fcitx5"; fcitx5.addons = [ fcitx5-mozc ]; fcitx5.waylandFrontend = true; }`
-  sets up the IME.
+  sets up the IME. `waylandFrontend` only stops the module from exporting `GTK_IM_MODULE`/`QT_IM_MODULE`;
+  `XMODIFIERS=@im=fcitx` is still set for X11 clients
+  ([fcitx5.nix L34-L41, L154-L161](https://github.com/NixOS/nixpkgs/blob/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0/nixos/modules/i18n/input-method/fcitx5.nix#L34-L161)).
 
 For a `nix build` package, wrap the binary with `--prefix LD_LIBRARY_PATH` (or add RPATHs) for the
 dlopen'ed libraries. `autoPatchelfHook` cannot see dlopen calls **[INFERENCE]**. The flake package

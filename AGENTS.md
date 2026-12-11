@@ -234,7 +234,13 @@ The native build dependencies are explained in
 
 ## Docs
 
-- The mdbook lives in `docs/`. `docs/src/prepare/` holds the research (facts with
-  sources). `docs/src/architecture/` and `docs/src/design/` are for our own designs.
+- The mdbook lives in `docs/`. `docs/src/user/` is the user guide (install, desktop setup, usage,
+  troubleshooting, known issues); a change to user-visible behaviour updates it in the same
+  commit. `docs/src/prepare/` holds the research (facts with sources). `docs/src/architecture/`
+  and `docs/src/design/` are for our own designs.
+- `README.md` stays short: a brief introduction, the Nix flake and Home-Manager setup, and a link
+  to the book. Everything else goes into the book.
+- Diagrams in the book are inline SVG that draw with `currentColor` (and `var(--links)` for the
+  accent), so they follow the book's light and dark themes; prefer them to ASCII art.
 - Documentation is written in English.
 - Commit subjects are short and imperative, in lower case (`add workspace dependencies and toolchain`).

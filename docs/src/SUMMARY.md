@@ -1,5 +1,18 @@
 # Summary
 
+# User guide
+
+- [Introduction](./user/README.md)
+  - [Terms of Use, ban risk and the login slot](./user/risks.md)
+  - [Installing](./user/install.md)
+  - [Desktop setup on NixOS](./user/desktop-setup.md)
+  - [First login](./user/first-login.md)
+  - [Using line4linux](./user/usage.md)
+  - [Settings and colours](./user/settings.md)
+  - [Troubleshooting](./user/troubleshooting.md)
+  - [Known issues](./user/known-issues.md)
+  - [Building from source](./user/building.md)
+
 # Architecture
 
 - [Overview and process model](./architecture/README.md)

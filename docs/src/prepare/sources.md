@@ -121,6 +121,7 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 # ref sqlite/sqlite  e44b26c87933e6c0f2f7645c9d2f80c15e851613
 # ref NixOS/nixpkgs  c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0   # linux-platform.md
 # ref NixOS/nixpkgs  9dd3c8fdbf2b732ff7fe3365985bd9c5fea69e9f   # webview.md
+# ref googlefonts/noto-emoji 8998f5dd683424a73e2314a8c1f1e359c19e8742   # v2.051, gpui-ce.md
 # ref systemd/systemd 63511d7283d7d0e2a2fc28075481afaf1a7be8f5   # v262.2, linux-platform.md
 ```
 
@@ -156,6 +157,7 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 | [Riey/xim-rs](https://github.com/Riey/xim-rs/tree/9ec84062d5350b02937f3e02cb3c9588fad5dd3d) | `9ec8406` (2025-10-17) | MIT | `xim-ctext` fix for doubled Japanese preedit on X11 | gpui-ce |
 | [Myndex/apca-w3](https://github.com/Myndex/apca-w3/tree/6c5c066cf0c853507930a4239b129283b8e05353) | `6c5c066` (2026-05-06) | see repo | APCA contrast algorithm | ui-oklch |
 | [hugeicons/hugeicons](https://github.com/hugeicons/hugeicons/tree/d6da3bbb86dab22c2a6659430cce2782f699a115) | `d6da3bb` (2026-12-01) | MIT (free icons) | The free icon set we vendor, its licence and the Lucide name map | gpui-ce |
+| [googlefonts/noto-emoji](https://github.com/googlefonts/noto-emoji/tree/8998f5dd683424a73e2314a8c1f1e359c19e8742) | `8998f5d` (v2.051) | OFL-1.1 (font), Apache-2.0 (tools) | `NotoColorEmoji.ttf` is a CBDT font | gpui-ce |
 
 ### 2.3 Webview research (post-MVP)
 
@@ -182,18 +184,18 @@ ref Alexays/Waybar               d1144f04c8663eb00443276a2de284f2bb3877d3
 | [iovxw/ksni](https://github.com/iovxw/ksni/tree/334cc0571a2e705d5fc16cedb19226f583dfb0ec) | `334cc05` (2026-11-25) | Unlicense | StatusNotifierItem tray (zbus 5) | linux-platform |
 | [hoodie/notify-rust](https://github.com/hoodie/notify-rust/tree/67a27808c2a6bd0e972529dc8ea162b271639c3f) | `67a2780` (2026-11-08) | MIT OR Apache-2.0 | What it does not support (activation token, inline reply) | linux-platform |
 | [flatpak/xdg-desktop-portal](https://github.com/flatpak/xdg-desktop-portal/tree/61d620f0728a8d77ae241d4c3c33213f1340b692) | `61d620f` (2026-12-02) | see repo (LGPL) | Portal interfaces (Notification, Secret, OpenURI) | linux-platform |
-| [flatpak/xdg-desktop-portal-gtk](https://github.com/flatpak/xdg-desktop-portal-gtk/tree/5409af76b4514e187bd2f29033fa0fadad54a5de) | `5409af7` (2026-09-01) | LGPL-2.1 | AppChooser backend that OpenURI needs on wlroots | webview |
+| [flatpak/xdg-desktop-portal-gtk](https://github.com/flatpak/xdg-desktop-portal-gtk/tree/5409af76b4514e187bd2f29033fa0fadad54a5de) | `5409af7` (2026-09-01) | LGPL-2.1 | AppChooser backend that OpenURI needs on wlroots; where its Settings backend reads the color scheme | webview, gpui-ce |
 | [emersion/xdg-desktop-portal-wlr](https://github.com/emersion/xdg-desktop-portal-wlr/tree/8388b8a6214470462146840e92909aff5983eeac) | `8388b8a` (2026-11-12) | MIT | Interfaces the wlr portal does (not) provide | webview |
 | [hyprwm/xdg-desktop-portal-hyprland](https://github.com/hyprwm/xdg-desktop-portal-hyprland/tree/2dc24a656d87d2ca3ec76bea96b8b2efe56f086b) | `2dc24a6` (2026-11-30) | BSD-3-Clause | Same, for Hyprland | webview |
 | [swaywm/sway](https://github.com/swaywm/sway/tree/90ee352e5dc486269a4c60058ee3a562f7ecb01b) | `90ee352` (2026-12-03) | MIT | xdg-activation behaviour (urgent vs focus) | linux-platform |
-| [hyprwm/Hyprland](https://github.com/hyprwm/Hyprland/tree/289e195da8428929037bb4de75e394ff3b2d7a4e) | `289e195` (2026-12-01) | BSD-3-Clause | xdg-activation behaviour | linux-platform |
-| [YaLTeR/niri](https://github.com/YaLTeR/niri/tree/0e0d706c3bb7efec978ae4d16190a1c85755dbea) | `0e0d706` (2026-11-28) | see repo | xdg-activation behaviour | linux-platform |
+| [hyprwm/Hyprland](https://github.com/hyprwm/Hyprland/tree/289e195da8428929037bb4de75e394ff3b2d7a4e) | `289e195` (2026-12-01) | BSD-3-Clause | xdg-activation behaviour; session environment and `hyprland-session.target`; portals.conf | linux-platform |
+| [YaLTeR/niri](https://github.com/YaLTeR/niri/tree/0e0d706c3bb7efec978ae4d16190a1c85755dbea) | `0e0d706` (2026-11-28) | see repo | xdg-activation behaviour; session environment import | linux-platform |
 | [emersion/mako](https://github.com/emersion/mako/tree/d87aa6fe266f76248784eb024db9ae8584ea4a86) | `d87aa6f` (2026-10-25) | MIT | Notification actions and activation token | linux-platform |
 | [dunst-project/dunst](https://github.com/dunst-project/dunst/tree/ceab81e69be1201bc2e5ea20d494cd5287974f9d) | `ceab81e` (2026-10-25) | see repo | Notification actions (no activation token) | linux-platform |
 | [ErikReider/SwayNotificationCenter](https://github.com/ErikReider/SwayNotificationCenter/tree/25044b7ba9880df4e443385516a7aabe8868e953) | `25044b7` (2026-11-30) | GPL-3.0 | Inline reply support | linux-platform |
-| [Alexays/Waybar](https://github.com/Alexays/Waybar/tree/d1144f04c8663eb00443276a2de284f2bb3877d3) | `d1144f0` (2026-12-02) | MIT | SNI tray host | linux-platform |
+| [Alexays/Waybar](https://github.com/Alexays/Waybar/tree/d1144f04c8663eb00443276a2de284f2bb3877d3) | `d1144f0` (2026-12-02) | MIT | SNI tray host; shipped config | linux-platform |
 | [sqlite/sqlite](https://github.com/sqlite/sqlite/tree/e44b26c87933e6c0f2f7645c9d2f80c15e851613) | `e44b26c` (2026-12-02) | public domain | WAL/journal file permissions (`os_unix.c`) | linux-platform |
-| [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs/tree/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0) | `c0b91c9` | MIT | NixOS modules: sway, hyprland, gnome-keyring, oo7, PAM, greetd | linux-platform |
+| [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs/tree/c0b91c9fc33f122500cca0cef9e7a795cfe3c5b0) | `c0b91c9` | MIT | NixOS modules: sway, hyprland, niri, wayland-session, waybar, gnome-keyring, oo7, PAM, greetd, fcitx5, graphics; `noto-fonts-color-emoji` | linux-platform, gpui-ce, webview |
 | [NixOS/nixpkgs](https://github.com/NixOS/nixpkgs/tree/9dd3c8fdbf2b732ff7fe3365985bd9c5fea69e9f) | `9dd3c8f` | MIT | `xdg.portal`, xdg-utils, WebKitGTK/CEF packages | webview |
 | [systemd/systemd](https://github.com/systemd/systemd/tree/63511d7283d7d0e2a2fc28075481afaf1a7be8f5) | `63511d7` (v262.2) | LGPL-2.1-or-later | `EnableUnitFiles` on linked unit files, `.wants` loading | linux-platform |
 

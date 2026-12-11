@@ -792,8 +792,10 @@ fn liff_launch_url(endpoint: &Url, rest: &LiffRest, r: &LiffViewResponse) -> Res
     ```
 
     Hyprland and niri ship equivalent `portals.conf` defaults (§3.1). The NixOS options
-    `programs.hyprland.enable` / `programs.sway.enable` / `programs.niri.enable` may already add
-    some of these portals **[UNVERIFIED]**.
+    `programs.hyprland.enable` / `programs.sway.enable` / `programs.niri.enable` already add
+    `xdg-desktop-portal-gtk` and route to it (checked at nixpkgs `c0b91c9` on 2026-12-11:
+    [linux-platform.md §2.1](linux-platform.md#21-wlroots-style-compositors-owners-target-hyprland--sway--niri-on-nixos)),
+    so the block above is only needed for a compositor installed without its NixOS module.
 - Post-MVP helper: `buildInputs = [ gtk4 webkitgtk_6_0 glib-networking ]`.
   **[INFERENCE]** `glib-networking` is needed for TLS in libsoup. The helper must also be
   able to run `bwrap`; on NixOS it comes through WebKitGTK's runtime dependencies
