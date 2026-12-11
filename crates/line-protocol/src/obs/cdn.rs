@@ -62,9 +62,9 @@ impl Cdn {
     }
 
     /// The image of sticker `sticker_id` (`STKID`): under `stickershop/v2/sticker/<id>/<hash>/`
-    /// when the message or package carries a `STKHASH`, else under `stickershop/v1/sticker/<id>/`
-    /// (beeper `lineStickerBaseURL`, line-protocol.md §7.6). The hash comes from the server and
-    /// is percent-encoded as one path segment.
+    /// when the message or package carries a non-empty `STKHASH`, else under
+    /// `stickershop/v1/sticker/<id>/` (beeper `lineStickerBaseURL`, line-protocol.md §7.6). The
+    /// hash comes from the server or a peer and is percent-encoded as one path segment.
     pub fn sticker(&self, sticker_id: &str, hash: Option<&str>, image: StickerImage) -> String {
         let file = match image {
             StickerImage::Still => "sticker.png",
@@ -72,7 +72,7 @@ impl Cdn {
             StickerImage::Popup => "sticker_popup.png",
         };
         let base = &self.sticker_base;
-        match hash {
+        match hash.filter(|hash| !hash.is_empty()) {
             Some(hash) => format!(
                 "{base}/stickershop/v2/sticker/{sticker_id}/{}/android/{file}",
                 path_segment(hash)
@@ -135,6 +135,10 @@ mod tests {
         assert_eq!(
             cdn.sticker("52002734", Some("a/b c"), StickerImage::Popup),
             "https://stickershop.line-scdn.net/stickershop/v2/sticker/52002734/a%2Fb%20c/android/sticker_popup.png"
+        );
+        assert_eq!(
+            cdn.sticker("52002734", Some(""), StickerImage::Still),
+            cdn.sticker("52002734", None, StickerImage::Still)
         );
         assert_eq!(
             cdn.sticon("5ac1bfd5040ab15980c9b435", "001"),
