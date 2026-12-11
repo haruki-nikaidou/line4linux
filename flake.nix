@@ -10,7 +10,12 @@
   };
 
   outputs =
-    { nixpkgs, rust-overlay, ... }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      ...
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -29,27 +34,31 @@
         );
     in
     {
+      packages = forAllSystems (pkgs: {
+        default =
+          let
+            # The rust-toolchain.toml channel without the dev-only components.
+            toolchain = pkgs.rust-bin.fromRustupToolchain {
+              inherit ((nixpkgs.lib.importTOML ./rust-toolchain.toml).toolchain) channel;
+              profile = "minimal";
+            };
+          in
+          pkgs.callPackage ./nix/package.nix {
+            rustPlatform = pkgs.makeRustPlatform {
+              cargo = toolchain;
+              rustc = toolchain;
+            };
+          };
+      });
+
+      nixosModules.default = import ./nix/nixos-module.nix self;
+      homeManagerModules.default = import ./nix/home-manager-module.nix self;
+
       devShells = forAllSystems (
         pkgs:
         let
           toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          # gpui-ce dlopens Wayland, xkbcommon, Vulkan and EGL at run time
-          # (docs/src/prepare/gpui-ce.md §3.3-§3.4), so they go on LD_LIBRARY_PATH too.
-          runtimeLibs = with pkgs; [
-            wayland
-            libxkbcommon
-            libx11
-            libxcb
-            libxcursor
-            libxi
-            libxrandr
-            vulkan-loader
-            libGL
-            mesa
-            libdrm
-            fontconfig
-            freetype
-          ];
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}.default) runtimeLibs;
         in
         {
           default = pkgs.mkShell {

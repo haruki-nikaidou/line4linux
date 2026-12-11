@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=line4linux
+GenericName=メッセンジャー
+Comment=非公式の LINE クライアント
+Exec=line-gui
+Icon=io.github.haruki_nikaidou.Line4Linux
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=LINE;チャット;メッセージ;
+StartupNotify=true
+StartupWMClass=io.github.haruki_nikaidou.Line4Linux
+SingleMainWindow=true

@@ -1347,8 +1347,13 @@ decision; the workspace currently chose native-tls (see §12).
 - NixOS: inside `nix develop` with `stdenv` the vendored build just works (`cc` from
   stdenv) **[INFERENCE]**. nixpkgs is moving packaged Rust apps away from vendored aws-lc
   copies (tracking issue [nixpkgs#570938](https://github.com/NixOS/nixpkgs/issues/570938),
-  opened 2026-10-06, after nixpkgs PR #537108). That matters only if we upstream a nixpkgs
-  package.
+  opened 2026-10-06, after nixpkgs PR #537108). This reaches our own flake package too:
+  nixpkgs' `cargoSetupHook` exports `AWS_LC_SYS_USE_SYSTEM=1` and, among others,
+  `LIBSQLITE3_SYS_USE_PKG_CONFIG=1` unless the derivation sets `dontCargoUseSystemLibs`
+  ([cargo-setup-hook.sh L94-L163](https://github.com/NixOS/nixpkgs/blob/c555305170f8bdcc9d420912c04cdf3d6d61d08c/pkgs/build-support/rust/hooks/cargo-setup-hook.sh#L94-L163),
+  observed 2026-12-11: the build stopped at aws-lc-sys, "AWS_LC_SYS_USE_SYSTEM=1 requires a
+  system-installed AWS-LC"). The second variable would swap the bundled SQLCipher for the
+  system SQLite, so `nix/package.nix` sets `dontCargoUseSystemLibs = true` (§9.4).
 - Symbol clash with OpenSSL: aws-lc-sys symbols are prefixed by default
   (`AWS_LC_SYS_NO_PREFIX` exists to turn this off), so linking both OpenSSL (native-tls)
   and AWS-LC is fine **[INFERENCE from the option's existence]**.
@@ -1421,6 +1426,28 @@ cache small, wipe it on logout, or store decrypted media encrypted under a key i
 | **Nix flake (primary; owner runs NixOS)** | `packages.default` via `rustPlatform.buildRustPackage` (or crane); `nativeBuildInputs = [ pkg-config ]`, `buildInputs = [ openssl ]` (native-tls and SQLCipher's libcrypto) plus gpui-ce's Wayland/X11/Vulkan/font deps ([gpui-ce.md](gpui-ce.md)); `SQLX_OFFLINE = "true"`; install `lib/systemd/user/io.github.haruki_nikaidou.Line4Linux.Daemon.{socket,service}`, `share/applications/io.github.haruki_nikaidou.Line4Linux.desktop`, icons. NixOS module: `systemd.packages = [ pkg ]` + `systemd.user.sockets."io.github.haruki_nikaidou.Line4Linux.Daemon".wantedBy = [ "sockets.target" ]`; Home-Manager alternative: `systemd.user.services`. `devShells.default` adds `sqlx-cli` and `dbus` (for `dbus-run-session` tests). |
 | Flatpak (later) | keyring: oo7 picks the file backend + Secret portal automatically (§3.3); notifications: portal v2; tray: `--talk-name=org.kde.StatusNotifierWatcher` + `disable_dbus_name`; no systemd units, so the daemon is started by the GUI and Background portal autostart; socket in `$XDG_RUNTIME_DIR/app/$FLATPAK_ID/`. |
 | AppImage (low priority) | must bundle or statically link OpenSSL (`native-tls-vendored` or `bundled-sqlcipher-vendored-openssl`) and cannot install systemd units; the XDG autostart fallback applies. |
+
+As built (2026-12-11, [issue #53](https://github.com/haruki-nikaidou/line4linux/issues/53)):
+`nix/package.nix`, exposed as `packages.default`, `nixosModules.default` and
+`homeManagerModules.default` (both `programs.line4linux.enable`).
+
+- `rustPlatform.buildRustPackage` with the `rust-toolchain.toml` channel (minimal profile)
+  through `makeRustPlatform`, `cargoLock.lockFile` (no hash to update) and only
+  `line-daemon` and `line-gui` built. The version comes from `Cargo.lock`: `Cargo.toml` uses
+  TOML 1.1 multi-line inline tables, which Nix's `fromTOML` rejects.
+- `dontCargoUseSystemLibs = true` keeps the bundled SQLCipher and the vendored, prefixed
+  AWS-LC (§8.3). `doCheck = false`: the tests need a session bus and a keyring, and
+  `scripts/check.sh` runs them.
+- The dlopen'ed GUI libraries go into `line-gui`'s RUNPATH (`patchelf --add-rpath` in
+  `postFixup`, after the fixup phase's shrink-rpath would have removed them), not into an
+  `LD_LIBRARY_PATH` wrapper that the browser started by `xdg-open` would inherit.
+- The units are installed to `lib/systemd/user` (read by NixOS `systemd.packages`) with
+  `ExecStart` rewritten to the store path. nixpkgs' fixup hook moves them to
+  `share/systemd/user` (read by Home-Manager `systemd.user.packages`) and leaves a symlink
+  ([move-systemd-user-units.sh](https://github.com/NixOS/nixpkgs/blob/c555305170f8bdcc9d420912c04cdf3d6d61d08c/pkgs/build-support/setup-hooks/move-systemd-user-units.sh)).
+- The modules enable only the socket (`sockets.target`). The service's
+  `WantedBy=graphical-session.target` stays with the 「ログイン時に起動」 setting (§5.4): a
+  module-made link under `/etc` could not be removed by `DisableUnitFiles`.
 
 ---
 

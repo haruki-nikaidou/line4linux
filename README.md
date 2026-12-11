@@ -92,6 +92,24 @@ Without Nix you need:
     wlroots compositors (optional);
   - a Japanese font such as Noto Sans CJK JP for the GUI.
 
+## Installing on NixOS
+
+There are no release binaries; the flake builds from source. Add it as an input and enable
+the NixOS module (or `homeManagerModules.default` with the same option in Home-Manager):
+
+```nix
+# flake.nix
+inputs.line4linux.url = "github:haruki-nikaidou/line4linux";
+
+# in nixosSystem { modules = [ … ]; }
+line4linux.nixosModules.default
+{ programs.line4linux.enable = true; }
+```
+
+This installs `line-gui` with its desktop entry and enables the daemon's socket, so the first
+start of the GUI starts the daemon. `nix build github:haruki-nikaidou/line4linux` builds the
+package alone. The run-time requirements above still apply.
+
 ## Documentation
 
 The book in [`docs/`](docs/) is built with mdbook.

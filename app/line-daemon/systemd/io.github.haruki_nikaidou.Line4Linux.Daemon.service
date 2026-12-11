@@ -18,8 +18,8 @@ StartLimitBurst=5
 [Service]
 Type=notify
 NotifyAccess=main
-# Where `cargo install --path app/line-daemon` puts the binary. A package (the Nix flake
-# package is issue #53) must rewrite this line to the installed path.
+# Where `cargo install --path app/line-daemon` puts the binary. The Nix package
+# (nix/package.nix) rewrites this path, the one above included, to the store path.
 ExecStart=%h/.cargo/bin/line-daemon
 Restart=on-failure
 RestartSec=3s

@@ -219,7 +219,8 @@ NixOS host requirements **[UNVERIFIED option names; check search.nixos.org]**:
   sets up the IME.
 
 For a `nix build` package, wrap the binary with `--prefix LD_LIBRARY_PATH` (or add RPATHs) for the
-dlopen'ed libraries. `autoPatchelfHook` cannot see dlopen calls **[INFERENCE]**.
+dlopen'ed libraries. `autoPatchelfHook` cannot see dlopen calls **[INFERENCE]**. The flake package
+adds them to `line-gui`'s RUNPATH ([linux-platform.md §9.4](linux-platform.md#94-packaging)).
 
 ### 3.5 Desktop services and known Linux issues
 
